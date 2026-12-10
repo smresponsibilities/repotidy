@@ -1504,4 +1504,50 @@ mod tests {
         ));
         assert_eq!(m.handle.join().unwrap().len(), 2);
     }
+
+
+    fn bound_policy_pr() -> (u16, String, String) {
+        (200, String::new(), serde_json::json!({
+            "id":501,"number":1,"user":{"id":9},"state":"open","merged":false,"draft":false,
+            "mergeable":true,"base":{"ref":"main","sha":"b".repeat(40),"repo":{"id":42,"full_name":"fixture/repo"}},
+            "head":{"sha":"a".repeat(40),"repo":null}
+        }).to_string())
+    }
+
+    fn bound_policy_responses(app: u64, changed: bool) -> Vec<(u16, String, String)> {
+        let policy = (200, String::new(), r#"{"required_status_checks":{"contexts":["native"],"checks":[{"context":"native","app_id":7}]}}"#.into());
+        let rules = (200, String::new(), "[]".into());
+        let final_policy = if changed {
+            (200, String::new(), r#"{"required_status_checks":{"contexts":["native"],"checks":[{"context":"native","app_id":8}]}}"#.into())
+        } else { policy.clone() };
+        let check = (200, String::new(), serde_json::json!({"total_count":1,"check_runs":[
+            {"id":1,"name":"native","app":{"id":app},"head_sha":"a".repeat(40),"status":"completed","conclusion":"success"}
+        ]}).to_string());
+        let mut responses = vec![pr_actor(), bound_policy_pr(), bound_policy_pr(), policy, rules.clone(), check,
+            evidence_status(), final_policy, rules];
+        if !changed { responses.push(bound_policy_pr()); }
+        responses
+    }
+
+    #[test]
+    fn required_head_policy_rechecks_identity_app_and_policy() {
+        use crate::Evidence;
+        for (app, changed, expected) in [(7,false,Some(Evidence::Pass)),(8,false,Some(Evidence::Unknown)),(7,true,None)] {
+            let m = mock(bound_policy_responses(app, changed));
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let pr = client.pull_detail("fixture/repo",1,&client.scope().actor).unwrap();
+            let evidence = client.required_head_evidence(&pr);
+            if let Some(expected) = expected {
+                let evidence = evidence.unwrap();
+                assert_eq!(evidence.required_head_checks,expected);
+                assert_eq!(evidence.base_sha,"b".repeat(40));
+                assert!(!evidence.merge_authorized);
+            } else {
+                assert!(matches!(evidence,Err(Failure::EvidenceChanged)));
+            }
+            let trace = m.handle.join().unwrap();
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            assert_eq!(trace.len(), if changed {9} else {10});
+        }
+    }
 }

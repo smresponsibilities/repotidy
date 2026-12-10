@@ -125,7 +125,7 @@ mod tests {
 /// Independently retrieved classic and ruleset check requirements. A successful
 /// match is not a merge-readiness verdict (reviews, merge queue and base
 /// changes remain separate gates).
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PolicyObservation {
     pub branch: String,
     pub requirements: Vec<Requirement>,

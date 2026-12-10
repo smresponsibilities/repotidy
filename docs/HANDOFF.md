@@ -142,3 +142,9 @@ Added actual loopback HTTP request tests for forge observation (stable repositor
 ## E2E execution checkpoint
 
 Candidate 48575551680 passed 131 tests and strict Clippy, including the integrated encrypted repository lifecycle. Exact rustfmt exports for github.rs and git_fixture.rs from latest native preflight 48575774582 applied. Added an independent installed executable journey to Linux candidate so CLI coverage can execute before slower native matrix; full native package and browser/credential/security gates unchanged. New exact-head results pending. No merge.
+
+## Exact PR head/base policy integration
+
+Previous exact commit c2efac7: candidate 133 tests and strict Clippy; unified CI 48576295111 Linux, Windows and macOS Intel native passed, browser/security/competitor/Linux+Windows credentials passed; ARM and macOS credentials pending. Added bounded required_head_evidence joining stable PR identity/head/base branch/base SHA, classic/effective policies, actual exact-head checks and statuses with GitHub App IDs. Re-fetch policy and PR binding, reject drift, incomplete or ambiguous results; does not establish test merge commit, merge queue, thread resolution or authorization. Loopback fixture exercises matching app, wrong app, changed policy and GET-only trace. API sources: https://docs.github.com/en/rest/checks/runs and https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks. CI pending.
+
+Branch update failed for first candidate with generic connector error; no rulesets visible. This revision leaves workflow configuration unchanged; existing full CI should trigger from source changes if branch update succeeds.

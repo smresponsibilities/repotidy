@@ -71,7 +71,8 @@
     ],
     "pull_evidence": [
       "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
-      "github::tests::evidence_rejects_changed_head_and_truncated_checks"
+      "github::tests::evidence_rejects_changed_head_and_truncated_checks",
+      "github::tests::required_head_policy_rechecks_identity_app_and_policy"
     ],
     "pulls": [
       "github::tests::authored_external_pr_survives_deleted_head_repository"
