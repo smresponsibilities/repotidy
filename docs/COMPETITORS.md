@@ -30,3 +30,7 @@ Pinned source SHA, license SPDX or proprietary terms, platform matrix, release d
 ## Second-pass audit
 
 See [COMPETITOR_DEEP_DIVE.md](COMPETITOR_DEEP_DIVE.md) for source-level findings, expanded backup/governance competitors, public metadata snapshots, and test cases. In particular repjan already uses SQLite, ZIT-Suite uses Rust and native keyring dependencies, and delete-github-forks enumerates branch-associated PRs; these are not unique RepoTidy capabilities. GitDeck's current credential writer requires further inspection; do not assume plaintext from the README alone.
+
+## Adoption evidence (third pass)
+
+[COMPETITOR_ADOPTION.md](COMPETITOR_ADOPTION.md) expands the comparison with public counts, usage proxies and exact retrieved maintenance commits. New entries include RepoReaper, gh-repo-manager, fork-janitor and ghstats. repjan's displayed license is FSL-1.1-MIT, not plain MIT; git-tidy has conflicting license signals requiring review. No copying code before license verification.
