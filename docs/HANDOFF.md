@@ -7,3 +7,7 @@ Next actions: close P0 competitor pinned-source/runtime and independent demand e
 ## Second research pass
 
 Read [COMPETITOR_DEEP_DIVE.md](COMPETITOR_DEEP_DIVE.md) before further P0 work. Remaining gaps: pinned source coverage for all tools, exact current adoption/licenses/issues, isolated runtime tests, dependency spikes and disposable transfer/recovery. Runner DNS blocked; do not repeat installation attempts in same environment without changed conditions. Next agent should address RT-C01–C21 and remaining source paths, not repeat the initial README survey.
+
+## Third research pass
+
+Read [COMPETITOR_ADOPTION.md](COMPETITOR_ADOPTION.md) for public adoption snapshots and primary installation signals. Remaining work: exact release asset downloads, package windows, remaining pinned source and issue histories, independent pilot evidence, dependency spikes and isolated runtime. Do not repeat star collection unless updating dates; next pass should prioritize source and usage gaps.
