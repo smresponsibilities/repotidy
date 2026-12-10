@@ -43,7 +43,8 @@
       "encrypted_git_pair_rehearsal_requires_trusted_git"
     ],
     "git_evidence": [
-      "git_evidence::tests::malformed_and_truncated_status_never_becomes_clean"
+      "git_evidence::tests::malformed_and_truncated_status_never_becomes_clean",
+      "git_evidence::tests::imported_porcelain_reports_never_authorize_retention"
     ],
     "github": [
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
@@ -124,7 +125,8 @@
       "release_inspect_rejects_invalid_identity",
       "attention_cli_rejects_excessive_budget",
       "scoped_interfaces_reject_zero_selection",
-      "thread_cli_rejects_invalid_target"
+      "thread_cli_rejects_invalid_target",
+      "bundle_rehearsal_requires_explicit_trusted_absolute_paths"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

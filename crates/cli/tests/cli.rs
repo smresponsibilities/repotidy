@@ -370,3 +370,30 @@ fn thread_cli_rejects_invalid_target() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn bundle_rehearsal_requires_explicit_trusted_absolute_paths() {
+    for args in [
+        vec![
+            "backup",
+            "rehearse-bundle",
+            "git",
+            "capture",
+            "scratch",
+            "--json",
+        ],
+        vec![
+            "backup",
+            "rehearse-bundle",
+            "git",
+            "capture",
+            "scratch",
+            "--trusted",
+            "--json",
+        ],
+    ] {
+        let output = invoke(&args);
+        assert_eq!(output.status.code(), Some(4));
+        assert!(output.stdout.is_empty());
+    }
+}

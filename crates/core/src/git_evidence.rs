@@ -12,7 +12,7 @@ pub enum ParseError {
 
 const LIMIT: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct WorktreeStatus {
     pub staged: usize,
     pub unstaged: usize,
@@ -216,6 +216,38 @@ pub fn parse_worktrees(input: &[u8]) -> Result<Vec<Worktree>, ParseError> {
     Ok(result)
 }
 
+/// Caller-supplied bytes are not authenticated process output or live evidence.
+pub fn status_report(input: &[u8]) -> Result<serde_json::Value, ParseError> {
+    let status = parse_status(input)?;
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "provenance":"caller_supplied_git_porcelain_v2",
+        "status":status,
+        "observed_dirty":!status.clean_observed(),
+        "coverage_complete":false,
+        "live_authority":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
+pub fn worktrees_report(input: &[u8]) -> Result<serde_json::Value, ParseError> {
+    let trees = parse_worktrees(input)?;
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "provenance":"caller_supplied_git_worktree_porcelain",
+        "worktrees":trees.len(),
+        "locked":trees.iter().filter(|tree| tree.locked).count(),
+        "detached":trees.iter().filter(|tree| tree.detached).count(),
+        "prunable":trees.iter().filter(|tree| tree.prunable).count(),
+        "bare":trees.iter().filter(|tree| tree.bare).count(),
+        "coverage_complete":false,
+        "live_authority":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +293,25 @@ mod tests {
             parse_worktrees(&row.as_bytes()[..row.len() - 1]),
             Err(ParseError::Truncated)
         );
+    }
+
+    #[test]
+    fn imported_porcelain_reports_never_authorize_retention() {
+        let clean = status_report(b"").unwrap();
+        assert_eq!(clean["observed_dirty"], false);
+        assert_eq!(clean["coverage_complete"], false);
+        assert_eq!(clean["retention_authorized"], false);
+        let dirty = status_report(b"? private-name\0! secret-name\0").unwrap();
+        assert_eq!(dirty["observed_dirty"], true);
+        assert!(!dirty.to_string().contains("private-name"));
+        assert!(!dirty.to_string().contains("secret-name"));
+        assert!(status_report(b"? truncated").is_err());
+        let sha = "a".repeat(40);
+        let row = format!("worktree /private\0HEAD {sha}\0detached\0locked\0\0");
+        let report = worktrees_report(row.as_bytes()).unwrap();
+        assert_eq!(report["locked"], 1);
+        assert_eq!(report["detached"], 1);
+        assert_eq!(report["retention_authorized"], false);
+        assert!(!report.to_string().contains("/private"));
     }
 }

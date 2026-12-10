@@ -98,6 +98,14 @@ def installed_cli(binary, name, out):
         run("invalid_recipe", ["knowledge","import","--db",root/"missing-ledger.db","--stdin"],4,"{}")
         assert not (root/"missing-ledger.db").exists()
         run("missing_backup", ["backup","verify-ledger",root/"missing-ledger.db","1","a"*64,"--json"],5)
+        status = json.loads(run("local_status",["local","status","--stdin","--json"],2,"? fixture-private\x00! ignored\x00"))
+        assert status["status"]["untracked"] == 1 and status["status"]["ignored"] == 1
+        assert status["retention_authorized"] is False
+        run("truncated_status",["local","status","--stdin","--json"],4,"? truncated")
+        worktrees = json.loads(run("local_worktrees",["local","worktrees","--stdin","--json"],2,"worktree /fixture\x00HEAD "+"a"*40+"\x00detached\x00locked\x00\x00"))
+        assert worktrees["detached"] == 1 and worktrees["locked"] == 1
+        assert worktrees["retention_authorized"] is False
+        run("untrusted_bundle",["backup","rehearse-bundle","git","capture","scratch","--json"],4)
         blocked = [
             ("pull_threads",["pull-threads","fixture/repo","42","7","--token-stdin","--json"]),
             ("attention",["attention","10","--token-stdin","--json"]),
