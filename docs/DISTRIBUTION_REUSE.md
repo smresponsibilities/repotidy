@@ -39,3 +39,5 @@ Reuse Clickless's existing architecture: select exact stable release, verify SHA
 No directory research count is equivalent to actionable channels, published listings, or backlinks. Recheck release and license gates before any new RepoTidy submission. Never mass resubmit or infer store approval from a merged PR.
 
 Package-target now rechecks each listed open PR's stable provider ID, head/base SHA and refs as well as the repository and target branch. A same-number head update is explicitly evidence drift. This still does not establish an atomic observation or search closed PRs.
+
+The Scoop reconstruction preview supports the common single-x64 definition shape found in the owner shared bucket (Clickless and DIYPets); preserves metadata and exact conventional GitHub release URLs, with matching checkver/autoupdate declarations only. It hashes the actual local asset and checks the exact supplied original definition. It does not prove artifact provenance or ZIP layout, nor replace the existing native validation/planner. Candidate remains inert JSON for manual review.

@@ -386,6 +386,184 @@ impl Github {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScoopUpdate {
+    schema_version: u32,
+    product: crate::inventory::RepoId,
+    repository: String,
+    version: String,
+    asset_name: String,
+    artifact: crate::backup::ArtifactDigest,
+    existing_sha256: String,
+    existing_manifest: String,
+}
+
+fn stable_version(value: &str) -> Option<[u32; 3]> {
+    let mut parts = value.split('.');
+    let mut result = [0; 3];
+    for component in &mut result {
+        let part = parts.next()?;
+        if part.is_empty()
+            || (part.starts_with('0') && part.len() > 1)
+            || !part.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        *component = part.parse().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(result)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Prepare an inert update to an explicitly supplied existing single-x64
+/// Scoop definition. Only version, URL and hash may change. No ZIP extraction,
+/// Ruby, PowerShell, network, package writes, or submission.
+pub fn scoop_update_preview(
+    bytes: &[u8],
+    artifact: &std::path::Path,
+) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 512 * 1024 || !artifact.is_absolute() {
+        return Err(Failure::InvalidPath);
+    }
+    let input: ScoopUpdate = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    if input.schema_version != 1
+        || input.product.host() != "github.com"
+        || !crate::inventory::valid_path(&input.repository)
+        || input.asset_name.len() > 128
+        || !input.asset_name.ends_with(".zip")
+        || !input
+            .asset_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        || input.asset_name.starts_with('.')
+        || input.asset_name.contains("..")
+        || input.artifact.bytes == 0
+        || input.existing_manifest.len() > 256 * 1024
+    {
+        return Err(Failure::Malformed);
+    }
+    if sha256_hex(input.existing_manifest.as_bytes()) != input.existing_sha256 {
+        return Err(Failure::EvidenceChanged);
+    }
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&input.existing_manifest).map_err(|_| Failure::Malformed)?;
+    let object = manifest.as_object().ok_or(Failure::Malformed)?;
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "version"
+                | "description"
+                | "homepage"
+                | "license"
+                | "architecture"
+                | "bin"
+                | "shortcuts"
+                | "notes"
+                | "checkver"
+                | "autoupdate"
+        )
+    }) || object.get("license").and_then(serde_json::Value::as_str).is_none()
+    {
+        return Err(Failure::Malformed);
+    }
+    let previous = manifest["version"].as_str().ok_or(Failure::Malformed)?;
+    let old = stable_version(previous).ok_or(Failure::Malformed)?;
+    let new = stable_version(&input.version).ok_or(Failure::Malformed)?;
+    let previous = previous.to_owned();
+    let arch = manifest["architecture"]
+        .as_object()
+        .ok_or(Failure::Malformed)?;
+    if arch.len() != 1 {
+        return Err(Failure::Malformed);
+    }
+    let x64 = arch
+        .get("64bit")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(Failure::Malformed)?;
+    if x64.len() != 2 {
+        return Err(Failure::Malformed);
+    }
+    let url = |version: &str| {
+        format!(
+            "https://github.com/{}/releases/download/v{}/{}",
+            input.repository, version, input.asset_name
+        )
+    };
+    if x64.get("url").and_then(serde_json::Value::as_str) != Some(url(&previous).as_str()) {
+        return Err(Failure::EvidenceChanged);
+    }
+    let old_hash = x64
+        .get("hash")
+        .and_then(serde_json::Value::as_str)
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(Failure::Malformed)?;
+    // Existing autoupdate may use the same release pattern only. No checkver
+    // expressions or other architecture-specific update rules are interpreted.
+    if let Some(checkver) = object.get("checkver") {
+        if *checkver != serde_json::json!({"github":format!("https://github.com/{}", input.repository)})
+        {
+            return Err(Failure::Malformed);
+        }
+    }
+    if let Some(autoupdate) = object.get("autoupdate") {
+        if *autoupdate != serde_json::json!({"architecture":{"64bit":{"url":url("$version")}}}) {
+            return Err(Failure::Malformed);
+        }
+    }
+    crate::backup::verify_artifact(artifact, &input.artifact, 1024 * 1024 * 1024)
+        .map_err(|_| Failure::EvidenceChanged)?;
+    let state = if new < old {
+        "downgrade_refused"
+    } else if new == old {
+        if old_hash.eq_ignore_ascii_case(&input.artifact.sha256) {
+            "unchanged"
+        } else {
+            "same_version_checksum_conflict"
+        }
+    } else {
+        "manual_candidate_review"
+    };
+    let candidate = if state == "manual_candidate_review" {
+        manifest["version"] = input.version.clone().into();
+        manifest["architecture"]["64bit"]["url"] = url(&input.version).into();
+        manifest["architecture"]["64bit"]["hash"] = input.artifact.sha256.clone().into();
+        Some(manifest)
+    } else {
+        None
+    };
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "state":state,
+        "product":input.product,
+        "repository":input.repository,
+        "previous_version":previous,
+        "version":input.version,
+        "existing_sha256":input.existing_sha256,
+        "local_artifact":input.artifact,
+        "local_artifact_bytes_verified":true,
+        "candidate":candidate,
+        "release_source_authenticated":false,
+        "archive_layout_verified":false,
+        "destination_revalidated":false,
+        "duplicate_absence_proven":false,
+        "installation_verified":false,
+        "submission_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +613,43 @@ mod tests {
         assert_eq!(summary["autoupdate_declared"], true);
         assert_eq!(summary["installation_verified"], false);
         assert!(!summary.to_string().contains("private"));
+    }
+
+    #[test]
+    fn scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.zip");
+        std::fs::write(&artifact, b"fixture bytes, not a ZIP").unwrap();
+        let digest = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        let old = serde_json::json!({
+            "version":"1.2.3","license":"MIT","bin":["fixture.exe"],
+            "architecture":{"64bit":{
+                "url":"https://github.com/fixture/product/releases/download/v1.2.3/fixture.zip",
+                "hash":"a".repeat(64)
+            }}
+        });
+        let old_text = old.to_string();
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","version":"1.2.4","asset_name":"fixture.zip",
+            "artifact":digest,"existing_sha256":sha256_hex(old_text.as_bytes()),
+            "existing_manifest":old_text
+        });
+        let run = |input: &serde_json::Value| {
+            scoop_update_preview(input.to_string().as_bytes(), &artifact)
+        };
+        let report = run(&input).unwrap();
+        assert_eq!(report["state"], "manual_candidate_review");
+        assert_eq!(report["candidate"]["bin"], old["bin"]);
+        assert_eq!(report["candidate"]["license"], old["license"]);
+        assert_eq!(report["candidate"]["version"], "1.2.4");
+        assert_eq!(report["submission_authorized"], false);
+        assert_eq!(report["archive_layout_verified"], false);
+        input["version"] = "1.2.2".into();
+        assert_eq!(run(&input).unwrap()["state"], "downgrade_refused");
+        input["version"] = "1.2.3".into();
+        assert_eq!(run(&input).unwrap()["state"], "same_version_checksum_conflict");
+        input["existing_sha256"] = "b".repeat(64).into();
+        assert_eq!(run(&input), Err(Failure::EvidenceChanged));
     }
 }

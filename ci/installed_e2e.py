@@ -134,6 +134,7 @@ def installed_cli(binary, name, out):
         run("invalid_preview",["retention","preview","--stdin","--json"],4,"{}")
         run("invalid_eligibility_identity",["knowledge","recheck","--db",root/"missing-ledger.db","github.com","0","eligibility","1","--stdin","--json"],4,"{}")
         assert not (root/"missing-ledger.db").exists()
+        run("invalid_package_preview",["package-preview","scoop","fixture.zip","--stdin","--json"],4,"{}")
         blocked = [
             ("package_target",["package-target","fixture/tap","42","main","Formula/fixture.rb","--token-stdin","--json"]),
             ("guideline",["knowledge","guideline","fixture/upstream","42","a"*40,"CONTRIBUTING.md","--token-stdin","--json"]),

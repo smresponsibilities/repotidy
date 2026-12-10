@@ -112,7 +112,8 @@
     "winget": [
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",
       "winget::tests::blob_identity_and_scoop_metadata_are_bounded_and_inert",
-      "github::tests::scoop_pinned_blob_rejects_mismatched_bytes"
+      "github::tests::scoop_pinned_blob_rejects_mismatched_bytes",
+      "winget::tests::scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering"
     ],
     "mcp": [
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override"
@@ -150,7 +151,8 @@
       "retention_preview_rejects_missing_input",
       "eligibility_recheck_validates_identity_before_opening_ledger",
       "guideline_rejects_arbitrary_document_paths",
-      "package_target_rejects_traversal_before_authentication"
+      "package_target_rejects_traversal_before_authentication",
+      "scoop_preview_refuses_relative_artifact"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"
