@@ -94,3 +94,24 @@ fn ci_scan_refuses_before_creating_snapshot_database() {
     assert_eq!(result.status.code(), Some(3));
     assert!(!path.exists());
 }
+
+#[test]
+fn new_live_commands_are_blocked_in_ci(){
+    for args in [
+        vec!["pulls","--token-stdin","--json"],
+        vec!["winget-manifest","Microsoft.WindowsTerminal","1.2.3","--token-stdin","--json"],
+    ] {
+        let result=Command::new(env!("CARGO_BIN_EXE_repotidy"))
+            .args(args).env("GITHUB_ACTIONS","true").output().unwrap();
+        assert_eq!(result.status.code(),Some(3));
+        let json=String::from_utf8(result.stdout).unwrap();
+        assert!(json.contains(r#""remote_mutation":false"#));
+    }
+}
+
+#[test]
+fn invalid_manifest_input_is_rejected_without_echo(){
+    let output=invoke(&["winget-manifest","../SYNTHETIC_SECRET","1","--token-stdin","--json"]);
+    assert_eq!(output.status.code(),Some(4));
+    assert!(!String::from_utf8(output.stderr).unwrap().contains("SYNTHETIC_SECRET"));
+}

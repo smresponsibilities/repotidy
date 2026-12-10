@@ -8,7 +8,7 @@ use std::io::{IsTerminal, Read};
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -35,6 +35,8 @@ fn main() -> ExitCode {
             Outcome::Partial
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),
+        ["pulls", "--token-stdin", "--json"] => pull_session(),
+        ["winget-manifest", package, version, "--token-stdin", "--json"] => manifest_session(package, version),
         ["scan", "--token-stdin", "--json", "--snapshot-db", path] if !path.is_empty() => {
             scan_session(Some(Path::new(path)))
         }
@@ -58,28 +60,67 @@ fn main() -> ExitCode {
     ExitCode::from(outcome.code())
 }
 
-fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
+fn connect_session() -> Result<Github, Outcome> {
     let stdin = std::io::stdin();
     if stdin.is_terminal() || std::env::var_os("GITHUB_ACTIONS").is_some() {
         println!("{}", failed_scan_json(Failure::Unauthorized));
-        eprintln!("Live scan requires explicit noninteractive session credentials outside CI.");
-        return Outcome::Blocked;
+        eprintln!("Live observations require explicit noninteractive session credentials outside CI.");
+        return Err(Outcome::Blocked);
     }
     let mut token = String::new();
     if stdin.lock().take(4098).read_to_string(&mut token).is_err() || token.len() > 4097 {
         println!("{}", failed_scan_json(Failure::Unauthorized));
-        return Outcome::Blocked;
+        return Err(Outcome::Blocked);
     }
     let token = token.trim_end_matches(['\r', '\n']);
-    let mut provider = match Github::connect(token) {
-        Ok(provider) => provider,
+    match Github::connect(token) {
+        Ok(provider) => Ok(provider),
         Err(failure) => {
             println!("{}", failed_scan_json(failure));
-            return match failure {
+            Err(match failure {
                 Failure::Unauthorized | Failure::Forbidden => Outcome::Blocked,
                 _ => Outcome::Operational,
-            };
+            })
         }
+    }
+}
+
+fn pull_session() -> Outcome {
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
+    };
+    let result = provider.authored_pulls(10,1000);
+    println!("{}",result.json());
+    if result.complete() {Outcome::Complete} else {Outcome::Partial}
+}
+
+fn manifest_session(package:&str,version:&str)->Outcome {
+    if !repotidy_core::winget::valid_package_version(package,version) {
+        eprintln!("Invalid package or version.");
+        return Outcome::Invalid;
+    }
+    let provider=match connect_session(){
+        Ok(provider)=>provider,
+        Err(outcome)=>return outcome,
+    };
+    match provider.winget_manifest(package,version){
+        Ok(observation)=>{
+            println!("{}",observation.json());
+            // Manifest presence never establishes publication or installation.
+            Outcome::Partial
+        }
+        Err(failure)=>{
+            println!("{}",failed_scan_json(failure));
+            Outcome::Partial
+        }
+    }
+}
+
+fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
+    let mut provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
     };
     let scope = provider.scope();
     let result = scan(&mut provider, scope, 100);

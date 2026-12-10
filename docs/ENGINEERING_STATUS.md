@@ -105,3 +105,7 @@ Added streaming SHA-256 artifact verification using already-locked ring 0.17.14 
 ## Registered-root discovery candidate (#8)
 
 Added opt-in bounded filesystem marker discovery, explicit absolute existing root, protected subtree exclusions, symlink/reparse-point refusal, path containment, recursion/entry budget, deterministic result ordering and partial warnings. Detects ordinary .git, linked-worktree marker file and bare repository marker without reading config or executing Git. Stops at candidate worktree boundaries; nested clones require explicitly registered roots. Marker detection is not verified Git identity. Network mount detection, race-safe descriptors, Windows ACL and full machine registry remain pending. Three test functions (symlink fixture Unix-only, explicitly platform-scoped), actual Git identity validation not claimed. Candidate CI pending.
+
+## Read-only observation CLI integration (#5 #6)
+
+Exposed authored PR discovery and pinned WinGet manifest observation via explicit session-token stdin commands, shared authentication helper, strict package/version prevalidation and redacted failures. All live commands blocked in CI before credential reading. Manifest output always partial, not publication/install proof. Two CLI integration tests. Real account execution, native credential storage, PR evidence CLI and persistent obligation reconciliation still open. Candidate CI pending.
