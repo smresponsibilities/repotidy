@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; exact formatting and installed Linux E2E
+# Candidate source validation; exact-head policy formatted and tested
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

@@ -282,7 +282,11 @@ impl Github {
             || binding.number != pr.number
             || binding.user.id != pr.author.provider_id()
             || binding.base.repo.id != pr.upstream.provider_id()
-            || !binding.base.repo.full_name.eq_ignore_ascii_case(&pr.upstream_path)
+            || !binding
+                .base
+                .repo
+                .full_name
+                .eq_ignore_ascii_case(&pr.upstream_path)
             || binding.head.sha != pr.head_sha
             || binding.state != "open"
             || binding.draft != pr.draft
@@ -314,7 +318,9 @@ impl Github {
         let policy = self.required_policy(&pr.upstream_path, &before.base.branch)?;
         let prefix = format!("repos/{}/commits/{}", pr.upstream_path, pr.head_sha);
         let mut url = self.endpoint(&format!("{prefix}/check-runs"))?;
-        url.query_pairs_mut().append_pair("filter", "latest").append_pair("per_page", "100");
+        url.query_pairs_mut()
+            .append_pair("filter", "latest")
+            .append_pair("per_page", "100");
         let (checks, ch): (CheckBatch, _) = self.get(url)?;
         let mut url = self.endpoint(&format!("{prefix}/status"))?;
         url.query_pairs_mut().append_pair("per_page", "100");
@@ -334,8 +340,14 @@ impl Github {
         let mut rows = Vec::new();
         let mut ids = BTreeSet::new();
         for check in checks.check_runs {
-            let context = check.name.filter(|s| !s.is_empty() && s.len() <= 512).ok_or(Failure::Malformed)?;
-            if check.id == 0 || !ids.insert(check.id) || !check.head_sha.eq_ignore_ascii_case(&pr.head_sha) {
+            let context = check
+                .name
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+                .ok_or(Failure::Malformed)?;
+            if check.id == 0
+                || !ids.insert(check.id)
+                || !check.head_sha.eq_ignore_ascii_case(&pr.head_sha)
+            {
                 return Err(Failure::Malformed);
             }
             let app_id = check.app.map(|app| app.id);
@@ -344,14 +356,26 @@ impl Github {
             }
             let success = match (check.status.as_str(), check.conclusion.as_deref()) {
                 ("completed", Some("success")) => Evidence::Pass,
-                ("completed", Some("failure" | "timed_out" | "action_required" | "startup_failure")) => Evidence::Fail,
+                (
+                    "completed",
+                    Some("failure" | "timed_out" | "action_required" | "startup_failure"),
+                ) => Evidence::Fail,
                 _ => Evidence::Unknown,
             };
-            rows.push(CheckRow { context, app_id, head: check.head_sha, success });
+            rows.push(CheckRow {
+                context,
+                app_id,
+                head: check.head_sha,
+                success,
+            });
         }
         ids.clear();
         for status in statuses.statuses {
-            if status.id == 0 || !ids.insert(status.id) || status.context.is_empty() || status.context.len() > 512 {
+            if status.id == 0
+                || !ids.insert(status.id)
+                || status.context.is_empty()
+                || status.context.len() > 512
+            {
                 return Err(Failure::Malformed);
             }
             let success = match status.state.as_str() {
@@ -359,7 +383,12 @@ impl Github {
                 "failure" | "error" => Evidence::Fail,
                 _ => Evidence::Unknown,
             };
-            rows.push(CheckRow { context: status.context, app_id: None, head: statuses.sha.clone(), success });
+            rows.push(CheckRow {
+                context: status.context,
+                app_id: None,
+                head: statuses.sha.clone(),
+                success,
+            });
         }
         // A matching context from both status and check APIs is ambiguous.
         // Do not pass an app-bound check when a same-name legacy status exists.
@@ -367,7 +396,10 @@ impl Github {
         if result == Evidence::Pass
             && (policy.required_workflows_present
                 || policy.requirements.iter().any(|requirement| {
-                    rows.iter().filter(|row| row.context == requirement.context).count() != 1
+                    rows.iter()
+                        .filter(|row| row.context == requirement.context)
+                        .count()
+                        != 1
                 }))
         {
             result = Evidence::Unknown;
