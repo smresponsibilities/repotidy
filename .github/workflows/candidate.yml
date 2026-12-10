@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: backup, registered-root discovery and observation CLI
+# Batch: remote deep dependency observations
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

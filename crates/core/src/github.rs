@@ -726,6 +726,67 @@ mod tests {
         assert_eq!(m.handle.join().unwrap().len(), 6);
     }
 
+
+    fn deep_repo_fixture(id:u64,path:&str,fork:bool)->(u16,String,String){
+        let parent=if fork{serde_json::json!({"id":41,"full_name":"upstream/project"})}else{serde_json::Value::Null};
+        (200,String::new(),serde_json::json!({"id":id,"full_name":path,"owner":{"id":9},"fork":fork,
+            "has_pages":false,"default_branch":"main","parent":parent,"source":parent}).to_string())
+    }
+    fn deep_json(value:serde_json::Value)->(u16,String,String){(200,String::new(),value.to_string())}
+    fn deep_empty()->(u16,String,String){deep_json(serde_json::json!([]))}
+    fn deep_workflows()->(u16,String,String){deep_json(serde_json::json!({"total_count":1,"workflows":[{"id":88}]}))}
+
+    #[test]
+    fn deep_observation_preserves_other_author_pull_even_with_partial_coverage(){
+        use crate::deep_scan::Family;
+        let repo=deep_repo_fixture(7,"fixture/fork",true);
+        let mut branches=deep_json(serde_json::json!([{"name":"main","commit":{"sha":"a".repeat(40)}}]));
+        branches.1="Link: <https://api.github.com/next>; rel=\"next\"\r\n".into();
+        let pulls=deep_json(serde_json::json!([{"number":9,"state":"open","head":{"sha":"b".repeat(40),"repo":{"id":7,"full_name":"fixture/fork"}},"user":{"id":999}}]));
+        let m=mock(vec![pr_actor(),repo.clone(),branches,deep_empty(),deep_empty(),deep_empty(),deep_empty(),deep_workflows(),
+            deep_empty(),deep_repo_fixture(41,"upstream/project",false),pulls,repo]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/fork");
+        assert_eq!(result.errors.get(&Family::Branches),Some(&Failure::PageBudget));
+        assert_eq!(result.branches.len(),1);
+        assert_eq!(result.open_pulls.len(),1);
+        assert_eq!(result.open_pulls.iter().next().unwrap().number,9);
+        assert_eq!(result.workflow_ids,vec![88]);
+        assert!(result.identity_revalidated);
+        assert!(!result.absence_proven);
+        assert_eq!(result.requests,11);
+        let trace=m.handle.join().unwrap();
+        assert_eq!(trace.len(),12);
+        assert!(trace.iter().any(|x|x.contains("/repos/upstream/project/pulls?") && !x.contains("author")));
+    }
+
+    #[test]
+    fn deep_observation_refuses_replaced_identity_before_fanout(){
+        use crate::deep_scan::Family;
+        let m=mock(vec![pr_actor(),deep_repo_fixture(8,"fixture/fork",true)]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/fork");
+        assert_eq!(result.errors.get(&Family::Identity),Some(&Failure::Forbidden));
+        assert_eq!(result.requests,1);
+        assert!(!result.identity_revalidated);
+        assert_eq!(m.handle.join().unwrap().len(),2);
+    }
+
+    #[test]
+    fn deep_observation_retains_positive_ids_on_later_failure(){
+        use crate::deep_scan::Family;
+        let repo=deep_repo_fixture(7,"fixture/project",false);
+        let m=mock(vec![pr_actor(),repo,deep_empty(),deep_empty(),deep_json(serde_json::json!([{"id":55}])),
+            (403,String::new(),String::new()),deep_empty(),deep_workflows(),deep_empty(),deep_repo_fixture(8,"fixture/project",false)]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project");
+        assert_eq!(result.release_ids,vec![55]);
+        assert_eq!(result.errors.get(&Family::ChildForks),Some(&Failure::Forbidden));
+        assert_eq!(result.errors.get(&Family::Revalidation),Some(&Failure::EvidenceChanged));
+        assert!(!result.identity_revalidated && !result.absence_proven);
+        assert_eq!(m.handle.join().unwrap().len(),10);
+    }
+
     fn actor() -> (u16, String, String) {
         (200, String::new(), r#"{"id":9}"#.into())
     }

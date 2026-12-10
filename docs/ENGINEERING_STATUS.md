@@ -113,3 +113,7 @@ Exposed authored PR discovery and pinned WinGet manifest observation via explici
 ## Verified native and candidate results
 
 Native run 48544998097 at 86dd012 passed all four platforms with 70 distinct tests each plus three repeated Git fixture stress runs; ARM64 collision fixed. Artifacts Intel macOS 16405653098, ARM64 16405288284, Windows 16405283326, Linux 16404443397. Linux candidate runs 48545601086 (73 tests), 48545826687 (76), and 48546006136 (78) all passed strict Clippy and tests. Unix-only symlink test explicitly platform scoped; Windows expected one fewer applicable test. Security run 48545601060 passed after adding already-locked ring direct dependency. Exact CI-exported formatted sources committed; native rerun required. No license selected: public repository currently unlicensed, publish=false until explicit owner choice. No token, real user repository scan or mutation.
+
+## Remote deep observation (#8)
+
+Added bounded credential-visible repository identity and ownership verification, branch/tag refs, release/fork/deployment/workflow IDs, Pages metadata, open PR observations (all authors on own/parent/source repositories), final identity revalidation. One page per family; full page or Link is partial, accepted positive rows remain even on subsequent failure. No absence claim, no network-wide coverage, no proof of unique work or required scope. Three loopback tests authored. Native and candidate CI pending. References: https://docs.github.com/en/rest/pulls/pulls and https://docs.github.com/en/rest/repos/repos .

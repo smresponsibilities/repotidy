@@ -5,6 +5,7 @@
 pub mod attention;
 pub mod backup;
 pub mod discovery;
+pub mod deep_scan;
 pub mod git_evidence;
 pub mod github;
 pub mod inventory;
