@@ -458,3 +458,20 @@ fn release_queue_missing_database_is_not_created() {
     assert_eq!(output.status.code(), Some(5));
     assert!(!path.exists());
 }
+
+#[test]
+fn preferences_reject_invalid_scope_before_storage() {
+    let output = invoke(&[
+        "preferences",
+        "record",
+        "--db",
+        "never-preferences.db",
+        "--actor",
+        "1",
+        "--selection",
+        "0",
+        "--stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

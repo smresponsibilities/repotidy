@@ -119,6 +119,13 @@ def installed_cli(binary, name, out):
         assert queue["submission_authorized"] is False
         other = json.loads(run("release_queue_other_scope",["release","queue","--db",release_db,"--actor","1","--selection","3","--json"],2))
         assert not other["rows"]
+        pref_db = root / "preferences.db"
+        pref_input = {"schema_version":1,"scope":{"actor":{"host":"github.com","provider_id":1},"selection":2},"revision":1,"entries":[]}
+        pref_args = ["preferences","record","--db",pref_db,"--actor","1","--selection","2","--stdin","--json"]
+        run("preferences_record",pref_args,2,json.dumps(pref_input))
+        run("preferences_retry",pref_args,2,json.dumps(pref_input))
+        pref_input["scope"]["selection"] = 3
+        run("preferences_wrong_scope",pref_args,4,json.dumps(pref_input))
         blocked = [
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),

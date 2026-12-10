@@ -512,8 +512,8 @@ fn valid_scope(scope: &crate::inventory::Scope) -> bool {
 
 impl ReleaseStore {
     pub fn open(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
-        let mut conn = crate::db_guard::open(path, true, true)
-            .map_err(|_| ReleaseStoreError::Database)?;
+        let mut conn =
+            crate::db_guard::open(path, true, true).map_err(|_| ReleaseStoreError::Database)?;
         conn.busy_timeout(std::time::Duration::from_secs(3))?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -527,8 +527,8 @@ impl ReleaseStore {
     }
 
     pub fn open_read_only(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
-        let conn = crate::db_guard::open(path, false, false)
-            .map_err(|_| ReleaseStoreError::Database)?;
+        let conn =
+            crate::db_guard::open(path, false, false).map_err(|_| ReleaseStoreError::Database)?;
         conn.busy_timeout(std::time::Duration::from_secs(3))?;
         validate_release_schema(&conn)?;
         Ok(Self { conn })

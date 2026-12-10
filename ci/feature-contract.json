@@ -101,7 +101,8 @@
       "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale"
     ],
     "snapshots": [
-      "snapshots::tests::history_survives_reopen_without_scope_leakage"
+      "snapshots::tests::history_survives_reopen_without_scope_leakage",
+      "snapshots::tests::preferences_survive_rename_and_reject_scope_conflict"
     ],
     "winget": [
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",
@@ -138,7 +139,8 @@
       "bundle_rehearsal_requires_explicit_trusted_absolute_paths",
       "package_content_rejects_untrusted_paths_before_authentication",
       "public_registry_cli_blocks_network_in_ci_and_invalid_paths",
-      "release_queue_missing_database_is_not_created"
+      "release_queue_missing_database_is_not_created",
+      "preferences_reject_invalid_scope_before_storage"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

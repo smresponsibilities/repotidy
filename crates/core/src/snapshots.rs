@@ -270,6 +270,218 @@ impl SnapshotStore {
     }
 }
 
+/// User labels are bound to stable IDs, not mutable repository paths.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Preference {
+    repository: RepoId,
+    alias: Option<String>,
+    group: Option<String>,
+    excluded: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preferences {
+    schema_version: u32,
+    scope: Scope,
+    revision: u32,
+    entries: Vec<Preference>,
+}
+
+impl Preferences {
+    fn validate(&self, scope: &Scope) -> bool {
+        let label = |value: &str| {
+            !value.trim().is_empty()
+                && value.len() <= 128
+                && !value.chars().any(char::is_control)
+        };
+        self.schema_version == 1
+            && &self.scope == scope
+            && scope.selection > 0
+            && scope.actor.host() == "github.com"
+            && self.revision > 0
+            && self.entries.len() <= 1000
+            && self.entries.iter().all(|entry| {
+                entry.repository.host() == scope.actor.host()
+                    && entry.alias.as_deref().is_none_or(label)
+                    && entry.group.as_deref().is_none_or(label)
+            })
+            && self
+                .entries
+                .iter()
+                .map(|entry| &entry.repository)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == self.entries.len()
+    }
+
+    pub fn parse(scope: &Scope, bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > 512 * 1024 {
+            return Err(StoreError::Invalid);
+        }
+        let mut value: Self = serde_json::from_slice(bytes).map_err(|_| StoreError::Invalid)?;
+        if !value.validate(scope) {
+            return Err(StoreError::Invalid);
+        }
+        value.entries.sort_by(|a, b| a.repository.cmp(&b.repository));
+        Ok(value)
+    }
+
+    /// Presentational filtering only: retain excluded identities and unknown labels.
+    pub fn view(&self, snapshot: &Snapshot) -> Result<serde_json::Value> {
+        if !snapshot.validate() || !self.validate(&snapshot.scope) {
+            return Err(StoreError::Invalid);
+        }
+        let labels: std::collections::BTreeMap<_, _> = self
+            .entries
+            .iter()
+            .map(|entry| (&entry.repository, entry))
+            .collect();
+        let observed: std::collections::BTreeSet<_> =
+            snapshot.repositories.iter().map(|repo| &repo.id).collect();
+        let mut visible = Vec::new();
+        let mut excluded = Vec::new();
+        for repo in &snapshot.repositories {
+            let preference = labels.get(&repo.id);
+            let row = serde_json::json!({
+                "repository":repo,
+                "alias":preference.and_then(|entry| entry.alias.as_deref()),
+                "group":preference.and_then(|entry| entry.group.as_deref()),
+                "excluded":preference.is_some_and(|entry| entry.excluded)
+            });
+            if preference.is_some_and(|entry| entry.excluded) {
+                excluded.push(row);
+            } else {
+                visible.push(row);
+            }
+        }
+        let unmatched = self
+            .entries
+            .iter()
+            .filter(|entry| !observed.contains(&entry.repository))
+            .count();
+        let visible_count = visible.len();
+        let excluded_count = excluded.len();
+        visible.truncate(1000);
+        excluded.truncate(1000);
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":snapshot.scope,
+            "completeness":"historical",
+            "source_complete":snapshot.failure.is_none(),
+            "observed_at_unix":snapshot.observed_at,
+            "preference_revision":self.revision,
+            "visible_count":visible_count,
+            "excluded_count":excluded_count,
+            "unmatched_preference_count":unmatched,
+            "truncated":visible_count>1000 || excluded_count>1000,
+            "visible":visible,
+            "excluded":excluded,
+            "live_authority":false,
+            "retention_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+const PREF_SCHEMA: &str = "
+CREATE TABLE preference_revision(
+    host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
+    revision INTEGER NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(host,actor,selection,revision)
+);
+PRAGMA application_id=1381256278;
+PRAGMA user_version=1;";
+
+pub struct PreferenceStore {
+    conn: Connection,
+}
+
+fn validate_pref_schema(conn: &Connection) -> Result<()> {
+    let canonical = Connection::open_in_memory()?;
+    canonical.execute_batch(PREF_SCHEMA)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+    if version != 1
+        || app != 1381256278
+        || db_guard::schema_objects(conn)? != db_guard::schema_objects(&canonical)?
+    {
+        return Err(StoreError::UnknownSchema);
+    }
+    Ok(())
+}
+
+impl PreferenceStore {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut conn = db_guard::open(path, true, true)?;
+        conn.busy_timeout(Duration::from_secs(3))?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if version == 0 && app == 0 && db_guard::schema_objects(&tx)?.is_empty() {
+            tx.execute_batch(PREF_SCHEMA)?;
+        }
+        validate_pref_schema(&tx)?;
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = db_guard::open(path, false, false)?;
+        conn.busy_timeout(Duration::from_secs(3))?;
+        validate_pref_schema(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Exact revision sequence: identical retries succeed; stale writers fail.
+    pub fn record(&mut self, scope: &Scope, bytes: &[u8]) -> Result<u32> {
+        let value = Preferences::parse(scope, bytes)?;
+        let payload = serde_json::to_string(&value).map_err(|_| StoreError::Invalid)?;
+        let actor = scope.actor.provider_id().to_string();
+        let selection = scope.selection.to_string();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let prior: Option<(u32, String)> = tx.query_row(
+            "SELECT revision,payload FROM preference_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
+            params![scope.actor.host(),actor,selection],
+            |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional()?;
+        match prior {
+            Some((revision, old)) if revision == value.revision && old == payload => {}
+            Some((revision, _)) if revision.checked_add(1) != Some(value.revision) => {
+                return Err(StoreError::Conflict);
+            }
+            None if value.revision != 1 => return Err(StoreError::Conflict),
+            _ => {
+                tx.execute(
+                    "INSERT INTO preference_revision VALUES (?1,?2,?3,?4,?5)",
+                    params![scope.actor.host(),actor,selection,value.revision,payload],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(value.revision)
+    }
+
+    pub fn latest(&self, scope: &Scope) -> Result<Option<Preferences>> {
+        let prior: Option<(u32, String)> = self.conn.query_row(
+            "SELECT revision,payload FROM preference_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
+            params![scope.actor.host(),scope.actor.provider_id().to_string(),scope.selection.to_string()],
+            |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional()?;
+        let Some((revision, payload)) = prior else {
+            return Ok(None);
+        };
+        let value = Preferences::parse(scope, payload.as_bytes())?;
+        if value.revision != revision {
+            return Err(StoreError::Invalid);
+        }
+        Ok(Some(value))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +611,48 @@ mod tests {
             .execute("UPDATE snapshot SET payload='{}'", [])
             .unwrap();
         assert_eq!(store.latest(&snapshot.scope), Err(StoreError::Invalid));
+    }
+
+    #[test]
+    fn preferences_survive_rename_and_reject_scope_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.db");
+        let selected = scope(1, 2);
+        let other = scope(1, 3);
+        let mut snapshot = fixture(selected.clone(), 10);
+        let mut value = Preferences {
+            schema_version: 1,
+            scope: selected.clone(),
+            revision: 1,
+            entries: vec![Preference {
+                repository: snapshot.repositories[0].id.clone(),
+                alias: Some("maintained project".into()),
+                group: Some("tools".into()),
+                excluded: true,
+            }],
+        };
+        let mut store = PreferenceStore::open(&path).unwrap();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert_eq!(store.record(&selected, &bytes), Ok(1));
+        assert_eq!(store.record(&selected, &bytes), Ok(1));
+        assert_eq!(store.record(&other, &bytes), Err(StoreError::Invalid));
+        value.entries[0].excluded = false;
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert_eq!(store.record(&selected, &bytes), Err(StoreError::Conflict));
+        drop(store);
+        let store = PreferenceStore::open_read_only(&path).unwrap();
+        let saved = store.latest(&selected).unwrap().unwrap();
+        assert!(store.latest(&other).unwrap().is_none());
+        snapshot.repositories[0].path = "renamed/new-name".into();
+        let report = saved.view(&snapshot).unwrap();
+        assert_eq!(report["excluded_count"], 1);
+        assert_eq!(report["excluded"][0]["alias"], "maintained project");
+        assert_eq!(report["retention_authorized"], false);
+        snapshot.repositories[0].id = RepoId::new("github.com", 43).unwrap();
+        let report = saved.view(&snapshot).unwrap();
+        assert_eq!(report["visible_count"], 1);
+        assert_eq!(report["unmatched_preference_count"], 1);
+        snapshot.scope = other;
+        assert!(saved.view(&snapshot).is_err());
     }
 }
