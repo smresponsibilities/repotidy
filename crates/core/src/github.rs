@@ -582,6 +582,27 @@ mod tests {
                     .contains("authorization: bearer fixture-only"));
                 // Record method/path only, never authorization headers.
                 let request_line = text.lines().next().unwrap().to_owned();
+                if request_line.starts_with("POST ") {
+                    assert_eq!(request_line, "POST /graphql HTTP/1.1");
+                    let length = text
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    assert!(length <= 8192);
+                    let mut body = vec![0; length];
+                    stream.read_exact(&mut body).unwrap();
+                    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let query = value["query"].as_str().unwrap();
+                    assert!(query.starts_with("query ReviewThreads("));
+                    assert!(!query.contains("mutation"));
+                    assert_eq!(value["variables"]["owner"], "upstream");
+                    assert_eq!(value["variables"]["name"], "project");
+                    assert_eq!(value["variables"]["number"], 7);
+                }
                 if headers.contains("X-Fixture-Expect-Conditional: yes") {
                     assert!(text
                         .to_ascii_lowercase()
