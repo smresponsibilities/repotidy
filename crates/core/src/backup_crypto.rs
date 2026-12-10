@@ -24,6 +24,7 @@ pub enum Purpose {
     Manifest = 2,
     GitBundle = 3,
     LocalState = 4,
+    RecoveryKeys = 5,
 }
 
 /// Intentionally no Debug, Serialize or Clone implementation for the key.

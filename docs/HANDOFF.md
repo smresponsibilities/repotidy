@@ -114,3 +114,7 @@ Candidate 48570099409 identified two recovery key dereference/type-coercion comp
 ## Local archive lint correction
 
 Candidate 48571077862 executed 124 tests successfully, but strict Clippy failed manual_is_ascii_check in portable filename validation. Both Linux and Windows native jobs stopped at that same lint. Replaced with is_ascii_digit without suppression. Full run 48571077937 passed preflight, browser, security, both Linux/Windows credential families (including binary recovery-key fixture); macOS queued. Native Git and WinGet certification still pending. Exact-head regression required.
+
+## Portable recovery package and durability candidate
+
+Export only keys for a validated snapshot as a bounded authenticated encrypted package, with a new independent wrapping key retained separately. No raw recovery key file; recovered keys in zeroizing memory, wrong key/tamper/unknown key tests and independent rehearsal after dropping original key store. Caller must authenticate manifest first; portable package bootstrap from snapshot plus authenticated manifest remains a separate UX concern. Added Unix parent-directory fsync after publication and destination directory creation; failure explicitly DurabilityUnknown, do not blindly retry. Windows directory durability, actual power-loss fault injection, offline wrapping-key custody and security review still open. CI pending.

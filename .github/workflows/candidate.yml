@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; archive ASCII lint regression
+# Candidate source validation; portable key export and directory durability
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

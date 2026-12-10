@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 const MAX_CIPHER: u64 = MAX_ARTIFACT + 64 * 1024;
 
-fn slot(component: Component) -> (&'static str, Purpose) {
+pub(crate) fn slot(component: Component) -> (&'static str, Purpose) {
     match component {
         Component::GitObjects => ("git-objects", Purpose::GitBundle),
         Component::WorkingTree => ("working-tree", Purpose::LocalState),
@@ -24,7 +24,7 @@ fn slot(component: Component) -> (&'static str, Purpose) {
     }
 }
 
-fn context(snapshot: &[u8; 32], label: &str) -> [u8; 32] {
+pub(crate) fn context(snapshot: &[u8; 32], label: &str) -> [u8; 32] {
     let mut ctx = Context::new(&SHA256);
     ctx.update(b"repotidy/backup/transaction/v1");
     ctx.update(snapshot);
@@ -71,6 +71,7 @@ pub fn capture_selected(
         }
     }
     private_directory(destination)?;
+    crate::backup_stream::sync_directory(destination.parent().ok_or(StreamError::Invalid)?)?;
     for (component, source) in selected {
         let (label, purpose) = slot(*component);
         let id = context(&snapshot, label);

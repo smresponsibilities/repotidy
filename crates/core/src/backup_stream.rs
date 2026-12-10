@@ -21,6 +21,7 @@ pub enum StreamError {
     Authentication,
     Recovery,
     Exists,
+    DurabilityUnknown,
 }
 
 fn key(bytes: &[u8; 32]) -> Result<LessSafeKey, StreamError> {
@@ -69,6 +70,18 @@ fn staging(destination: &Path) -> Result<tempfile::NamedTempFile, StreamError> {
     tempfile::NamedTempFile::new_in(parent).map_err(|_| StreamError::Io)
 }
 
+/// On Unix, sync the directory entry after publication. A failure means
+/// publication may already have occurred; never retry blindly.
+pub(crate) fn sync_directory(path: &Path) -> Result<(), StreamError> {
+    #[cfg(unix)]
+    File::open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| StreamError::DurabilityUnknown)?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 fn publish(staged: tempfile::NamedTempFile, destination: &Path) -> Result<(), StreamError> {
     staged.as_file().sync_all().map_err(|_| StreamError::Io)?;
     staged.persist_noclobber(destination).map_err(|e| {
@@ -78,7 +91,7 @@ fn publish(staged: tempfile::NamedTempFile, destination: &Path) -> Result<(), St
             StreamError::Io
         }
     })?;
-    Ok(())
+    sync_directory(destination.parent().ok_or(StreamError::Invalid)?)
 }
 
 /// Encrypt one selected regular file with bounded memory. Fresh random key
