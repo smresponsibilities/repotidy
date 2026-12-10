@@ -2,7 +2,7 @@
 
 //! Isolated CI-only feasibility probe; never uses an actual token or account.
 //! Separate process invocations establish persistence, not mock memory behavior.
-use keyring::v1::{Entry,Error};
+use keyring_core::{Entry,Error};
 use zeroize::Zeroizing;
 
 const SECRET:&str="repotidy-synthetic-fixture-not-a-token";
@@ -15,6 +15,13 @@ fn main(){
     let attempt=std::env::var("GITHUB_RUN_ATTEMPT").expect("CI attempt");
     assert!(!run.is_empty() && run.bytes().all(|b|b.is_ascii_digit()));
     assert!(!attempt.is_empty() && attempt.bytes().all(|b|b.is_ascii_digit()));
+    #[cfg(target_os="linux")]
+    let store=dbus_secret_service_keyring_store::Store::new();
+    #[cfg(target_os="windows")]
+    let store=windows_native_keyring_store::Store::new();
+    #[cfg(target_os="macos")]
+    let store=apple_native_keyring_store::keychain::Store::new();
+    keyring_core::set_default_store(store.unwrap_or_else(|_|panic!("explicit native store unavailable")));
     let service=format!("com.repotidy.ci.fixture.{run}.{attempt}");
     let account="synthetic-account-1";
     let entry=Entry::new(&service,account).unwrap_or_else(|_|panic!("native store entry unavailable"));

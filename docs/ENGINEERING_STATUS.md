@@ -201,3 +201,7 @@ Report candidate 48560310334 passed strict Clippy and 105 distinct tests, zero f
 ## Credential matrix runtime evidence
 
 Run 48560632883: actual Linux, Windows, macOS ARM64 and Intel separate process roundtrip markers all passed. Linux job failed separate cargo-deny invocation due to config option placement; no audit pass claimed. Fixed option placement per cargo-deny CLI documentation, and committed exact CI-generated separate lock (SHA-256 d6dfbb20affe34cce069d758534578e9966f433e23452dedab31b5b192f0d109). Rerun separate graph audit and native credential matrix; no root integration until passing. Triggered application security audit as part of full CI expansion. Browser and exact native runs still pending.
+
+## Credential dependency audit found an actual policy blocker
+
+Run 48561058290 Linux roundtrip passed, but separate cargo-deny audit correctly rejected RUSTSEC-2026-0370/0371/0372 (unmaintained zvariant, zbus_names, zvariant_derive via zbus 5 and keyring v1). No suppression. Replaced convenience keyring wrapper in the isolated spike with explicitly selected keyring-core 1.1.0, dbus-secret-service-keyring-store 1.0.1 (crypto-rust, vendored), Windows native 1.1.0 and Apple native 1.0.3 keychain. Removed obsolete candidate lock for CI resolution and separate audit. New graph must pass real four-target roundtrip and cargo-deny before root integration. References https://docs.rs/crate/dbus-secret-service-keyring-store/latest and https://docs.rs/keyring/latest/aarch64-apple-darwin/src/keyring/v1.rs.html .

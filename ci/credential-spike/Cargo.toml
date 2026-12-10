@@ -9,5 +9,14 @@ rust-version = "1.90"
 publish = false
 
 [dependencies]
-keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+keyring-core = "=1.1.0"
 zeroize = "=1.9.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store = { version = "=1.0.1", features = ["crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "=1.1.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
