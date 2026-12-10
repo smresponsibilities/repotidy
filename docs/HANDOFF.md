@@ -15,3 +15,7 @@ Read [COMPETITOR_ADOPTION.md](COMPETITOR_ADOPTION.md) for public adoption snapsh
 ## Fourth research pass
 
 Read [COMPETITOR_USAGE_AND_USER_EVIDENCE.md](COMPETITOR_USAGE_AND_USER_EVIDENCE.md). 39 issue records sampled from 8 repos, 33 issue-derived cases, seven primary Homebrew usage windows, 17 additional adjacent entries, gh-dash historical tracker evidence. Exact direct-competitor release downloads/npm inaccessible; preserve unknown. Next prioritize unsampled direct competitors and pinned mutation code, package/organization semantics, and isolated runtime; do not repeat this survey.
+
+## Fifth research pass
+
+Read [FEATURE_FEASIBILITY_MATRIX.md](FEATURE_FEASIBILITY_MATRIX.md) and [FEASIBILITY_STUDY.md](FEASIBILITY_STUDY.md). 50 capability groups mapped to competitor clusters, provider primitives, limiting conditions, existing RT tickets and release slices. 14 directly feasible, 30 conditional, 6 excluded from initial/product promises. First read-only alpha prioritizes P1–P3 and manual obligations. No live execution, native build, or disposable transfer/deletion proof; P0 stays open. Next do read-only technical spikes and remaining benchmark evidence, not another generic feature audit.
