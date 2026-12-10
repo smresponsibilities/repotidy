@@ -1,9 +1,7 @@
 name: CI-only candidate validation
-# Candidate source validation; exact-head policy formatted and tested
+# Strict exact-commit dry run; full CI calls this before the expensive matrix.
 on:
-  push:
-    branches: [docs/lifecycle-research-20261210]
-    paths: ['.github/workflows/candidate.yml']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,24 +14,32 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
-      - name: Format candidate and export exact diff
+      - name: Record exact candidate
         run: |
           mkdir -p evidence
           git rev-parse HEAD > evidence/base.txt
+          test "$(cat evidence/base.txt)" = "$GITHUB_SHA"
+      - name: Strict formatting check (never rewrite passing candidate)
+        id: fmt
+        run: cargo fmt --all -- --check
+      - name: Export exact formatter correction for review
+        if: failure() && steps.fmt.outcome == 'failure'
+        run: |
           cargo fmt --all
           git diff --binary > evidence/format.patch
           python ci/export-ci-files.py --source-only
+      - name: Locked dependency metadata
+        run: cargo metadata --locked --format-version 1 > evidence/metadata.json
       - name: Lint candidate without suppressing warnings
         run: |
           set -o pipefail
           cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee evidence/clippy.log
       - name: Test candidate
-        if: always()
+        if: success()
         run: |
           set -o pipefail
           cargo test --workspace --locked -- --nocapture 2>&1 | tee evidence/tests.log
       - name: Verify feature execution contract
-        if: always()
         run: |
           PYTHONPATH=ci python -c 'from pathlib import Path; from installed_e2e import require_coverage; require_coverage(Path("evidence/tests.log").read_text(), "linux-candidate", Path("evidence"))'
       - name: Build and execute installed CLI fixture on Linux
@@ -48,6 +54,8 @@ jobs:
               shutil.copy2("target/release/repotidy", binary)
               installed_cli(binary, "candidate", Path("evidence"))
           PY
+      - name: Verify source was not changed by validation
+        run: git diff --exit-code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
