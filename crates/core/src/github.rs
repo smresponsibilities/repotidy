@@ -394,14 +394,17 @@ mod tests {
             assert!(result.complete());
             assert_eq!(result.repositories.len(), count as usize);
             assert_eq!(m.handle.join().unwrap().len(), requests);
-            assert_eq!(result.json()["repositories"].as_array().unwrap().len(), count as usize);
+            assert_eq!(
+                result.json()["repositories"].as_array().unwrap().len(),
+                count as usize
+            );
         }
     }
 
     #[test]
     fn duplicate_next_link_and_repeated_page_preserve_evidence() {
         let link = "Link: <{origin}/user/repos?affiliation=owner&per_page=100&sort=full_name&direction=asc&page=2>; rel=\"next\"\r\n";
-        let m = mock(vec![actor(), (200, format!("{link}{link}"), rows(1,1))]);
+        let m = mock(vec![actor(), (200, format!("{link}{link}"), rows(1, 1))]);
         let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
         let scope = provider.scope();
         let result = scan(&mut provider, scope, 10);
@@ -409,7 +412,11 @@ mod tests {
         assert_eq!(result.repositories.len(), 1);
         assert_eq!(m.handle.join().unwrap().len(), 2);
 
-        let m = mock(vec![actor(), (200, String::new(), rows(1,100)), (200, String::new(), rows(1,1))]);
+        let m = mock(vec![
+            actor(),
+            (200, String::new(), rows(1, 100)),
+            (200, String::new(), rows(1, 1)),
+        ]);
         let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
         let scope = provider.scope();
         let result = scan(&mut provider, scope, 10);

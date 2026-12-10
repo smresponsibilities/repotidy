@@ -187,10 +187,18 @@ pub fn evaluate(
         return result(State::Blocked, Reason::InvalidArtifact, Actor::Contributor);
     }
     if release.artifact.arch != mapping.arch {
-        return result(State::Blocked, Reason::WrongArchitecture, Actor::Contributor);
+        return result(
+            State::Blocked,
+            Reason::WrongArchitecture,
+            Actor::Contributor,
+        );
     }
     if mapping.stable_only && release.prerelease {
-        return result(State::NotApplicable, Reason::PrereleaseExcluded, Actor::None);
+        return result(
+            State::NotApplicable,
+            Reason::PrereleaseExcluded,
+            Actor::None,
+        );
     }
     if !fresh(observed.observed_at, now, max_age) {
         return result(State::Unknown, Reason::StaleObservation, Actor::Unknown);
@@ -252,11 +260,23 @@ pub fn evaluate(
 
     match &observed.submission {
         Submission::Unknown => {
-            return result(State::Unknown, Reason::SubmissionCoverageUnknown, Actor::Unknown);
+            return result(
+                State::Unknown,
+                Reason::SubmissionCoverageUnknown,
+                Actor::Unknown,
+            );
         }
-        Submission::Present { version, artifact, state } => {
+        Submission::Present {
+            version,
+            artifact,
+            state,
+        } => {
             if version != &release.version || !artifact.matches(&release.artifact) {
-                return result(State::Blocked, Reason::ConflictingSubmission, Actor::Unknown);
+                return result(
+                    State::Blocked,
+                    Reason::ConflictingSubmission,
+                    Actor::Unknown,
+                );
             }
             return match state {
                 SubmissionState::Open => result(
@@ -269,11 +289,9 @@ pub fn evaluate(
                     Reason::MergedNotPublished,
                     Actor::Unknown,
                 ),
-                SubmissionState::Rejected => result(
-                    State::Blocked,
-                    Reason::PreviousRejection,
-                    Actor::Unknown,
-                ),
+                SubmissionState::Rejected => {
+                    result(State::Blocked, Reason::PreviousRejection, Actor::Unknown)
+                }
             };
         }
         Submission::NoneConfirmed => {}
@@ -298,19 +316,34 @@ mod tests {
 
     fn fixture() -> (Mapping, Release, Observation) {
         let product = RepoId::new("github.com", 1).unwrap();
-        let artifact = Artifact { arch: Arch::X64, sha256: "a".repeat(64) };
+        let artifact = Artifact {
+            arch: Arch::X64,
+            sha256: "a".repeat(64),
+        };
         (
             Mapping {
-                product: product.clone(), channel: Channel::WinGet,
-                package: "Fixture.Product".into(), arch: Arch::X64,
-                stable_only: true, automatic: false,
+                product: product.clone(),
+                channel: Channel::WinGet,
+                package: "Fixture.Product".into(),
+                arch: Arch::X64,
+                stable_only: true,
+                automatic: false,
             },
-            Release { product, version: "2026.12-r2".into(), prerelease: false, artifact },
+            Release {
+                product,
+                version: "2026.12-r2".into(),
+                prerelease: false,
+                artifact,
+            },
             Observation {
-                channel: Channel::WinGet, package: "Fixture.Product".into(),
-                observed_at: 95, publication: Publication::Absent,
-                submission: Submission::NoneConfirmed, install: None,
-                auto_wait_until: None, manual_exception: false,
+                channel: Channel::WinGet,
+                package: "Fixture.Product".into(),
+                observed_at: 95,
+                publication: Publication::Absent,
+                submission: Submission::NoneConfirmed,
+                install: None,
+                auto_wait_until: None,
+                manual_exception: false,
             },
         )
     }
@@ -318,96 +351,170 @@ mod tests {
     #[test]
     fn version_drift_is_distinct_from_submission_and_publication() {
         let (map, release, mut observation) = fixture();
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state, State::Drift);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::Drift
+        );
         observation.submission = Submission::Present {
-            version: release.version.clone(), artifact: release.artifact.clone(),
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
             state: SubmissionState::Open,
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::ExistingSubmission);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::ExistingSubmission
+        );
         observation.submission = Submission::Present {
-            version: release.version.clone(), artifact: release.artifact.clone(),
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
             state: SubmissionState::Merged,
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::MergedUnpublished);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::MergedUnpublished
+        );
         observation.publication = Publication::Published {
-            version: release.version.clone(), artifact: Some(release.artifact.clone()),
+            version: release.version.clone(),
+            artifact: Some(release.artifact.clone()),
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::PublishedUnverified);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::PublishedUnverified
+        );
     }
 
     #[test]
     fn only_matching_fresh_install_is_verified() {
         let (map, release, mut observation) = fixture();
         observation.publication = Publication::Published {
-            version: release.version.clone(), artifact: Some(release.artifact.clone()),
+            version: release.version.clone(),
+            artifact: Some(release.artifact.clone()),
         };
         observation.install = Some(Installation {
-            version: release.version.clone(), artifact: release.artifact.clone(),
-            observed_at: 98, succeeded: true,
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            observed_at: 98,
+            succeeded: true,
         });
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::Verified);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::Verified
+        );
         observation.install.as_mut().unwrap().succeeded = false;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::InstallFailed);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::InstallFailed
+        );
         observation.install.as_mut().unwrap().artifact.sha256 = "b".repeat(64);
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::PublishedUnverified);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::PublishedUnverified
+        );
         observation.install.as_mut().unwrap().artifact = release.artifact.clone();
         observation.install.as_mut().unwrap().observed_at = 1;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::PublishedUnverified);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::PublishedUnverified
+        );
     }
 
     #[test]
     fn duplicate_ambiguity_and_rejection_block_new_submission() {
         let (map, release, mut observation) = fixture();
         observation.submission = Submission::Unknown;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::SubmissionCoverageUnknown);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::SubmissionCoverageUnknown
+        );
         observation.submission = Submission::Present {
-            version: "different".into(), artifact: release.artifact.clone(),
+            version: "different".into(),
+            artifact: release.artifact.clone(),
             state: SubmissionState::Open,
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::ConflictingSubmission);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::ConflictingSubmission
+        );
         observation.submission = Submission::Present {
-            version: release.version.clone(), artifact: release.artifact.clone(),
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
             state: SubmissionState::Rejected,
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::PreviousRejection);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::PreviousRejection
+        );
     }
 
     #[test]
     fn identity_architecture_and_checksum_fail_closed() {
         let (map, release, mut observation) = fixture();
         observation.package = "Fixture.Other".into();
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::IdentityMismatch);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::IdentityMismatch
+        );
         observation.package = map.package.clone();
         observation.publication = Publication::Published {
             version: release.version.clone(),
-            artifact: Some(Artifact { arch: Arch::Arm64, sha256: "a".repeat(64) }),
+            artifact: Some(Artifact {
+                arch: Arch::Arm64,
+                sha256: "a".repeat(64),
+            }),
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::WrongArchitecture);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::WrongArchitecture
+        );
         observation.publication = Publication::Published {
             version: release.version.clone(),
-            artifact: Some(Artifact { arch: Arch::X64, sha256: "b".repeat(64) }),
+            artifact: Some(Artifact {
+                arch: Arch::X64,
+                sha256: "b".repeat(64),
+            }),
         };
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::ChecksumMismatch);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::ChecksumMismatch
+        );
     }
 
     #[test]
     fn stale_missing_prerelease_and_automatic_updates() {
         let (mut map, mut release, mut observation) = fixture();
         release.prerelease = true;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::NotApplicable);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::NotApplicable
+        );
         release.prerelease = false;
         observation.observed_at = 1;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::StaleObservation);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::StaleObservation
+        );
         observation.observed_at = 95;
         observation.publication = Publication::Unknown;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::PublicationUnknown);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::PublicationUnknown
+        );
         observation.publication = Publication::Absent;
         map.automatic = true;
         observation.auto_wait_until = Some(120);
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::AwaitingAutomation);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::AwaitingAutomation
+        );
         observation.auto_wait_until = Some(99);
-        assert_eq!(evaluate(&map,&release,&observation,100,20).state,State::Drift);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).state,
+            State::Drift
+        );
         observation.manual_exception = true;
-        assert_eq!(evaluate(&map,&release,&observation,100,20).reason,Reason::ManualException);
+        assert_eq!(
+            evaluate(&map, &release, &observation, 100, 20).reason,
+            Reason::ManualException
+        );
     }
 }

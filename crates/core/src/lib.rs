@@ -2,10 +2,10 @@
 
 //! Read-only evidence primitives. Missing evidence is never permission.
 
+pub mod attention;
 pub mod github;
 pub mod inventory;
 pub mod ledger;
-pub mod attention;
 pub mod obligations;
 
 /// Evidence for an applicable safety condition.

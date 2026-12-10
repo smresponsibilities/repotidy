@@ -2,19 +2,45 @@
 //! No GitHub comments, reviews or mutation capability.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum State { Open, Closed, Merged }
+pub enum State {
+    Open,
+    Closed,
+    Merged,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Actor { Contributor, Maintainer, External, Automation, Unknown, None }
+pub enum Actor {
+    Contributor,
+    Maintainer,
+    External,
+    Automation,
+    Unknown,
+    None,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Check { Passed, Running, Failed(Actor), Approval(Actor), Unknown }
+pub enum Check {
+    Passed,
+    Running,
+    Failed(Actor),
+    Approval(Actor),
+    Unknown,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Review { Approved, ChangesRequested, Waiting, Unknown }
+pub enum Review {
+    Approved,
+    ChangesRequested,
+    Waiting,
+    Unknown,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Stack { Clear, Blocked, Unknown }
+pub enum Stack {
+    Clear,
+    Blocked,
+    Unknown,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Observation<T> {
@@ -39,14 +65,32 @@ pub struct Pull {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reason {
-    StalePr, Merged, ClosedUnmerged, MissingHead, Draft, StackBlocked,
-    StackUnknown, Conflict, ConflictUnknown, ReviewRequested, ThreadRequested,
-    ExactHeadCheckFailed, ExactHeadCheckRunning, WorkflowApproval,
-    AwaitingReview, Approved, IncompleteEvidence,
+    StalePr,
+    Merged,
+    ClosedUnmerged,
+    MissingHead,
+    Draft,
+    StackBlocked,
+    StackUnknown,
+    Conflict,
+    ConflictUnknown,
+    ReviewRequested,
+    ThreadRequested,
+    ExactHeadCheckFailed,
+    ExactHeadCheckRunning,
+    WorkflowApproval,
+    AwaitingReview,
+    Approved,
+    IncompleteEvidence,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Source { Pull, Check, Review, Thread }
+pub enum Source {
+    Pull,
+    Check,
+    Review,
+    Thread,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Action {
@@ -61,16 +105,29 @@ fn fresh(observed: u64, now: u64, max_age: u64) -> bool {
     observed <= now && now - observed <= max_age
 }
 
-fn current<'a,T>(value: &'a Option<Observation<T>>, head: &str, now: u64, max_age: u64) -> Option<&'a Observation<T>> {
-    value.as_ref().filter(|obs| obs.head == head && fresh(obs.observed_at,now,max_age))
+fn current<'a, T>(
+    value: &'a Option<Observation<T>>,
+    head: &str,
+    now: u64,
+    max_age: u64,
+) -> Option<&'a Observation<T>> {
+    value
+        .as_ref()
+        .filter(|obs| obs.head == head && fresh(obs.observed_at, now, max_age))
 }
 
 pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
     let out = |actor, reason, source, observed_at| Action {
-        actor, reason, source, observed_at, head: pr.head.clone()
+        actor,
+        reason,
+        source,
+        observed_at,
+        head: pr.head.clone(),
     };
     let pull = |actor, reason| out(actor, reason, Source::Pull, pr.observed_at);
-    if !fresh(pr.observed_at, now, max_age) { return pull(Actor::Unknown, Reason::StalePr); }
+    if !fresh(pr.observed_at, now, max_age) {
+        return pull(Actor::Unknown, Reason::StalePr);
+    }
     match pr.state {
         State::Merged => return pull(Actor::None, Reason::Merged),
         State::Closed => return pull(Actor::Unknown, Reason::ClosedUnmerged),
@@ -79,7 +136,16 @@ pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
     let Some(head) = pr.head.as_deref().filter(|h| !h.is_empty()) else {
         return pull(Actor::Unknown, Reason::MissingHead);
     };
-    if pr.draft { return pull(if pr.wants_ready { Actor::Contributor } else { Actor::Unknown }, Reason::Draft); }
+    if pr.draft {
+        return pull(
+            if pr.wants_ready {
+                Actor::Contributor
+            } else {
+                Actor::Unknown
+            },
+            Reason::Draft,
+        );
+    }
     match pr.stack {
         Stack::Blocked => return pull(Actor::Unknown, Reason::StackBlocked),
         Stack::Unknown => return pull(Actor::Unknown, Reason::StackUnknown),
@@ -92,28 +158,70 @@ pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
     }
     let thread = current(&pr.unresolved_contributor_request, head, now, max_age);
     if let Some(thread) = thread.filter(|obs| obs.value) {
-        return out(Actor::Contributor, Reason::ThreadRequested, Source::Thread, thread.observed_at);
+        return out(
+            Actor::Contributor,
+            Reason::ThreadRequested,
+            Source::Thread,
+            thread.observed_at,
+        );
     }
     let review = current(&pr.review, head, now, max_age);
     if let Some(review) = review.filter(|obs| obs.value == Review::ChangesRequested) {
-        return out(Actor::Contributor, Reason::ReviewRequested, Source::Review, review.observed_at);
+        return out(
+            Actor::Contributor,
+            Reason::ReviewRequested,
+            Source::Review,
+            review.observed_at,
+        );
     }
     let check = current(&pr.check, head, now, max_age);
     if let Some(check) = check {
         match check.value {
-            Check::Failed(actor) => return out(actor, Reason::ExactHeadCheckFailed, Source::Check, check.observed_at),
-            Check::Running => return out(Actor::Automation, Reason::ExactHeadCheckRunning, Source::Check, check.observed_at),
-            Check::Approval(actor) => return out(actor, Reason::WorkflowApproval, Source::Check, check.observed_at),
+            Check::Failed(actor) => {
+                return out(
+                    actor,
+                    Reason::ExactHeadCheckFailed,
+                    Source::Check,
+                    check.observed_at,
+                )
+            }
+            Check::Running => {
+                return out(
+                    Actor::Automation,
+                    Reason::ExactHeadCheckRunning,
+                    Source::Check,
+                    check.observed_at,
+                )
+            }
+            Check::Approval(actor) => {
+                return out(
+                    actor,
+                    Reason::WorkflowApproval,
+                    Source::Check,
+                    check.observed_at,
+                )
+            }
             Check::Passed | Check::Unknown => {}
         }
     }
-    if !thread.is_some_and(|obs| !obs.value) || !check.is_some_and(|obs| obs.value == Check::Passed) {
+    if !thread.is_some_and(|obs| !obs.value) || !check.is_some_and(|obs| obs.value == Check::Passed)
+    {
         return pull(Actor::Unknown, Reason::IncompleteEvidence);
     }
     match review {
-        Some(review) if review.value == Review::Waiting => out(Actor::Maintainer,Reason::AwaitingReview,Source::Review,review.observed_at),
-        Some(review) if review.value == Review::Approved => out(Actor::None,Reason::Approved,Source::Review,review.observed_at),
-        _ => pull(Actor::Unknown, Reason::IncompleteEvidence)
+        Some(review) if review.value == Review::Waiting => out(
+            Actor::Maintainer,
+            Reason::AwaitingReview,
+            Source::Review,
+            review.observed_at,
+        ),
+        Some(review) if review.value == Review::Approved => out(
+            Actor::None,
+            Reason::Approved,
+            Source::Review,
+            review.observed_at,
+        ),
+        _ => pull(Actor::Unknown, Reason::IncompleteEvidence),
     }
 }
 
@@ -122,19 +230,38 @@ mod tests {
     use super::*;
 
     fn obs<T>(value: T) -> Observation<T> {
-        Observation { value, head: "fixture-head".into(), observed_at: 90 }
+        Observation {
+            value,
+            head: "fixture-head".into(),
+            observed_at: 90,
+        }
     }
     fn healthy() -> Pull {
-        Pull { state: State::Open, observed_at: 95, head: Some("fixture-head".into()), draft: false, wants_ready: false,
-            conflict: Some(false), stack: Stack::Clear, review: Some(obs(Review::Waiting)),
-            check: Some(obs(Check::Passed)), unresolved_contributor_request: Some(obs(false)) }
+        Pull {
+            state: State::Open,
+            observed_at: 95,
+            head: Some("fixture-head".into()),
+            draft: false,
+            wants_ready: false,
+            conflict: Some(false),
+            stack: Stack::Clear,
+            review: Some(obs(Review::Waiting)),
+            check: Some(obs(Check::Passed)),
+            unresolved_contributor_request: Some(obs(false)),
+        }
     }
-    fn action(pr: &Pull) -> Action { recommend(pr,100,30) }
+    fn action(pr: &Pull) -> Action {
+        recommend(pr, 100, 30)
+    }
 
     #[test]
     fn stale_and_old_head_never_assign_wrong_actor() {
         let mut pr = healthy();
-        pr.check = Some(Observation { value: Check::Failed(Actor::Contributor), head: "old".into(), observed_at: 90 });
+        pr.check = Some(Observation {
+            value: Check::Failed(Actor::Contributor),
+            head: "old".into(),
+            observed_at: 90,
+        });
         assert_eq!(action(&pr).reason, Reason::IncompleteEvidence);
         pr.observed_at = 1;
         assert_eq!(action(&pr).reason, Reason::StalePr);

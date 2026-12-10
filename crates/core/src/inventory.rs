@@ -218,5 +218,6 @@ pub fn failed_scan_json(failure: Failure) -> String {
         "warnings": [failure],
         "repositories": [],
         "remote_mutation": false,
-    }).to_string()
+    })
+    .to_string()
 }
