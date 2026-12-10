@@ -8,6 +8,7 @@ pub mod inventory;
 pub mod ledger;
 pub mod obligations;
 pub mod pulls;
+pub mod pull_evidence;
 pub mod snapshots;
 pub mod winget;
 

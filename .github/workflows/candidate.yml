@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: backup, history, external PR discovery and WinGet provenance
+# Batch: exact-head PR evidence and native fixture isolation
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

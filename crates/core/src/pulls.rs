@@ -247,7 +247,7 @@ impl Github {
         result
     }
 
-    fn pull_detail(
+    pub(crate) fn pull_detail(
         &self,
         path: &str,
         number: u64,

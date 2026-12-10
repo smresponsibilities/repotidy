@@ -107,6 +107,7 @@ pub enum Failure {
     CacheMiss,
     Oversized,
     SearchIncomplete,
+    EvidenceChanged,
 }
 
 pub trait ReadPages {
