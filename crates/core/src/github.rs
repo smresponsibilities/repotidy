@@ -433,95 +433,131 @@ mod tests {
         }
     }
 
-
-    fn pr_actor() -> (u16,String,String) {
-        (200,String::new(),r#"{"id":9,"login":"fixture-user"}"#.into())
+    fn pr_actor() -> (u16, String, String) {
+        (
+            200,
+            String::new(),
+            r#"{"id":9,"login":"fixture-user"}"#.into(),
+        )
     }
-    fn search_page(total: u64, incomplete: bool, items: Vec<serde_json::Value>) -> (u16,String,String) {
-        (200,String::new(),serde_json::json!({"total_count":total,"incomplete_results":incomplete,"items":items}).to_string())
+    fn search_page(
+        total: u64,
+        incomplete: bool,
+        items: Vec<serde_json::Value>,
+    ) -> (u16, String, String) {
+        (
+            200,
+            String::new(),
+            serde_json::json!({"total_count":total,"incomplete_results":incomplete,"items":items})
+                .to_string(),
+        )
     }
     fn search_item(number: u64) -> serde_json::Value {
         serde_json::json!({"number":number,"repository_url":"https://api.github.com/repos/upstream/project",
             "user":{"id":9},"pull_request":{}})
     }
-    fn pr_detail(number: u64, author: u64) -> (u16,String,String) {
-        (200,String::new(),serde_json::json!({"id":500+number,"number":number,"user":{"id":author},
+    fn pr_detail(number: u64, author: u64) -> (u16, String, String) {
+        (
+            200,
+            String::new(),
+            serde_json::json!({"id":500+number,"number":number,"user":{"id":author},
             "state":"closed","merged":true,"draft":false,"mergeable":null,
             "base":{"repo":{"id":41,"full_name":"upstream/project"}},
-            "head":{"sha":"a".repeat(40),"repo":null}}).to_string())
+            "head":{"sha":"a".repeat(40),"repo":null}})
+            .to_string(),
+        )
     }
 
     #[test]
     fn authored_external_pr_survives_deleted_head_repository() {
-        let m = mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,9)]);
-        let client = Github::connect_at("fixture-only",m.base).unwrap();
-        let result = client.authored_pulls(2,100);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 9),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.authored_pulls(2, 100);
         assert!(result.complete());
-        assert_eq!(result.pulls.len(),1);
+        assert_eq!(result.pulls.len(), 1);
         let pr = &result.pulls[0];
-        assert_eq!(pr.upstream.provider_id(),41);
-        assert_eq!(pr.number,7);
-        assert_eq!(pr.state,crate::pulls::PrState::Merged);
+        assert_eq!(pr.upstream.provider_id(), 41);
+        assert_eq!(pr.number, 7);
+        assert_eq!(pr.state, crate::pulls::PrState::Merged);
         assert!(pr.head_repository.is_none());
-        assert_eq!(pr.mergeable,None);
+        assert_eq!(pr.mergeable, None);
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(),3);
+        assert_eq!(trace.len(), 3);
         assert!(trace[1].contains("author%3Afixture-user"));
-        assert_eq!(trace[2],"GET /repos/upstream/project/pulls/7 HTTP/1.1");
+        assert_eq!(trace[2], "GET /repos/upstream/project/pulls/7 HTTP/1.1");
     }
 
     #[test]
     fn search_incomplete_cap_and_identity_mismatch_are_partial() {
-        let m = mock(vec![pr_actor(),search_page(1001,true,vec![search_item(7)]),pr_detail(7,9)]);
-        let client = Github::connect_at("fixture-only",m.base).unwrap();
-        let result = client.authored_pulls(1,100);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1001, true, vec![search_item(7)]),
+            pr_detail(7, 9),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.authored_pulls(1, 100);
         assert!(!result.complete());
-        assert_eq!(result.pulls.len(),1);
-        assert_eq!(result.failure,Some(Failure::SearchIncomplete));
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        assert_eq!(result.pulls.len(), 1);
+        assert_eq!(result.failure, Some(Failure::SearchIncomplete));
+        assert_eq!(m.handle.join().unwrap().len(), 3);
 
-        let m = mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,99)]);
-        let client = Github::connect_at("fixture-only",m.base).unwrap();
-        let result = client.authored_pulls(2,100);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 99),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.authored_pulls(2, 100);
         assert!(!result.complete());
         assert!(result.pulls.is_empty());
-        assert_eq!(result.failure,Some(Failure::Forbidden));
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        assert_eq!(result.failure, Some(Failure::Forbidden));
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     #[test]
     fn hostile_search_repository_url_is_never_requested() {
         let mut item = search_item(7);
         item["repository_url"] = "https://example.invalid/repos/upstream/project".into();
-        let m = mock(vec![pr_actor(),search_page(1,false,vec![item])]);
-        let client = Github::connect_at("fixture-only",m.base).unwrap();
-        let result = client.authored_pulls(2,100);
-        assert_eq!(result.failure,Some(Failure::WrongHost));
-        assert_eq!(m.handle.join().unwrap().len(),2);
+        let m = mock(vec![pr_actor(), search_page(1, false, vec![item])]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.authored_pulls(2, 100);
+        assert_eq!(result.failure, Some(Failure::WrongHost));
+        assert_eq!(m.handle.join().unwrap().len(), 2);
     }
 
     #[test]
     fn detail_budget_and_duplicate_search_hits_do_not_claim_completeness() {
-        let m = mock(vec![pr_actor(),search_page(2,false,vec![search_item(7),search_item(8)]),pr_detail(7,9)]);
-        let client = Github::connect_at("fixture-only",m.base).unwrap();
-        let result = client.authored_pulls(2,1);
-        assert_eq!(result.failure,Some(Failure::PageBudget));
-        assert_eq!(result.pulls.len(),1);
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(2, false, vec![search_item(7), search_item(8)]),
+            pr_detail(7, 9),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.authored_pulls(2, 1);
+        assert_eq!(result.failure, Some(Failure::PageBudget));
+        assert_eq!(result.pulls.len(), 1);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
 
-        let m = mock(vec![pr_actor(),search_page(2,false,vec![search_item(7),search_item(7)]),pr_detail(7,9)]);
-        let client = Github::connect_at("fixture-only",m.base).unwrap();
-        let result = client.authored_pulls(2,100);
-        assert_eq!(result.failure,Some(Failure::DuplicateIdentity));
-        assert_eq!(result.pulls.len(),1);
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(2, false, vec![search_item(7), search_item(7)]),
+            pr_detail(7, 9),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.authored_pulls(2, 100);
+        assert_eq!(result.failure, Some(Failure::DuplicateIdentity));
+        assert_eq!(result.pulls.len(), 1);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
-
-    fn winget_ref() -> (u16,String,String) {
+    fn winget_ref() -> (u16, String, String) {
         (200,String::new(),serde_json::json!({"ref":"refs/heads/master","object":{"type":"commit","sha":"a".repeat(40)}}).to_string())
     }
-    fn winget_entries(names:&[&str]) -> (u16,String,String) {
+    fn winget_entries(names: &[&str]) -> (u16, String, String) {
         (200,String::new(),serde_json::to_string(&names.iter().map(|name|serde_json::json!({
             "name":name,"path":format!("manifests/m/Microsoft/WindowsTerminal/1.2.3/{name}"),
             "type":"file","sha":"b".repeat(40)
@@ -530,28 +566,58 @@ mod tests {
 
     #[test]
     fn winget_manifest_is_pinned_to_commit_and_not_publication() {
-        let m=mock(vec![actor(),winget_ref(),winget_entries(&["Microsoft.WindowsTerminal.yaml","Microsoft.WindowsTerminal.installer.yaml","Microsoft.WindowsTerminal.locale.en-US.yaml"])]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        let result=client.winget_manifest("Microsoft.WindowsTerminal","1.2.3").unwrap();
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            winget_entries(&[
+                "Microsoft.WindowsTerminal.yaml",
+                "Microsoft.WindowsTerminal.installer.yaml",
+                "Microsoft.WindowsTerminal.locale.en-US.yaml",
+            ]),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client
+            .winget_manifest("Microsoft.WindowsTerminal", "1.2.3")
+            .unwrap();
         assert!(result.has_version_file && result.has_installer_file);
         assert!(!result.publication_verified && !result.installation_verified);
-        assert_eq!(result.files.len(),3);
-        let trace=m.handle.join().unwrap();
-        assert_eq!(trace[1],"GET /repos/microsoft/winget-pkgs/git/ref/heads/master HTTP/1.1");
-        assert!(trace[2].contains(&format!("?ref={}","a".repeat(40))));
+        assert_eq!(result.files.len(), 3);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(
+            trace[1],
+            "GET /repos/microsoft/winget-pkgs/git/ref/heads/master HTTP/1.1"
+        );
+        assert!(trace[2].contains(&format!("?ref={}", "a".repeat(40))));
     }
 
     #[test]
     fn winget_missing_version_and_duplicate_names_fail_closed() {
-        let m=mock(vec![actor(),winget_ref(),(404,String::new(),String::new())]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        assert_eq!(client.winget_manifest("Microsoft.WindowsTerminal","1.2.3"),Err(Failure::NotFound));
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            (404, String::new(), String::new()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert_eq!(
+            client.winget_manifest("Microsoft.WindowsTerminal", "1.2.3"),
+            Err(Failure::NotFound)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 3);
 
-        let m=mock(vec![actor(),winget_ref(),winget_entries(&["Microsoft.WindowsTerminal.yaml","microsoft.windowsterminal.yaml"])]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        assert_eq!(client.winget_manifest("Microsoft.WindowsTerminal","1.2.3"),Err(Failure::DuplicateIdentity));
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            winget_entries(&[
+                "Microsoft.WindowsTerminal.yaml",
+                "microsoft.windowsterminal.yaml",
+            ]),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert_eq!(
+            client.winget_manifest("Microsoft.WindowsTerminal", "1.2.3"),
+            Err(Failure::DuplicateIdentity)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     fn actor() -> (u16, String, String) {

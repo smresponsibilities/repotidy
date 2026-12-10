@@ -63,26 +63,34 @@ fn live_scan_is_blocked_in_ci_without_reading_credentials() {
 
 #[test]
 fn history_missing_database_is_not_created() {
-    let path = std::env::temp_dir().join(format!("repotidy-missing-history-{}.db",std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-missing-history-{}.db",
+        std::process::id()
+    ));
     assert!(!path.exists());
     let result = Command::new(env!("CARGO_BIN_EXE_repotidy"))
-        .args(["history","--db"])
+        .args(["history", "--db"])
         .arg(&path)
-        .args(["--actor","1","--selection","1","--json"])
-        .output().unwrap();
-    assert_eq!(result.status.code(),Some(5));
+        .args(["--actor", "1", "--selection", "1", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(5));
     assert!(!path.exists());
 }
 
 #[test]
 fn ci_scan_refuses_before_creating_snapshot_database() {
-    let path = std::env::temp_dir().join(format!("repotidy-blocked-snapshot-{}.db",std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-blocked-snapshot-{}.db",
+        std::process::id()
+    ));
     assert!(!path.exists());
     let result = Command::new(env!("CARGO_BIN_EXE_repotidy"))
-        .args(["scan","--token-stdin","--json","--snapshot-db"])
+        .args(["scan", "--token-stdin", "--json", "--snapshot-db"])
         .arg(&path)
-        .env("GITHUB_ACTIONS","true")
-        .output().unwrap();
-    assert_eq!(result.status.code(),Some(3));
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(3));
     assert!(!path.exists());
 }

@@ -3,9 +3,9 @@
 use repotidy_core::github::Github;
 use repotidy_core::inventory::{failed_scan_json, scan, Failure, RepoId, Scope};
 use repotidy_core::snapshots::{Snapshot, SnapshotStore};
-use std::path::Path;
 use repotidy_core::{review_eligible, Evidence, Outcome};
 use std::io::{IsTerminal, Read};
+use std::path::Path;
 use std::process::ExitCode;
 
 const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
@@ -35,8 +35,14 @@ fn main() -> ExitCode {
             Outcome::Partial
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),
-        ["scan", "--token-stdin", "--json", "--snapshot-db", path] if !path.is_empty() => scan_session(Some(Path::new(path))),
-        ["history", "--db", path, "--actor", actor, "--selection", selection, "--json"] if !path.is_empty() => history(Path::new(path),actor,selection),
+        ["scan", "--token-stdin", "--json", "--snapshot-db", path] if !path.is_empty() => {
+            scan_session(Some(Path::new(path)))
+        }
+        ["history", "--db", path, "--actor", actor, "--selection", selection, "--json"]
+            if !path.is_empty() =>
+        {
+            history(Path::new(path), actor, selection)
+        }
         ["demo"] | ["demo", "--json"] => {
             let eligible = review_eligible(&[Evidence::Pass, Evidence::Unknown]);
             println!(
@@ -80,7 +86,7 @@ fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
     let mut output = result.json();
     if let Some(path) = snapshot_db {
         let observed_at = output["observed_at_unix"].as_u64().unwrap_or(0);
-        let snapshot = Snapshot::from_inventory(&result,observed_at);
+        let snapshot = Snapshot::from_inventory(&result, observed_at);
         let stored = SnapshotStore::open(path).and_then(|mut db| db.record(&snapshot));
         if stored.is_err() {
             eprintln!("Snapshot storage failed; live result has not been persisted.");
@@ -100,14 +106,22 @@ fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
 }
 
 fn history(path: &Path, actor: &str, selection: &str) -> Outcome {
-    let Ok(actor) = actor.parse::<u64>() else { return Outcome::Invalid; };
-    let Some(actor) = RepoId::new("github.com",actor) else { return Outcome::Invalid; };
-    let Ok(selection) = selection.parse::<u64>() else { return Outcome::Invalid; };
-    if selection == 0 { return Outcome::Invalid; }
+    let Ok(actor) = actor.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    let Some(actor) = RepoId::new("github.com", actor) else {
+        return Outcome::Invalid;
+    };
+    let Ok(selection) = selection.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    if selection == 0 {
+        return Outcome::Invalid;
+    }
     let scope = Scope { actor, selection };
     match SnapshotStore::open_read_only(path).and_then(|db| db.latest(&scope)) {
         Ok(Some(snapshot)) => {
-            println!("{}",snapshot.historical_json());
+            println!("{}", snapshot.historical_json());
             // History never satisfies a live completeness gate.
             Outcome::Partial
         }

@@ -1,11 +1,11 @@
 //! Persistent upstream knowledge independent of fork lifetime. No credential fields.
 
 use crate::inventory::RepoId;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use std::path::Path;
-use std::fs::OpenOptions;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::OpenFlags;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::fs::OpenOptions;
+use std::path::Path;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,21 +94,23 @@ fn integrity(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn schema(conn: &Connection) -> Result<(i64,i64)> {
-    Ok((conn.query_row("PRAGMA user_version",[],|r|r.get(0))?,
-        conn.query_row("PRAGMA application_id",[],|r|r.get(0))?))
+fn schema(conn: &Connection) -> Result<(i64, i64)> {
+    Ok((
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0))?,
+        conn.query_row("PRAGMA application_id", [], |r| r.get(0))?,
+    ))
 }
 
 // Compare the exact known legacy schema to a canonical fresh database;
 // unknown tables, triggers, indexes or modified column constraints are refused.
-fn schema_objects(conn: &Connection) -> Result<Vec<(String,String,String)>> {
+fn schema_objects(conn: &Connection) -> Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare("SELECT type,name,coalesce(sql,'') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 fn validate_legacy(conn: &Connection) -> Result<()> {
-    if schema(conn)? != (1,0) {
+    if schema(conn)? != (1, 0) {
         return Err(LedgerError::UnknownSchema);
     }
     let canonical = Connection::open_in_memory()?;
@@ -122,7 +124,7 @@ fn validate_legacy(conn: &Connection) -> Result<()> {
 fn open_existing(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(Duration::from_secs(3))?;
-    conn.pragma_update(None,"foreign_keys",true)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
     Ok(conn)
 }
 
@@ -136,34 +138,46 @@ fn backup_to(source: &Connection, path: &Path) -> Result<()> {
         options.mode(0o600);
     }
     let file = options.open(path).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::AlreadyExists { LedgerError::BackupExists } else { LedgerError::BackupFailed }
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            LedgerError::BackupExists
+        } else {
+            LedgerError::BackupFailed
+        }
     })?;
     drop(file);
     // Destination must be an explicitly chosen path in a caller-controlled private directory.
     let mut destination = open_existing(path)?;
     {
-        let backup = Backup::new(source,&mut destination)?;
+        let backup = Backup::new(source, &mut destination)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
-            if std::time::Instant::now() >= deadline { return Err(LedgerError::BackupFailed); }
+            if std::time::Instant::now() >= deadline {
+                return Err(LedgerError::BackupFailed);
+            }
             match backup.step(128)? {
                 StepResult::Done => break,
-                StepResult::More => {},
-                StepResult::Busy | StepResult::Locked => std::thread::sleep(Duration::from_millis(10)),
+                StepResult::More => {}
+                StepResult::Busy | StepResult::Locked => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
                 _ => return Err(LedgerError::BackupFailed),
             }
         }
     }
-    destination.pragma_update(None,"journal_mode","DELETE")?;
-    destination.pragma_update(None,"synchronous","FULL")?;
+    destination.pragma_update(None, "journal_mode", "DELETE")?;
+    destination.pragma_update(None, "synchronous", "FULL")?;
     integrity(&destination)?;
-    if schema(source)? != schema(&destination)? || schema_objects(source)? != schema_objects(&destination)? {
+    if schema(source)? != schema(&destination)?
+        || schema_objects(source)? != schema_objects(&destination)?
+    {
         return Err(LedgerError::Integrity);
     }
     drop(destination);
-    let reopened = Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let reopened = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     integrity(&reopened)?;
-    if schema(source)? != schema(&reopened)? { return Err(LedgerError::Integrity); }
+    if schema(source)? != schema(&reopened)? {
+        return Err(LedgerError::Integrity);
+    }
     Ok(())
 }
 
@@ -185,10 +199,10 @@ impl Ledger {
         let mut conn = open_existing(path)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_legacy(&tx)?;
-        let reader = Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         reader.busy_timeout(Duration::from_secs(3))?;
         validate_legacy(&reader)?;
-        backup_to(&reader,backup)?;
+        backup_to(&reader, backup)?;
         drop(reader);
         tx.execute_batch(UPGRADE_SCHEMA)?;
         integrity(&tx)?;
@@ -200,7 +214,7 @@ impl Ledger {
     /// A failed copy is not a valid backup and may leave a partial destination.
     pub fn backup(&self, destination: &Path) -> Result<()> {
         integrity(&self.conn)?;
-        backup_to(&self.conn,destination)
+        backup_to(&self.conn, destination)
     }
 
     pub fn in_memory() -> Result<Self> {
@@ -568,15 +582,17 @@ mod tests {
         );
     }
 
-
     fn legacy(path: &Path) -> Connection {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(LEGACY_SCHEMA).unwrap();
-        conn.execute_batch("PRAGMA user_version=1; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        conn.execute_batch(
+            "PRAGMA user_version=1; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
             INSERT INTO upstream VALUES ('github.com','1','fixture/old');
             INSERT INTO alias VALUES ('github.com','1','fixture/old');
             INSERT INTO workspace VALUES ('github.com','2','github.com','1',1);
-            INSERT INTO recipe VALUES ('github.com','1','manifest',1,'wal-evidence');").unwrap();
+            INSERT INTO recipe VALUES ('github.com','1','manifest',1,'wal-evidence');",
+        )
+        .unwrap();
         conn
     }
 
@@ -586,15 +602,24 @@ mod tests {
         let source = root.path().join("legacy.db");
         let backup = root.path().join("backup.db");
         let writer = legacy(&source);
-        let mut db = Ledger::migrate_v1(&source,&backup).unwrap();
-        assert_eq!(schema(&db.conn).unwrap(),(2,1381256276));
-        assert_eq!(db.recipe(&id(1),"manifest",1).unwrap().as_deref(),Some("wal-evidence"));
-        assert_eq!(db.attach_workspace(&id(2),&id(1)),Err(LedgerError::Conflict));
-        db.record_contribution(&id(1),1,&id(100),Some(&id(2))).unwrap();
-        let old = Connection::open_with_flags(&backup,OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut db = Ledger::migrate_v1(&source, &backup).unwrap();
+        assert_eq!(schema(&db.conn).unwrap(), (2, 1381256276));
+        assert_eq!(
+            db.recipe(&id(1), "manifest", 1).unwrap().as_deref(),
+            Some("wal-evidence")
+        );
+        assert_eq!(
+            db.attach_workspace(&id(2), &id(1)),
+            Err(LedgerError::Conflict)
+        );
+        db.record_contribution(&id(1), 1, &id(100), Some(&id(2)))
+            .unwrap();
+        let old = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         validate_legacy(&old).unwrap();
-        let body: String = old.query_row("SELECT body FROM recipe",[],|r|r.get(0)).unwrap();
-        assert_eq!(body,"wal-evidence");
+        let body: String = old
+            .query_row("SELECT body FROM recipe", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(body, "wal-evidence");
         drop(writer);
     }
 
@@ -604,15 +629,22 @@ mod tests {
         let source = root.path().join("legacy.db");
         let backup = root.path().join("existing.db");
         let conn = legacy(&source);
-        std::fs::write(&backup,b"do not overwrite").unwrap();
-        assert!(matches!(Ledger::migrate_v1(&source,&backup),Err(LedgerError::BackupExists)));
-        assert_eq!(std::fs::read(&backup).unwrap(),b"do not overwrite");
-        assert_eq!(schema(&conn).unwrap(),(1,0));
-        conn.execute_batch("CREATE TABLE unexpected(id INT)").unwrap();
+        std::fs::write(&backup, b"do not overwrite").unwrap();
+        assert!(matches!(
+            Ledger::migrate_v1(&source, &backup),
+            Err(LedgerError::BackupExists)
+        ));
+        assert_eq!(std::fs::read(&backup).unwrap(), b"do not overwrite");
+        assert_eq!(schema(&conn).unwrap(), (1, 0));
+        conn.execute_batch("CREATE TABLE unexpected(id INT)")
+            .unwrap();
         let new = root.path().join("new.db");
-        assert!(matches!(Ledger::migrate_v1(&source,&new),Err(LedgerError::UnknownSchema)));
+        assert!(matches!(
+            Ledger::migrate_v1(&source, &new),
+            Err(LedgerError::UnknownSchema)
+        ));
         assert!(!new.exists());
-        assert_eq!(schema(&conn).unwrap(),(1,0));
+        assert_eq!(schema(&conn).unwrap(), (1, 0));
     }
 
     #[test]
@@ -621,13 +653,23 @@ mod tests {
         let source = root.path().join("ledger.db");
         let backup = root.path().join("backup.db");
         let mut db = Ledger::open(&source).unwrap();
-        db.observe_upstream(&id(1),"fixture/repo").unwrap();
-        db.record_contribution(&id(1),1,&id(9),None).unwrap();
-        db.record_event(&id(1),1,&ContributionEvent{event_id:"e1".into(),kind:EventKind::Merged,head:None,observed_at:1}).unwrap();
+        db.observe_upstream(&id(1), "fixture/repo").unwrap();
+        db.record_contribution(&id(1), 1, &id(9), None).unwrap();
+        db.record_event(
+            &id(1),
+            1,
+            &ContributionEvent {
+                event_id: "e1".into(),
+                kind: EventKind::Merged,
+                head: None,
+                observed_at: 1,
+            },
+        )
+        .unwrap();
         db.backup(&backup).unwrap();
         let copy = Ledger::open(&backup).unwrap();
-        assert_eq!(copy.contribution_event_count(&id(1),1).unwrap(),1);
-        assert_eq!(db.backup(&backup),Err(LedgerError::BackupExists));
+        assert_eq!(copy.contribution_event_count(&id(1), 1).unwrap(), 1);
+        assert_eq!(db.backup(&backup), Err(LedgerError::BackupExists));
     }
 
     #[test]
