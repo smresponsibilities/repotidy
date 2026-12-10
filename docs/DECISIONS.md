@@ -12,3 +12,5 @@ ADR-009: license, MSRV, encryption format and final dependency versions deferred
 ADR-010: separate speculative capsule exchange from committed roadmap. Wonder-Pill exploration not evidence of feasibility.
 
 ADR-011: prioritize usable read-only alpha (inventory, attention, upstream ledger, manual obligations) over breadth. See FEATURE_FEASIBILITY_MATRIX and FEASIBILITY_STUDY. Fast and deep scan have separate completeness and request budgets. Do not weaken unknown gates to enable deletion; if safe scope is unattainable ship planning only. No universal recovery or offline real-time claim. GitHub external-write capabilities checked separately from read authorization. P0 still open; read-only spike may be reviewed independently.
+
+ADR-012 (experimental, not final export format): use existing audited-dependency candidate ring AES-256-GCM for a bounded envelope with fresh independent random key per encryption and authenticated purpose/context. Separate recovery key; no password-derived key or streaming archive until design and recovery tests. Evaluate interoperability and independent cryptographic review before release.

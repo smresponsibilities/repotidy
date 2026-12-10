@@ -4,6 +4,7 @@
 
 pub mod attention;
 pub mod backup;
+pub mod backup_crypto;
 pub mod credentials;
 mod db_guard;
 pub mod deep_scan;

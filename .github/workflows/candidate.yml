@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; independent ledger backup verification
+# Candidate source validation; bounded authenticated backup envelope
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
