@@ -73,8 +73,12 @@ impl Snapshot {
             let owner = repo.path.split('/').next().unwrap_or("").to_ascii_lowercase();
             let counts = groups.entry(owner).or_default();
             counts[0] += 1;
-            counts[1] += usize::from(repo.fork);
-            counts[2] += usize::from(repo.archived);
+            if repo.fork {
+                counts[1] += 1;
+            }
+            if repo.archived {
+                counts[2] += 1;
+            }
         }
         let groups: Vec<_> = groups
             .into_iter()
