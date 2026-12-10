@@ -64,7 +64,13 @@ fn main() -> ExitCode {
             package_content_session("winget", package, version)
         }
         [command @ ("package-verify-preview" | "package-plan"), kind, release, asset, artifact, sums, config, "--token-stdin", "--json"] => {
-            verified_preview(kind, release, asset, (artifact, sums, config), *command == "package-plan")
+            verified_preview(
+                kind,
+                release,
+                asset,
+                (artifact, sums, config),
+                *command == "package-plan",
+            )
         }
         ["package-preview", kind @ ("scoop" | "brew" | "winget"), artifact, "--stdin", "--json"] => {
             package_preview(Path::new(artifact), kind)
