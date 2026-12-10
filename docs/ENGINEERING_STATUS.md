@@ -63,3 +63,7 @@ Native run 48537859053 passed all four targets at dfc29ce (39 distinct tests per
 ## Backup and explicit migration candidate (#4, #9)
 
 Added exclusive-destination online SQLite backup with bounded backup steps, integrity and foreign-key checks, schema verification and read-only reopen. Explicit v1 migration uses an immediate writer transaction plus separate read connection for consistent committed backup; exact legacy schema comparison, no automatic migration, no destination overwrite. Failure rolls back source transaction; a failed backup may leave a partial file and is not marked valid. Caller chooses private destination directory; hardened no-follow/path race and platform ACL management remain open. Three fixture tests for WAL preservation, refusal, and contribution restore. Candidate CI only until exact native validation. No real user database touched.
+
+## Explicit historical inventory CLI (#3)
+
+Added opt-in snapshot persistence after a live scan and separate read-only historical retrieval scoped by explicit GitHub actor/selection. Historical JSON always reports historical completeness and live_authority=false; exit is partial rather than success. Missing database is never created by history. CI live scan is blocked before opening a snapshot path. Explicit caller-controlled database path only; no automatic credential store or private default directory. Candidate validation pending.

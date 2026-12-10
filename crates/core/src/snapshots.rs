@@ -42,6 +42,22 @@ impl Snapshot {
         }
     }
 
+    /// Historical observation, explicitly not a current inventory or authorization.
+    pub fn historical_json(&self) -> String {
+        serde_json::json!({
+            "schema_version": 1,
+            "completeness": "historical",
+            "observed_at_unix": self.observed_at,
+            "scope": self.scope,
+            "source_complete": self.failure.is_none(),
+            "pages": self.pages,
+            "repositories": self.repositories,
+            "warnings": self.failure.into_iter().collect::<Vec<_>>(),
+            "live_authority": false,
+            "remote_mutation": false
+        }).to_string()
+    }
+
     fn validate(&self) -> bool {
         let valid_id = |id: &RepoId| RepoId::new(id.host(), id.provider_id()).as_ref() == Some(id);
         self.observed_at > 0
@@ -71,6 +87,19 @@ impl SnapshotStore {
     /// Explicit local file only. The caller is responsible for private storage.
     pub fn open(path: &Path) -> Result<Self> {
         Self::initialize(Connection::open(path)?)
+    }
+
+    /// Existing database only. No migration, initialization or write permission.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(Duration::from_secs(3))?;
+        let version: i64 = conn.query_row("PRAGMA user_version",[],|r|r.get(0))?;
+        let app: i64 = conn.query_row("PRAGMA application_id",[],|r|r.get(0))?;
+        match (version,app) {
+            (1,1381255507) => Ok(Self{conn}),
+            (2..,1381255507) => Err(StoreError::FutureSchema),
+            _ => Err(StoreError::UnknownSchema),
+        }
     }
 
     pub fn in_memory() -> Result<Self> {
@@ -228,6 +257,26 @@ mod tests {
             .query_row("SELECT count(*) FROM snapshot", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn historical_reader_does_not_create_or_modify_database() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("history.db");
+        assert!(SnapshotStore::open_read_only(&path).is_err());
+        assert!(!path.exists());
+        let observation = fixture(scope(1,1),10);
+        {
+            let mut store = SnapshotStore::open(&path).unwrap();
+            store.record(&observation).unwrap();
+        }
+        let mut reader = SnapshotStore::open_read_only(&path).unwrap();
+        let stored = reader.latest(&observation.scope).unwrap().unwrap();
+        assert_eq!(stored,observation);
+        let json: serde_json::Value = serde_json::from_str(&stored.historical_json()).unwrap();
+        assert_eq!(json["live_authority"],false);
+        assert_eq!(json["completeness"],"historical");
+        assert!(reader.record(&fixture(scope(1,1),20)).is_err());
     }
 
     #[test]
