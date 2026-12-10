@@ -2070,7 +2070,10 @@ mod tests {
                 assert_eq!(report["duplicate_absence_proven"], false);
                 assert_eq!(report["submission_authorized"], false);
             }
-            assert_eq!(m.handle.join().unwrap().len(), if truncated { 5 } else { 7 });
+            assert_eq!(
+                m.handle.join().unwrap().len(),
+                if truncated { 5 } else { 7 }
+            );
         }
     }
 }

@@ -415,9 +415,7 @@ impl Github {
         }
         let state = match matching.as_slice() {
             [] => "path_absent_at_pinned_base",
-            [entry]
-                if entry.path == file && entry.kind == "blob" && entry.mode == "100644" =>
-            {
+            [entry] if entry.path == file && entry.kind == "blob" && entry.mode == "100644" => {
                 "existing_regular_definition"
             }
             _ => "path_collision_review_required",

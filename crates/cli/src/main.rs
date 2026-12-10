@@ -415,7 +415,13 @@ fn package_preview(artifact: &Path, kind: &str) -> Outcome {
     }
 }
 
-fn package_target_session(path: &str, id: &str, branch: &str, file: &str, presence: bool) -> Outcome {
+fn package_target_session(
+    path: &str,
+    id: &str,
+    branch: &str,
+    file: &str,
+    presence: bool,
+) -> Outcome {
     let Some(repo) = id
         .parse::<u64>()
         .ok()
