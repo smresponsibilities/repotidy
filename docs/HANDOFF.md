@@ -74,3 +74,7 @@ Added independent trusted-bundle rehearsal from persisted capture only, bounded 
 ## Persisted restoration regression
 
 Candidate 48566362075 passed 108 tests including doc tests and strict Clippy after formatting. Full 48566362171 native preflight failed on one rustfmt change; previous full 48565525918 Windows native failed unused_mut on Unix-only DirBuilder mutation. Applied exact formatting and platform-specific directory creation without suppressions. Windows ACL and complete native regression still outstanding. Linux candidate success does not certify Windows/macOS.
+
+## Standalone ledger verification candidate
+
+Online SQLite backup now has a digest-returning API and an independent read-only verification API. Requires a trusted expected digest, bounded hash, exact current schema, integrity_check and foreign_key_check; rejects unexpected WAL/SHM/journal sidecars and verifies bytes again after closing. Disposable tests cover original source moved away, no-clobber, corruption, size bound, unexpected sidecar and unknown schema with matching digest. No encryption, key recovery, persisted aggregate manifest, peak disk quota, or working-tree capture yet. Plaintext only in an explicitly caller-private directory; do not expose through CLI or claim authenticated complete backup. CI results pending.

@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; persisted bundle rehearsal
+# Candidate source validation; independent ledger backup verification
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

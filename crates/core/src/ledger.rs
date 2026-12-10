@@ -217,6 +217,64 @@ impl Ledger {
         backup_to(&self.conn, destination)
     }
 
+    /// Create a verified, standalone plaintext ledger snapshot in a private
+    /// caller-controlled directory. The byte limit applies to verification,
+    /// not the SQLite online backup's peak disk consumption.
+    pub fn backup_with_digest(
+        &self,
+        destination: &Path,
+        max_bytes: u64,
+    ) -> Result<crate::backup::ArtifactDigest> {
+        if max_bytes == 0 {
+            return Err(LedgerError::Invalid);
+        }
+        self.backup(destination)?;
+        let digest = crate::backup::hash_artifact(destination, max_bytes)
+            .map_err(|_| LedgerError::BackupFailed)?;
+        Self::verify_backup(destination, &digest, max_bytes)?;
+        Ok(digest)
+    }
+
+    /// Independently verify a closed, standalone current-schema ledger file.
+    /// Never migrate, initialize, or replace the live database. The expected
+    /// digest must come from trusted evidence; it is not authentication.
+    /// The caller must prevent concurrent path replacement and writers.
+    pub fn verify_backup(
+        path: &Path,
+        expected: &crate::backup::ArtifactDigest,
+        max_bytes: u64,
+    ) -> Result<()> {
+        let reject_sidecars = || -> Result<()> {
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let mut name = path.as_os_str().to_os_string();
+                name.push(suffix);
+                match std::fs::symlink_metadata(name) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return Err(LedgerError::UnsafePath),
+                }
+            }
+            Ok(())
+        };
+        reject_sidecars()?;
+        crate::backup::verify_artifact(path, expected, max_bytes)
+            .map_err(|_| LedgerError::Integrity)?;
+        let conn = db_guard::open(path, false, false)?;
+        if schema(&conn)? != (2, 1381256276) {
+            return Err(LedgerError::UnknownSchema);
+        }
+        let canonical = Connection::open_in_memory()?;
+        canonical.execute_batch(LEGACY_SCHEMA)?;
+        canonical.execute_batch(UPGRADE_SCHEMA)?;
+        if db_guard::schema_objects(&conn)? != db_guard::schema_objects(&canonical)? {
+            return Err(LedgerError::UnknownSchema);
+        }
+        integrity(&conn)?;
+        drop(conn);
+        reject_sidecars()?;
+        crate::backup::verify_artifact(path, expected, max_bytes)
+            .map_err(|_| LedgerError::Integrity)
+    }
+
     pub fn in_memory() -> Result<Self> {
         Self::initialize(Connection::open_in_memory()?)
     }
@@ -679,6 +737,64 @@ mod tests {
         let copy = Ledger::open(&backup).unwrap();
         assert_eq!(copy.contribution_event_count(&id(1), 1).unwrap(), 1);
         assert_eq!(db.backup(&backup), Err(LedgerError::BackupExists));
+    }
+
+    #[test]
+    fn standalone_backup_verifies_without_source_and_rejects_corruption() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.db");
+        let backup = root.path().join("backup.db");
+        let limit = 4 * 1024 * 1024;
+        let mut db = Ledger::open(&source).unwrap();
+        db.observe_upstream(&id(1), "fixture/repo").unwrap();
+        let digest = db.backup_with_digest(&backup, limit).unwrap();
+        assert_eq!(
+            db.backup_with_digest(&backup, limit),
+            Err(LedgerError::BackupExists)
+        );
+        drop(db);
+        std::fs::rename(&source, root.path().join("offline.db")).unwrap();
+        Ledger::verify_backup(&backup, &digest, limit).unwrap();
+        let bytes = std::fs::read(&backup).unwrap();
+        assert_eq!(
+            Ledger::verify_backup(&backup, &digest, 1),
+            Err(LedgerError::Integrity)
+        );
+        let sidecar = root.path().join("backup.db-wal");
+        std::fs::write(&sidecar, b"unexpected").unwrap();
+        assert_eq!(
+            Ledger::verify_backup(&backup, &digest, limit),
+            Err(LedgerError::UnsafePath)
+        );
+        std::fs::remove_file(sidecar).unwrap();
+        let mut corrupt = bytes.clone();
+        corrupt[0] ^= 1;
+        std::fs::write(&backup, corrupt).unwrap();
+        assert_eq!(
+            Ledger::verify_backup(&backup, &digest, limit),
+            Err(LedgerError::Integrity)
+        );
+        std::fs::write(&backup, &bytes).unwrap();
+        Ledger::verify_backup(&backup, &digest, limit).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+    }
+
+    #[test]
+    fn standalone_backup_refuses_unknown_schema_even_with_matching_hash() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("foreign.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(LEGACY_SCHEMA).unwrap();
+        conn.execute_batch(UPGRADE_SCHEMA).unwrap();
+        conn.execute_batch("CREATE TABLE unexpected(id INT)")
+            .unwrap();
+        drop(conn);
+        let limit = 4 * 1024 * 1024;
+        let digest = crate::backup::hash_artifact(&path, limit).unwrap();
+        assert_eq!(
+            Ledger::verify_backup(&path, &digest, limit),
+            Err(LedgerError::UnknownSchema)
+        );
     }
 
     #[test]

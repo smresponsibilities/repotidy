@@ -11,3 +11,7 @@ Bundle verification alone is insufficient. Stage unique ID directories, reject c
 ## Persisted bundle rehearsal implementation
 
 The explicit trusted-source API now supports independent later rehearsal from capture.json and repository.bundle, without the original repository. Copies the bundle into a fresh caller-private temporary location with a byte budget; verifies digest before/after clone, runs bundle verify and fsck, and compares every restored ref and HEAD. No existing repository is overwritten. Unsigned manifest integrity is not authenticity; no complete backup claim. Expanded disk usage and descendant process containment remain open. Native certification pending.
+
+## Standalone ledger verification candidate
+
+Online SQLite backup now has a digest-returning API and an independent read-only verification API. Requires a trusted expected digest, bounded hash, exact current schema, integrity_check and foreign_key_check; rejects unexpected WAL/SHM/journal sidecars and verifies bytes again after closing. Disposable tests cover original source moved away, no-clobber, corruption, size bound, unexpected sidecar and unknown schema with matching digest. No encryption, key recovery, persisted aggregate manifest, peak disk quota, or working-tree capture yet. Plaintext only in an explicitly caller-private directory; do not expose through CLI or claim authenticated complete backup. CI results pending.
