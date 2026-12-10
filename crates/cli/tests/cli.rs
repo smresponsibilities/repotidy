@@ -583,3 +583,21 @@ fn winget_preview_refuses_relative_artifact() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn release_asset_rejects_relative_paths_before_authentication() {
+    let output = invoke(&[
+        "release",
+        "verify-asset",
+        "fixture/repo",
+        "42",
+        "7",
+        "9",
+        "fixture.zip",
+        "fixture.zip",
+        "SHA256SUMS.txt",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

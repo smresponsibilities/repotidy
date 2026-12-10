@@ -38,7 +38,8 @@
       "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
       "github::tests::release_report_rechecks_asset_inventory",
       "github::tests::guideline_is_pinned_to_repo_commit_and_verified_blob",
-      "github::tests::package_target_preserves_overlapping_rename_and_pinned_base"
+      "github::tests::package_target_preserves_overlapping_rename_and_pinned_base",
+      "github::tests::release_asset_verifies_local_bytes_and_checksum_list_against_provider"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
@@ -156,7 +157,8 @@
       "package_target_rejects_traversal_before_authentication",
       "scoop_preview_refuses_relative_artifact",
       "brew_preview_refuses_relative_artifact",
-      "winget_preview_refuses_relative_artifact"
+      "winget_preview_refuses_relative_artifact",
+      "release_asset_rejects_relative_paths_before_authentication"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

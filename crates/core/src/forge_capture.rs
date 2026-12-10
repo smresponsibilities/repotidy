@@ -349,6 +349,163 @@ impl ReleaseAsset {
     }
 }
 
+pub fn valid_release_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !name.contains("..")
+        && !name.ends_with('.')
+        && !name.eq_ignore_ascii_case("SHA256SUMS.txt")
+}
+
+fn verified_sums(sums: &ReleaseAsset, path: &Path, asset: &ReleaseAsset) -> Result<(), Failure> {
+    use std::io::Read;
+    const LIMIT: u64 = 256 * 1024;
+    let meta = std::fs::symlink_metadata(path).map_err(|_| Failure::Malformed)?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > LIMIT {
+        return Err(Failure::Malformed);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(Failure::Malformed);
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| Failure::Malformed)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Malformed)?;
+    if bytes.len() as u64 != sums.size || sums.size > LIMIT {
+        return Err(Failure::EvidenceChanged);
+    }
+    let digest: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if sums.digest.as_deref() != Some(format!("sha256:{digest}").as_str()) {
+        return Err(Failure::EvidenceChanged);
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| Failure::Malformed)?;
+    let mut names = BTreeSet::new();
+    let mut matched = false;
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let hash = fields.next().ok_or(Failure::Malformed)?;
+        let name = fields.next().ok_or(Failure::Malformed)?;
+        let name = name.strip_prefix('*').unwrap_or(name);
+        if fields.next().is_some()
+            || hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || !valid_release_asset_name(name)
+            || !names.insert(name.to_ascii_lowercase())
+        {
+            return Err(Failure::Malformed);
+        }
+        if name == asset.name {
+            let expected = asset
+                .digest
+                .as_deref()
+                .and_then(|value| value.strip_prefix("sha256:"))
+                .ok_or(Failure::Malformed)?;
+            if !expected.eq_ignore_ascii_case(hash) {
+                return Err(Failure::EvidenceChanged);
+            }
+            matched = true;
+        }
+    }
+    if !matched {
+        return Err(Failure::EvidenceChanged);
+    }
+    Ok(())
+}
+
+impl Github {
+    /// Compare separately acquired local files with repeated authenticated
+    /// release metadata and the exact checksum-list bytes. Caller owns private
+    /// quiescent staging; this does not verify signatures or archive contents.
+    pub fn release_asset_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        release_id: u64,
+        asset_id: u64,
+        asset_name: &str,
+        files: (&Path, &Path),
+    ) -> Result<serde_json::Value, Failure> {
+        let (artifact, sums) = files;
+        if asset_id == 0
+            || !valid_release_asset_name(asset_name)
+            || !artifact.is_absolute()
+            || !sums.is_absolute()
+            || artifact == sums
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let before = self.release_report(repo, path, release_id)?;
+        let release: ReleaseBinding =
+            serde_json::from_value(before["release"].clone()).map_err(|_| Failure::Malformed)?;
+        if release.draft
+            || release.prerelease
+            || release.published_at.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(Failure::Malformed);
+        }
+        let assets: Vec<ReleaseAsset> =
+            serde_json::from_value(before["assets"].clone()).map_err(|_| Failure::Malformed)?;
+        let mut names = BTreeSet::new();
+        if assets
+            .iter()
+            .any(|row| !names.insert(row.name.to_ascii_lowercase()))
+        {
+            return Err(Failure::Malformed);
+        }
+        let asset = assets
+            .iter()
+            .find(|row| row.id == asset_id && row.name == asset_name)
+            .ok_or(Failure::EvidenceChanged)?;
+        let checksums = assets
+            .iter()
+            .find(|row| row.name == "SHA256SUMS.txt" && row.state == "uploaded")
+            .ok_or(Failure::EvidenceChanged)?;
+        if asset.size == 0 {
+            return Err(Failure::Malformed);
+        }
+        asset.verify_file(artifact, 1024 * 1024 * 1024)?;
+        verified_sums(checksums, sums, asset)?;
+        if before != self.release_report(repo, path, release_id)? {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "repository":repo,
+            "repository_path":path,
+            "release":release,
+            "asset":asset,
+            "checksums_asset_id":checksums.id,
+            "checksums_digest":checksums.digest,
+            "asset_bytes_verified":true,
+            "checksum_list_verified":true,
+            "release_metadata_rechecked":true,
+            "observed_at_unix":std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            "archive_layout_verified":false,
+            "signature_verified":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
 struct ReleaseBinding {
     id: u64,

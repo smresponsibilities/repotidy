@@ -1951,4 +1951,72 @@ mod tests {
         );
         assert_eq!(m.handle.join().unwrap().len(), 8);
     }
+
+    #[test]
+    fn release_asset_verifies_local_bytes_and_checksum_list_against_provider() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.zip");
+        let sums = root.path().join("SHA256SUMS.txt");
+        std::fs::write(&artifact, b"fixture").unwrap();
+        let hash = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        std::fs::write(&sums, format!("{}  fixture.zip\n", hash.sha256)).unwrap();
+        let sum_hash = crate::backup::hash_artifact(&sums, 1024).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let release = deep_json(serde_json::json!({
+            "id":7,"tag_name":"v1.0.0","draft":false,"prerelease":false,
+            "published_at":"2026-12-01T00:00:00Z"
+        }));
+        let assets = deep_json(serde_json::json!([
+            {"id":9,"name":"fixture.zip","size":hash.bytes,
+             "digest":format!("sha256:{}",hash.sha256),"state":"uploaded"},
+            {"id":10,"name":"SHA256SUMS.txt","size":sum_hash.bytes,
+             "digest":format!("sha256:{}",sum_hash.sha256),"state":"uploaded"}
+        ]));
+        let rows = vec![
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release,
+            assets,
+            identity,
+        ];
+        let mut responses = vec![actor()];
+        responses.extend(rows.clone());
+        responses.extend(rows.clone());
+        let m = mock(responses);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .release_asset_report(
+                &repo,
+                "fixture/repo",
+                7,
+                9,
+                "fixture.zip",
+                (&artifact, &sums),
+            )
+            .unwrap();
+        assert_eq!(report["asset_bytes_verified"], true);
+        assert_eq!(report["checksum_list_verified"], true);
+        assert_eq!(report["installation_verified"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 13);
+        std::fs::write(&sums, b"tampered").unwrap();
+        let mut responses = vec![actor()];
+        responses.extend(rows);
+        let m = mock(responses);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(client
+            .release_asset_report(
+                &repo,
+                "fixture/repo",
+                7,
+                9,
+                "fixture.zip",
+                (&artifact, &sums),
+            )
+            .is_err());
+        assert_eq!(m.handle.join().unwrap().len(), 7);
+    }
 }
