@@ -1,0 +1,195 @@
+# Product completion acceptance register
+
+Baseline: `ca918ff418b4ce237ec36fd91a1ca14a18e205d5` merges certified `77f6c7ed8e256e8aada4996e26d87882eff9b500`. [Historical CI](https://github.com/smresponsibilities/repotidy/actions/runs/48617228409): 18/18 jobs passed. This is baseline evidence, not certification of new changes. [Consolidated draft PR #14](https://github.com/smresponsibilities/repotidy/pull/14). All issue criteria remain open; related tests are not blanket acceptance. Initial register only; per-checkbox evidence must be refined against exact executable tests, not inferred. Core filenames refer to `crates/core/src/` unless stated otherwise.
+
+## #2 — [E01 / P0] Evidence closure, native Rust workspace and CI feasibility gates
+
+Baseline implementation: ci/spike, ci/native.py, ci/git-baseline.py, ci/competitor-backup.py.
+
+Relevant test evidence: synthetic_inventory_and_retention_at_three_scales; native and competitor jobs.
+
+Outstanding: reqwest/octocrab and gix/git2 equivalent runs, remaining competitor fixtures, license.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked at same commit. | Open / partial or not yet verified |
+| Native run of built binary --version/--help and fixture smoke on each supported platform; exact compiler, host, lock hash, logs and artifact hashes. | Open / partial or not yet verified |
+| Re-run 14 offline Git/SQLite assertions in Rust; compare equivalent semantics, not speed alone. | Open / partial or not yet verified |
+| No access to real account tokens; HTTP trace proves no remote writes. Publish limitations and evidence grade. | Open / partial or not yet verified |
+| Complete separate P0 evidence checklist before claiming P0 closed; no unsafe test merely to unblock. | Open / partial or not yet verified |
+
+## #3 — [E02 / MVP] Read-only identity, authentication, inventory and completeness engine
+
+Baseline implementation: inventory.rs, github.rs, snapshots.rs, credentials.rs.
+
+Relevant test evidence: exact_get_trace_and_101_rows; scope_switch_and_wrong_host_do_not_mix_observations.
+
+Outstanding: static GraphQL, nested cursors, resumable checkpoints, persistent preferences.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Mock traces: 101 and 1,000 repos, duplicate IDs, renamed paths, missing/repeated cursor, 304 missing cache, 403/429, 200 partial errors, cross-host Link and cancellation. | Open / partial or not yet verified |
+| Successful page followed by error remains partial; positive protection retained; no auth secret leakage, no mutation operations available in read binary. | Open / partial or not yet verified |
+| Explain classification and coverage per scope; stable JSON golden, account switching isolation, cold/warm request counts. | Open / partial or not yet verified |
+| Native smoke runs in CI at exact SHA. No automatic real-account scanning in CI. | Open / partial or not yet verified |
+
+## #4 — [E03 / MVP] Fork-independent upstream knowledge, recipes and eligibility ledger
+
+Baseline implementation: ledger.rs, db_guard.rs.
+
+Relevant test evidence: retirement_recreation_and_reopen_preserve_recipe; migration_preserves_committed_wal_and_old_schema_backup.
+
+Outstanding: portable JSON, historical import, structured rules, CLI and concurrency.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Two synthetic products use same upstream; retire old workspace and recreate new ID; history and rule remain, no cascade, no duplicate. | Open / partial or not yet verified |
+| Changed guidelines invalidate recipe; rejected opportunity changes only when documented predicate changes; ambiguous rule produces unknown, not automatic submission. | Open / partial or not yet verified |
+| Transactional migration rollback, future schema refusal, FK per connection, concurrent read/write tests; online backup includes committed WAL data. | Open / partial or not yet verified |
+| Export/import round trip, malformed/import path/oversized text rejection, no token/private export by default. | Open / partial or not yet verified |
+| Reproduce offline ledger assertions in Rust; exact fixture evidence and CLI golden outputs. | Open / partial or not yet verified |
+
+## #5 — [E04 / MVP] External contribution action queue and exact-head reconciliation
+
+Baseline implementation: pulls.rs, attention.rs, pull_evidence.rs, required_checks.rs, CLI.
+
+Relevant test evidence: required_head_policy_rechecks_identity_app_and_policy; required_head_report_is_partial_and_target_bound (new, pending).
+
+Outstanding: review threads, stacked graphs, persistent actor queue, approvals and deployments.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Fixtures: open/merged/closed/reopened, missing head, other-author PR, stale check for old SHA, unresolved review thread, pending deployment/approval, stacked PR dependency and ambiguous actor. | Open / partial or not yet verified |
+| Search cap/partial GraphQL never establishes no dependent PRs; filter hides item only from display, not retention evidence. | Open / partial or not yet verified |
+| Exact action and source for all known synthetic cases; unknown shown for ambiguous intent. JSON schema and no write trace. | Open / partial or not yet verified |
+| Compare task against native GitHub dashboard and gh-dash, record observed time/error separately; no superiority claim before data. | Open / partial or not yet verified |
+
+## #6 — [E05 / MVP] Release obligations and WinGet-first read-only adapter
+
+Baseline implementation: obligations.rs, winget.rs, ci/native.py.
+
+Relevant test evidence: only_matching_fresh_install_is_verified; winget_manifest_is_pinned_to_commit_and_not_publication.
+
+Outstanding: actual provider manifest bytes, releases, duplicates, publication and isolated WinGet installation.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Synthetic release increments across multiple channels; existing open matching PR prevents duplicate suggestion; wrong package ID or architecture blocked; unavailable manifest is unknown. | Open / partial or not yet verified |
+| Merge not treated as publication, publication not treated as install; stale install evidence invalidated when artifact changes. | Open / partial or not yet verified |
+| One accurate next action per obligation, including manual exception and automatic updater wait; exact source/time. | Open / partial or not yet verified |
+| No write requests or token scope escalation; no real package submission. Native WinGet validation on disposable runner later E09/E12. | Open / partial or not yet verified |
+| Demonstrate repeat second-release use with fixture and baseline checklist. | Open / partial or not yet verified |
+
+## #7 — [E06 / MVP gate] Repeat-workflow product validation and read-only alpha release
+
+Baseline implementation: CLI, ci/installed_e2e.py.
+
+Relevant test evidence: version_and_help; installed CLI native jobs.
+
+Outstanding: two-product repeat workflow, consented pilot and owner go/no-go.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Exact SHA artifacts on supported Windows/macOS/Linux, tests and reproducible quickstart; no write scope. | Open / partial or not yet verified |
+| Real anonymized consented pilot results or explicit blocked/not run; no invented users. | Open / external gate |
+| D1/D2/D3 differentiation acceptance from FEATURE_FEASIBILITY_MATRIX; second release and fork tombstone workflow. | Open / partial or not yet verified |
+| Review go/no-go against thresholds, report unknown and limitations; product owner decides public alpha. | Open / partial or not yet verified |
+| Release notes accurately separate tested features and roadmap. | Open / partial or not yet verified |
+
+## #8 — [E07 / Safety] Local Git discovery and evidence-bound fork retention
+
+Baseline implementation: discovery.rs, git_evidence.rs, deep_scan.rs, retention.rs.
+
+Relevant test evidence: malformed_and_truncated_status_never_becomes_clean; each_gate_independently_blocks_for_unknown_fail_missing_or_stale.
+
+Outstanding: full trusted local orchestration, hostile config isolation, complete coverage, integrated retention.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Reproduce local offline Git evidence in Rust including equal-tree squash and whitespace patch-ID equivalence. | Open / partial or not yet verified |
+| RT-C01–07, C11–15 and RT-U14–21 mapped to fixtures; other-author PR, missing cursor, unique tag/branch, locked worktree, signed log, malicious config, partial clone and unavailable registered machine. | Open / partial or not yet verified |
+| Property tests: any applicable UNKNOWN/FAIL or hard protection blocks; order-independent digest; changed head/PR/obligation invalidates prior plan. | Open / partial or not yet verified |
+| Read-only process and HTTP trace; no remote/local mutation, no hidden pruning or fetch. | Open / partial or not yet verified |
+| Synthetic 10/100/1000 inventory benchmark and targeted deep scan; report request counts and scope not guessed safety. | Open / partial or not yet verified |
+
+## #9 — [E08 / Safety] Encrypted backup, independent restore rehearsal and loss accounting
+
+Baseline implementation: backup_transaction.rs, git_capture.rs, local_archive.rs, forge_capture.rs, recovery_export.rs.
+
+Relevant test evidence: e2e_encrypted_repository_lifecycle; interrupted_transaction_never_publishes_manifest.
+
+Outstanding: remote acquisition, journals, Windows ACL, fault injection and CLI.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| RT-C08–10, C19–20: same-day collision, missing LFS/assets, bad key, stale backup, privacy and credential absence. | Open / partial or not yet verified |
+| Fault injection disk full, interruption, corruption, symlink/path traversal, concurrent DB write; existing snapshot preserved; failure never marked verified. | Open / partial or not yet verified |
+| Restore exact declared refs, tags, selected asset hashes and DB; untracked/stash/ignored state explicitly accounted, not implied by bundle. | Open / partial or not yet verified |
+| Native tests for Windows/macOS/Linux filesystem and key access, no plaintext fallback or secret export. | Open / partial or not yet verified |
+| Restore report distinguishes Git contents vs repository identity, permissions, secrets and forge metadata; deletion remains disabled. | Open / partial or not yet verified |
+
+## #10 — [E09 / Workflow] Multi-channel release verification and contribution reconstruction plans
+
+Baseline implementation: obligations.rs, winget.rs.
+
+Relevant test evidence: duplicate_ambiguity_and_rejection_block_new_submission.
+
+Outstanding: Scoop/Homebrew/crates/GitHub adapters, reconstruction, tool integration.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| D1/D2: two products and two releases, same upstream recipe; changed upstream rule and duplicate existing PR stop proposal. | Open / partial or not yet verified |
+| Scoop autoupdate lag and false-current manifest, Homebrew tap vs core/cask and revision, crates yank, partial channel query and mismatched installer hash. | Open / partial or not yet verified |
+| Per-channel state distinguishes submitted, merged, published, install-tested, unknown; exact actor and reason; repeated sync idempotent. | Open / partial or not yet verified |
+| Native tool output and artifact provenance where runnable; unknown for unsupported platform; no production package write. | Open / partial or not yet verified |
+| Compare task against actual GoReleaser + manual workflow; report measured repeat-task rework. | Open / partial or not yet verified |
+
+## #11 — [E10 / Workflow] Virtual organization, transfer preflight and CLI/TUI/MCP parity
+
+Baseline implementation: report.rs, inventory.rs.
+
+Relevant test evidence: report_escapes_untrusted_text_and_discloses_partial_authority.
+
+Outstanding: TUI/MCP, virtual groups, transfer preflight and native interface evidence.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Active fork or unknown transfer condition blocked; destination collision and old redirect reuse reported, no live transfer. | Open / partial or not yet verified |
+| TUI/CLI/MCP output semantic parity, unknown preserved, author filter presentation only, no permission bypass or arbitrary GraphQL. | Open / partial or not yet verified |
+| Native terminal tests, focus refresh and cancellation; bounded polling, explicit opt-in, offline stale state. | Open / partial or not yet verified |
+| Test hostile text in PR titles/branch names and MCP calls; zero unintended writes. | Open / partial or not yet verified |
+| Explain external dependency limitations; no remote organization change in this epic. | Open / partial or not yet verified |
+
+## #12 — [E11 / Restricted] Per-action approval, remote mutation journal and disposable recovery gates
+
+Baseline implementation: retention.rs, backup_transaction.rs (prerequisites only).
+
+Relevant test evidence: each_gate_independently_blocks_for_unknown_fail_missing_or_stale.
+
+Outstanding: typed approvals, journal, replay, disposable remote authorization; production mutation disabled.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Changed ref/reopened PR/permission revoked/expired digest blocks; approval cannot be reused across target/action. | Open / partial or not yet verified |
+| Interrupted response and async fork/transfer reconcile; no blind duplicate. | Open / partial or not yet verified |
+| Independent backup/restore proof exact scope before destructive action; known unrecoverable metadata disclosed, unknown blocks. | Open / partial or not yet verified |
+| Authorized disposable remote tests demonstrate intended operation and postcondition or mark blocked; no fake green from dry-run. | Open / external gate |
+| Security review and owner decision required before shipping mutation; read-only alpha/release remains independent. | Open / external gate |
+
+## #13 — [E12 / Release] Native distribution, release attestation and competitive scorecard
+
+Baseline implementation: ci/native.py, ci/installed_e2e.py, .github/workflows/full-ci.yml, .github/workflows/baseline-provenance.yml.
+
+Relevant test evidence: native install/remove, security, baseline provenance jobs.
+
+Outstanding: upgrade, SBOM, signing/notarization, license, release and channel authorization.
+
+| Acceptance checkbox (from issue) | Initial status |
+|---|---|
+| Exact SHA CI evidence, native --version/--help and fixture workflow plus clean removal; package install proof, not just build. | Open / partial or not yet verified |
+| Signed/checksummed artifacts and provenance appropriate to release; scan failures explicit. | Open / partial or not yet verified |
+| All advertised features have tests, RT-C/RT-U mapping and pass/fail/unknown scorecard. No false safe deletion; zero unintended writes. | Open / partial or not yet verified |
+| Read-only releases do not depend on remote mutation proof; mutation release blocked until E11 approval. | Open / partial or not yet verified |
+| Owner authorizes publishing or external distribution PR separately. | Open / external gate |
+
+No release, package submission, live repository mutation or pilot is authorized by this register. New PR head CI must be linked after verification. Local environment lacks Cargo/rustc and GitHub DNS; Rust formatting/compile and native execution are pending strict CI, not locally passed.
