@@ -10,7 +10,8 @@ struct Mock {
 
 impl ReadPages for Mock {
     fn page(&mut self, scope: &Scope, cursor: Option<&str>) -> Result<Page, Failure> {
-        self.requests.push((scope.clone(), cursor.map(str::to_owned)));
+        self.requests
+            .push((scope.clone(), cursor.map(str::to_owned)));
         self.pages.pop_front().expect("unexpected request")
     }
 }
@@ -26,7 +27,7 @@ fn repo(id: u64) -> Repository {
     Repository {
         id: RepoId::new("github.com", id).unwrap(),
         path: format!("fixture/repo-{id}"),
-        fork: id % 2 == 0,
+        fork: id.is_multiple_of(2),
         archived: false,
     }
 }

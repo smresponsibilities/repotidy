@@ -11,3 +11,5 @@ Commit 1d62ff844b458c4339083baf65258fc5c2ac8396: [native run 48530848621](https:
 ## Issue #3 initial identity/pagination domain
 
 Typed host-qualified IDs, account selection scope, bounded cursor loop, duplicate/invalid path/wrong-host rejection, partial failure preservation. Tests cover synthetic page counts 0/1/100/101/1000, interruption, missing/repeated cursor, budget and scope isolation. This is an in-memory typed mock, not HTTP transport; no real credentials, provider response parsing, persistence, alias history, ETags, timestamps or cache yet. CI pending at authoring. No issue closed.
+
+Run 48531300049 failed all four jobs at rustfmt, before Clippy/tests/build. Actual Linux job 149099108305 logs identified one wrapping change in the mock provider. Applied formatting correction; use is_multiple_of rather than manual modulo to avoid Clippy warning. Rerun required; no pass claimed for that commit.
