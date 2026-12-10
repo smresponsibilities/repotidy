@@ -1025,9 +1025,7 @@ mod tests {
         let path = root.path().join("target.db");
         let upstream = id(42);
         let mut source = Ledger::in_memory().unwrap();
-        source
-            .observe_upstream(&upstream, "fixture/repo")
-            .unwrap();
+        source.observe_upstream(&upstream, "fixture/repo").unwrap();
         source
             .record_recipe(&upstream, "package", 1, "example")
             .unwrap();
@@ -1044,9 +1042,7 @@ mod tests {
         );
         assert_eq!(std::fs::metadata(&empty).unwrap().len(), 0);
         let mut target = Ledger::open(&path).unwrap();
-        target
-            .observe_upstream(&upstream, "fixture/repo")
-            .unwrap();
+        target.observe_upstream(&upstream, "fixture/repo").unwrap();
         drop(target);
         Ledger::import_recipe(&path, &recipe).unwrap();
         Ledger::import_recipe(&path, &recipe).unwrap();
