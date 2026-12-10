@@ -257,10 +257,10 @@ impl Github {
         (result, Some(Failure::PageBudget), requests)
     }
 
-    pub fn deep_observation(&self,target:&RepoId,path:&str)->DeepObservation{
-        let before=self.request_progress().attempted;
-        let mut result=self.deep_observation_inner(target,path);
-        result.requests=self.request_progress().attempted-before;
+    pub fn deep_observation(&self, target: &RepoId, path: &str) -> DeepObservation {
+        let before = self.request_progress().attempted;
+        let mut result = self.deep_observation_inner(target, path);
+        result.requests = self.request_progress().attempted - before;
         result
     }
 
@@ -467,10 +467,15 @@ impl Github {
     /// Explicit bounded expansion beyond direct parent/source. Inspect visible forks
     /// listed by the verified source and verify each identity before reading PRs.
     /// No proof of network completeness: private or nested forks may be invisible.
-    pub fn network_observation(&self,target:&RepoId,path:&str,member_budget:usize)->NetworkObservation{
-        let before=self.request_progress().attempted;
-        let mut result=self.network_observation_inner(target,path,member_budget);
-        result.requests=self.request_progress().attempted-before;
+    pub fn network_observation(
+        &self,
+        target: &RepoId,
+        path: &str,
+        member_budget: usize,
+    ) -> NetworkObservation {
+        let before = self.request_progress().attempted;
+        let mut result = self.network_observation_inner(target, path, member_budget);
+        result.requests = self.request_progress().attempted - before;
         result
     }
 
@@ -604,11 +609,11 @@ impl Github {
     }
 }
 
-pub fn deep_json(value:&DeepObservation)->serde_json::Value{
+pub fn deep_json(value: &DeepObservation) -> serde_json::Value {
     serde_json::json!({"schema_version":1,"completeness":"partial","scope":"credential-visible repository dependencies",
         "observation":value,"absence_proven":false,"remote_mutation":false})
 }
-pub fn network_json(value:&NetworkObservation)->serde_json::Value{
+pub fn network_json(value: &NetworkObservation) -> serde_json::Value {
     serde_json::json!({"schema_version":1,"completeness":"partial","scope":"bounded credential-visible sibling forks",
         "observation":value,"absence_proven":false,"remote_mutation":false})
 }

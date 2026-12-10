@@ -10,7 +10,7 @@ use serde::Deserialize;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::time::{Duration,Instant};
+use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const PAGE_SIZE: usize = 100;
@@ -33,25 +33,30 @@ struct WireRepo {
 
 /// Session budget includes authentication. A stopped session cannot silently
 /// resume or bypass a rate limit. No automatic retries or sleep loops.
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestLimits {
-    pub max_requests:usize,
-    pub max_duration:Duration,
+    pub max_requests: usize,
+    pub max_duration: Duration,
 }
 impl Default for RequestLimits {
-    fn default()->Self { Self{max_requests:256,max_duration:Duration::from_secs(120)} }
+    fn default() -> Self {
+        Self {
+            max_requests: 256,
+            max_duration: Duration::from_secs(120),
+        }
+    }
 }
-#[derive(Clone,Copy,Debug,Eq,PartialEq,serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RequestProgress {
-    pub attempted:usize,
-    pub max_requests:usize,
-    pub stopped:Option<Failure>,
+    pub attempted: usize,
+    pub max_requests: usize,
+    pub stopped: Option<Failure>,
 }
 
-#[derive(Clone,Copy,Debug,Default,Eq,PartialEq,serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct RateLimitHint {
-    pub retry_after_seconds:Option<u64>,
-    pub reset_unix:Option<u64>,
+    pub retry_after_seconds: Option<u64>,
+    pub reset_unix: Option<u64>,
 }
 
 pub type ProgressJson = serde_json::Value;
@@ -79,23 +84,34 @@ struct CachedPage {
 impl Github {
     /// Session-only credential, supplied explicitly by the caller.
     pub fn connect(token: &str) -> Result<Self, Failure> {
-        Self::connect_with_limits(token,RequestLimits::default())
+        Self::connect_with_limits(token, RequestLimits::default())
     }
 
-    pub fn connect_with_limits(token:&str,limits:RequestLimits)->Result<Self,Failure>{
-        Self::connect_at_with_limits(token,Url::parse("https://api.github.com/").map_err(|_|Failure::Malformed)?,limits)
+    pub fn connect_with_limits(token: &str, limits: RequestLimits) -> Result<Self, Failure> {
+        Self::connect_at_with_limits(
+            token,
+            Url::parse("https://api.github.com/").map_err(|_| Failure::Malformed)?,
+            limits,
+        )
     }
 
     #[cfg(test)]
     fn connect_at(token: &str, base: Url) -> Result<Self, Failure> {
-        Self::connect_at_with_limits(token,base,RequestLimits::default())
+        Self::connect_at_with_limits(token, base, RequestLimits::default())
     }
 
-    fn connect_at_with_limits(token:&str,base:Url,limits:RequestLimits)->Result<Self,Failure>{
-        if !(1..=2048).contains(&limits.max_requests) || limits.max_duration.is_zero() || limits.max_duration>Duration::from_secs(900){
+    fn connect_at_with_limits(
+        token: &str,
+        base: Url,
+        limits: RequestLimits,
+    ) -> Result<Self, Failure> {
+        if !(1..=2048).contains(&limits.max_requests)
+            || limits.max_duration.is_zero()
+            || limits.max_duration > Duration::from_secs(900)
+        {
             return Err(Failure::InvalidBudget);
         }
-        let deadline=Instant::now()+limits.max_duration;
+        let deadline = Instant::now() + limits.max_duration;
         if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Failure::Unauthorized);
         }
@@ -123,9 +139,9 @@ impl Github {
             pages: BTreeMap::new(),
             limits,
             deadline,
-            attempted:Cell::new(0),
-            stopped:Cell::new(None),
-            rate_hint:Cell::new(None),
+            attempted: Cell::new(0),
+            stopped: Cell::new(None),
+            rate_hint: Cell::new(None),
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
@@ -133,17 +149,26 @@ impl Github {
         Ok(result)
     }
 
-    pub fn request_progress(&self)->RequestProgress{
-        let stopped=self.stopped.get().or_else(||{
-            if self.attempted.get()>=self.limits.max_requests {Some(Failure::RequestBudget)}
-            else if Instant::now()>=self.deadline{Some(Failure::Deadline)}else{None}
+    pub fn request_progress(&self) -> RequestProgress {
+        let stopped = self.stopped.get().or_else(|| {
+            if self.attempted.get() >= self.limits.max_requests {
+                Some(Failure::RequestBudget)
+            } else if Instant::now() >= self.deadline {
+                Some(Failure::Deadline)
+            } else {
+                None
+            }
         });
-        RequestProgress{attempted:self.attempted.get(),max_requests:self.limits.max_requests,stopped}
+        RequestProgress {
+            attempted: self.attempted.get(),
+            max_requests: self.limits.max_requests,
+            stopped,
+        }
     }
 
-    pub fn request_progress_json(&self)->ProgressJson {
-        let mut output=serde_json::json!(self.request_progress());
-        output["rate_limit_hint"]=serde_json::json!(self.rate_hint.get());
+    pub fn request_progress_json(&self) -> ProgressJson {
+        let mut output = serde_json::json!(self.request_progress());
+        output["rate_limit_hint"] = serde_json::json!(self.rate_hint.get());
         output
     }
 
@@ -190,12 +215,16 @@ impl Github {
         etag: Option<&HeaderValue>,
     ) -> Result<reqwest::blocking::Response, Failure> {
         self.validate_origin(&url)?;
-        if let Some(reason)=self.request_progress().stopped{
-            self.stopped.set(Some(reason));return Err(reason);
+        if let Some(reason) = self.request_progress().stopped {
+            self.stopped.set(Some(reason));
+            return Err(reason);
         }
-        let remaining=self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero(){self.stopped.set(Some(Failure::Deadline));return Err(Failure::Deadline);}
-        self.attempted.set(self.attempted.get()+1);
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            self.stopped.set(Some(Failure::Deadline));
+            return Err(Failure::Deadline);
+        }
+        self.attempted.set(self.attempted.get() + 1);
         let mut request = self
             .client
             .get(url)
@@ -207,20 +236,28 @@ impl Github {
         if let Some(etag) = etag {
             request = request.header(IF_NONE_MATCH, etag.clone());
         }
-        let response=request.send().map_err(|_|{
-            if Instant::now()>=self.deadline{
-                self.stopped.set(Some(Failure::Deadline));Failure::Deadline
-            }else{Failure::Unavailable}
+        let response = request.send().map_err(|_| {
+            if Instant::now() >= self.deadline {
+                self.stopped.set(Some(Failure::Deadline));
+                Failure::Deadline
+            } else {
+                Failure::Unavailable
+            }
         })?;
         // A successful response can consume the final available quota.
         // Keep that response as evidence but block every subsequent request.
-        let status=response.status().as_u16();
-        if status==429 || response.headers().get("x-ratelimit-remaining").is_some_and(|v|v=="0")
-            || (status==403 && response.headers().contains_key("retry-after")){
+        let status = response.status().as_u16();
+        if status == 429
+            || response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0")
+            || (status == 403 && response.headers().contains_key("retry-after"))
+        {
             self.stopped.set(Some(Failure::RateLimited));
-            self.rate_hint.set(Some(RateLimitHint{
-                retry_after_seconds: numeric_header(response.headers(),"retry-after"),
-                reset_unix:numeric_header(response.headers(),"x-ratelimit-reset"),
+            self.rate_hint.set(Some(RateLimitHint {
+                retry_after_seconds: numeric_header(response.headers(), "retry-after"),
+                reset_unix: numeric_header(response.headers(), "x-ratelimit-reset"),
             }));
         }
         Ok(response)
@@ -261,7 +298,10 @@ impl Github {
         if body.len() as u64 > LIMIT {
             return Err(Failure::Oversized);
         }
-        if Instant::now()>=self.deadline {self.stopped.set(Some(Failure::Deadline));return Err(Failure::Deadline);}
+        if Instant::now() >= self.deadline {
+            self.stopped.set(Some(Failure::Deadline));
+            return Err(Failure::Deadline);
+        }
         let data = serde_json::from_slice(&body).map_err(|_| Failure::Malformed)?;
         Ok((data, headers))
     }
@@ -408,10 +448,12 @@ impl ReadPages for Github {
     }
 }
 
-fn numeric_header(headers:&HeaderMap,name:&str)->Option<u64>{
-    let mut values=headers.get_all(name).iter();
-    let value=values.next()?.to_str().ok()?;
-    if values.next().is_some() || value.is_empty() || !value.bytes().all(|b|b.is_ascii_digit()) {return None;}
+fn numeric_header(headers: &HeaderMap, name: &str) -> Option<u64> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() || value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     value.parse().ok()
 }
 
@@ -973,7 +1015,10 @@ mod tests {
             Some(&Failure::RateLimited)
         );
         assert_eq!(result.requests, 3);
-        assert_eq!(client.request_progress().stopped,Some(Failure::RateLimited));
+        assert_eq!(
+            client.request_progress().stopped,
+            Some(Failure::RateLimited)
+        );
         let trace = m.handle.join().unwrap();
         assert!(trace[3].contains("/repos/fixture/project/branches?per_page=100&page=2"));
         assert!(!trace
@@ -1084,65 +1129,103 @@ mod tests {
         assert_eq!(m.handle.join().unwrap().len(), 1);
     }
 
-
     #[test]
-    fn shared_request_budget_counts_auth_and_actual_network_attempts(){
-        let m=mock(vec![pr_actor(),deep_repo_fixture(7,"fixture/project",false),deep_empty()]);
-        let client=Github::connect_at_with_limits("fixture-only",m.base,RequestLimits{max_requests:3,max_duration:Duration::from_secs(30)}).unwrap();
-        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project");
-        assert_eq!(result.requests,2);
-        assert_eq!(result.errors.get(&crate::deep_scan::Family::Tags),Some(&Failure::RequestBudget));
+    fn shared_request_budget_counts_auth_and_actual_network_attempts() {
+        let m = mock(vec![
+            pr_actor(),
+            deep_repo_fixture(7, "fixture/project", false),
+            deep_empty(),
+        ]);
+        let client = Github::connect_at_with_limits(
+            "fixture-only",
+            m.base,
+            RequestLimits {
+                max_requests: 3,
+                max_duration: Duration::from_secs(30),
+            },
+        )
+        .unwrap();
+        let result =
+            client.deep_observation(&RepoId::new("github.com", 7).unwrap(), "fixture/project");
+        assert_eq!(result.requests, 2);
+        assert_eq!(
+            result.errors.get(&crate::deep_scan::Family::Tags),
+            Some(&Failure::RequestBudget)
+        );
         assert!(!result.identity_revalidated);
-        assert_eq!(client.request_progress(),RequestProgress{attempted:3,max_requests:3,stopped:Some(Failure::RequestBudget)});
-        let second=client.network_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project",1);
-        assert_eq!(second.requests,0);
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        assert_eq!(
+            client.request_progress(),
+            RequestProgress {
+                attempted: 3,
+                max_requests: 3,
+                stopped: Some(Failure::RequestBudget)
+            }
+        );
+        let second = client.network_observation(
+            &RepoId::new("github.com", 7).unwrap(),
+            "fixture/project",
+            1,
+        );
+        assert_eq!(second.requests, 0);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     #[test]
-    fn successful_last_quota_response_is_preserved_and_stops_further_requests(){
-        let mut page=(200,String::new(),rows(1,1));
-        page.1="X-RateLimit-Remaining: 0\r\n".into();
-        let m=mock(vec![actor(),page]);
-        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
-        let scope=client.scope();
-        let first=scan(&mut client,scope.clone(),10);
+    fn successful_last_quota_response_is_preserved_and_stops_further_requests() {
+        let mut page = (200, String::new(), rows(1, 1));
+        page.1 = "X-RateLimit-Remaining: 0\r\n".into();
+        let m = mock(vec![actor(), page]);
+        let mut client = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = client.scope();
+        let first = scan(&mut client, scope.clone(), 10);
         assert!(first.complete());
-        assert_eq!(first.repositories.len(),1);
-        let next=scan(&mut client,scope,10);
-        assert_eq!(next.failure,Some(Failure::RateLimited));
-        assert_eq!(client.request_progress().attempted,2);
-        assert_eq!(m.handle.join().unwrap().len(),2);
+        assert_eq!(first.repositories.len(), 1);
+        let next = scan(&mut client, scope, 10);
+        assert_eq!(next.failure, Some(Failure::RateLimited));
+        assert_eq!(client.request_progress().attempted, 2);
+        assert_eq!(m.handle.join().unwrap().len(), 2);
     }
 
     #[test]
-    fn exhausted_deadline_blocks_without_a_network_attempt(){
-        let m=mock(vec![actor()]);
-        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
-        client.deadline=Instant::now();
-        let scope=client.scope();
-        assert_eq!(scan(&mut client,scope,10).failure,Some(Failure::Deadline));
-        assert_eq!(client.request_progress().attempted,1);
-        assert_eq!(m.handle.join().unwrap().len(),1);
+    fn exhausted_deadline_blocks_without_a_network_attempt() {
+        let m = mock(vec![actor()]);
+        let mut client = Github::connect_at("fixture-only", m.base).unwrap();
+        client.deadline = Instant::now();
+        let scope = client.scope();
+        assert_eq!(
+            scan(&mut client, scope, 10).failure,
+            Some(Failure::Deadline)
+        );
+        assert_eq!(client.request_progress().attempted, 1);
+        assert_eq!(m.handle.join().unwrap().len(), 1);
     }
 
-
     #[test]
-    fn quota_stop_exposes_only_valid_numeric_cooldown_hints(){
-        let m=mock(vec![actor(),(429,"Retry-After: 61\r\nX-RateLimit-Reset: 1900000000\r\n".into(),String::new())]);
-        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
-        let scope=client.scope();
-        assert_eq!(scan(&mut client,scope,10).failure,Some(Failure::RateLimited));
-        let output=client.request_progress_json();
-        assert_eq!(output["rate_limit_hint"]["retry_after_seconds"],61);
-        assert_eq!(output["rate_limit_hint"]["reset_unix"],1900000000u64);
-        assert_eq!(m.handle.join().unwrap().len(),2);
-        let mut headers=HeaderMap::new();
-        headers.insert("retry-after",HeaderValue::from_static("untrusted-text"));
-        assert_eq!(numeric_header(&headers,"retry-after"),None);
-        headers.insert("retry-after",HeaderValue::from_static("60"));
-        headers.append("retry-after",HeaderValue::from_static("61"));
-        assert_eq!(numeric_header(&headers,"retry-after"),None);
+    fn quota_stop_exposes_only_valid_numeric_cooldown_hints() {
+        let m = mock(vec![
+            actor(),
+            (
+                429,
+                "Retry-After: 61\r\nX-RateLimit-Reset: 1900000000\r\n".into(),
+                String::new(),
+            ),
+        ]);
+        let mut client = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = client.scope();
+        assert_eq!(
+            scan(&mut client, scope, 10).failure,
+            Some(Failure::RateLimited)
+        );
+        let output = client.request_progress_json();
+        assert_eq!(output["rate_limit_hint"]["retry_after_seconds"], 61);
+        assert_eq!(output["rate_limit_hint"]["reset_unix"], 1900000000u64);
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", HeaderValue::from_static("untrusted-text"));
+        assert_eq!(numeric_header(&headers, "retry-after"), None);
+        headers.insert("retry-after", HeaderValue::from_static("60"));
+        headers.append("retry-after", HeaderValue::from_static("61"));
+        assert_eq!(numeric_header(&headers, "retry-after"), None);
     }
 
     fn actor() -> (u16, String, String) {

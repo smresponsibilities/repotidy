@@ -134,23 +134,40 @@ fn invalid_manifest_input_is_rejected_without_echo() {
 }
 
 #[test]
-fn deep_and_network_cli_validate_before_reading_credentials(){
-    let exe=env!("CARGO_BIN_EXE_repotidy");
+fn deep_and_network_cli_validate_before_reading_credentials() {
+    let exe = env!("CARGO_BIN_EXE_repotidy");
     for args in [
-        vec!["inspect","../bad","1","--token-stdin","--json"],
-        vec!["inspect","owner/repo","0","--token-stdin","--json"],
-        vec!["network","owner/repo","1","21","--token-stdin","--json"]
-    ]{
-        let output=Command::new(exe).args(args).env("GITHUB_ACTIONS","true").output().unwrap();
-        assert_eq!(output.status.code(),Some(4));
+        vec!["inspect", "../bad", "1", "--token-stdin", "--json"],
+        vec!["inspect", "owner/repo", "0", "--token-stdin", "--json"],
+        vec![
+            "network",
+            "owner/repo",
+            "1",
+            "21",
+            "--token-stdin",
+            "--json",
+        ],
+    ] {
+        let output = Command::new(exe)
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
         assert!(output.stdout.is_empty());
     }
     for args in [
-        vec!["inspect","owner/repo","7","--token-stdin","--json"],
-        vec!["network","owner/repo","7","5","--token-stdin","--json"]
-    ]{
-        let output=Command::new(exe).args(args).env("GITHUB_ACTIONS","true").output().unwrap();
-        assert_eq!(output.status.code(),Some(3));
-        assert!(String::from_utf8(output.stdout).unwrap().contains(r#""remote_mutation":false"#));
+        vec!["inspect", "owner/repo", "7", "--token-stdin", "--json"],
+        vec!["network", "owner/repo", "7", "5", "--token-stdin", "--json"],
+    ] {
+        let output = Command::new(exe)
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        assert!(String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(r#""remote_mutation":false"#));
     }
 }

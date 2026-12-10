@@ -163,3 +163,7 @@ Added inspect OWNER/REPO ID and network OWNER/REPO ID MEMBERS commands, explicit
 ## Transport retry and cooldown evidence
 
 Disabled reqwest 0.13.5 default protocol-NACK retries with explicit never policy so request accounting is not bypassed by the library. Added only numeric single-valued Retry-After seconds and X-RateLimit-Reset epoch hints in session progress JSON, never server error bodies; no auto retry/resume. A completed body received beyond the session deadline is refused. Blocking I/O cancellation is not a hard real-time guarantee; a timed-out read remains unavailable. Generic headerless 403 stays Forbidden, and no cross-process cooldown persistence exists. One regression test. References https://docs.rs/reqwest/0.13.5/reqwest/retry/fn.never.html and https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api . Candidate pending.
+
+## Verified transport candidate
+
+Candidate 48554040640 passed strict Clippy and 95 distinct Linux tests, zero failed/ignored. Exact formatted files recovered from CI export. Prior native run 48553184059 at 8404d4f passed Linux and Windows; macOS Intel running and ARM64 queued. New exact native regression required. No live account scans or mutations.
