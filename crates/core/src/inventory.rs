@@ -11,8 +11,12 @@ pub struct RepoId {
 }
 
 impl RepoId {
-    pub fn host(&self) -> &str { &self.host }
-    pub fn provider_id(&self) -> u64 { self.provider_id }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn provider_id(&self) -> u64 {
+        self.provider_id
+    }
 
     pub fn new(host: &str, provider_id: u64) -> Option<Self> {
         if provider_id == 0

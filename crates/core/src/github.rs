@@ -39,15 +39,18 @@ pub struct Github {
 impl Github {
     /// Session-only credential, supplied explicitly by the caller.
     pub fn connect(token: &str) -> Result<Self, Failure> {
-        Self::connect_at(token, Url::parse("https://api.github.com/").map_err(|_| Failure::Malformed)?)
+        Self::connect_at(
+            token,
+            Url::parse("https://api.github.com/").map_err(|_| Failure::Malformed)?,
+        )
     }
 
     fn connect_at(token: &str, base: Url) -> Result<Self, Failure> {
         if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Failure::Unauthorized);
         }
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| Failure::Unauthorized)?;
+        let mut authorization =
+            HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failure::Unauthorized)?;
         authorization.set_sensitive(true);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -61,7 +64,10 @@ impl Github {
             client,
             base,
             authorization,
-            scope: Scope { actor: RepoId::new(HOST, 1).ok_or(Failure::Malformed)?, selection: 1 },
+            scope: Scope {
+                actor: RepoId::new(HOST, 1).ok_or(Failure::Malformed)?,
+                selection: 1,
+            },
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
@@ -88,19 +94,27 @@ impl Github {
     }
 
     fn get<T: DeserializeOwned>(&self, url: Url) -> Result<(T, HeaderMap), Failure> {
-        let response = self.client.get(url)
+        let response = self
+            .client
+            .get(url)
             .header(AUTHORIZATION, self.authorization.clone())
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
             .header("User-Agent", "RepoTidy/0.1")
-            .send().map_err(|_| Failure::Unavailable)?;
+            .send()
+            .map_err(|_| Failure::Unavailable)?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         match status {
-            200 => {},
+            200 => {}
             401 => return Err(Failure::Unauthorized),
-            403 if headers.get("x-ratelimit-remaining").is_some_and(|v| v == "0")
-                || headers.contains_key("retry-after") => return Err(Failure::RateLimited),
+            403 if headers
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0")
+                || headers.contains_key("retry-after") =>
+            {
+                return Err(Failure::RateLimited)
+            }
             403 => return Err(Failure::Forbidden),
             404 => return Err(Failure::NotFound),
             429 => return Err(Failure::RateLimited),
@@ -112,7 +126,10 @@ impl Github {
             return Err(Failure::Malformed);
         }
         let mut body = Vec::new();
-        response.take(LIMIT + 1).read_to_end(&mut body).map_err(|_| Failure::Unavailable)?;
+        response
+            .take(LIMIT + 1)
+            .read_to_end(&mut body)
+            .map_err(|_| Failure::Unavailable)?;
         if body.len() as u64 > LIMIT {
             return Err(Failure::Malformed);
         }
@@ -120,7 +137,12 @@ impl Github {
         Ok((data, headers))
     }
 
-    fn continuation(&self, headers: &HeaderMap, current: u64, count: usize) -> Result<Continuation, Failure> {
+    fn continuation(
+        &self,
+        headers: &HeaderMap,
+        current: u64,
+        count: usize,
+    ) -> Result<Continuation, Failure> {
         let mut next = None;
         let expected = current.checked_add(1).ok_or(Failure::PageBudget)?;
         for value in headers.get_all(LINK) {
@@ -131,10 +153,8 @@ impl Github {
                 let mut rel = None;
                 for param in params.split(';').map(str::trim).filter(|s| !s.is_empty()) {
                     let (key, value) = param.split_once('=').ok_or(Failure::Malformed)?;
-                    if key == "rel" {
-                        if rel.replace(value.trim_matches('"')).is_some() {
-                            return Err(Failure::Malformed);
-                        }
+                    if key == "rel" && rel.replace(value.trim_matches('"')).is_some() {
+                        return Err(Failure::Malformed);
                     }
                 }
                 let rel = rel.ok_or(Failure::Malformed)?;
@@ -143,8 +163,12 @@ impl Github {
                 }
                 let url = Url::parse(target).map_err(|_| Failure::Malformed)?;
                 let canonical = self.page_url(expected)?;
-                if url.origin() != canonical.origin() || url.path() != canonical.path()
-                    || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+                if url.origin() != canonical.origin()
+                    || url.path() != canonical.path()
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                    || url.fragment().is_some()
+                {
                     return Err(Failure::WrongHost);
                 }
                 let actual: BTreeMap<_, _> = url.query_pairs().collect();
@@ -184,15 +208,21 @@ impl ReadPages for Github {
             return Err(Failure::Malformed);
         }
         let continuation = self.continuation(&headers, page, rows.len())?;
-        let repositories = rows.into_iter().map(|row| {
-            Ok(Repository {
-                id: RepoId::new(HOST, row.id).ok_or(Failure::Malformed)?,
-                path: row.full_name,
-                fork: row.fork,
-                archived: row.archived,
+        let repositories = rows
+            .into_iter()
+            .map(|row| {
+                Ok(Repository {
+                    id: RepoId::new(HOST, row.id).ok_or(Failure::Malformed)?,
+                    path: row.full_name,
+                    fork: row.fork,
+                    archived: row.archived,
+                })
             })
-        }).collect::<Result<Vec<_>, Failure>>()?;
-        Ok(Page { repositories, continuation })
+            .collect::<Result<Vec<_>, Failure>>()?;
+        Ok(Page {
+            repositories,
+            continuation,
+        })
     }
 }
 
@@ -229,7 +259,9 @@ mod tests {
                     }
                 };
                 stream.set_nonblocking(false).unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut request = Vec::new();
                 while !request.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
@@ -238,7 +270,9 @@ mod tests {
                     assert!(request.len() <= 16384);
                 }
                 let text = String::from_utf8(request).unwrap();
-                assert!(text.to_ascii_lowercase().contains("authorization: bearer fixture-only"));
+                assert!(text
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fixture-only"));
                 // Record method/path only, never authorization headers.
                 traces.push(text.lines().next().unwrap().to_owned());
                 let headers = headers.replace("{origin}", &format!("http://{address}"));
@@ -249,7 +283,9 @@ mod tests {
         Mock { base, handle }
     }
 
-    fn actor() -> (u16, String, String) { (200, String::new(), r#"{"id":9}"#.into()) }
+    fn actor() -> (u16, String, String) {
+        (200, String::new(), r#"{"id":9}"#.into())
+    }
 
     fn rows(start: u64, count: u64) -> String {
         serde_json::to_string(&(start..start+count).map(|id| serde_json::json!({
@@ -276,12 +312,19 @@ mod tests {
     #[test]
     fn status_mapping_preserves_first_page() {
         for (status, header, failure) in [
-            (401, "", Failure::Unauthorized), (403, "", Failure::Forbidden),
+            (401, "", Failure::Unauthorized),
+            (403, "", Failure::Forbidden),
             (403, "X-RateLimit-Remaining: 0\r\n", Failure::RateLimited),
-            (404, "", Failure::NotFound), (429, "", Failure::RateLimited),
-            (503, "", Failure::Unavailable), (304, "", Failure::WrongHost)
+            (404, "", Failure::NotFound),
+            (429, "", Failure::RateLimited),
+            (503, "", Failure::Unavailable),
+            (304, "", Failure::WrongHost),
         ] {
-            let m = mock(vec![actor(), (200, String::new(), rows(1,100)), (status, header.into(), String::new())]);
+            let m = mock(vec![
+                actor(),
+                (200, String::new(), rows(1, 100)),
+                (status, header.into(), String::new()),
+            ]);
             let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
             let scope = provider.scope();
             let inventory = scan(&mut provider, scope, 10);
@@ -313,14 +356,24 @@ mod tests {
         let scope = provider.scope();
         let mut wrong = scope.clone();
         wrong.selection = 99;
-        assert_eq!(scan(&mut provider, wrong, 10).failure, Some(Failure::Forbidden));
-        assert_eq!(scan(&mut provider, scope, 10).failure, Some(Failure::Malformed));
+        assert_eq!(
+            scan(&mut provider, wrong, 10).failure,
+            Some(Failure::Forbidden)
+        );
+        assert_eq!(
+            scan(&mut provider, scope, 10).failure,
+            Some(Failure::Malformed)
+        );
         assert_eq!(m.handle.join().unwrap().len(), 2);
     }
 
     #[test]
     fn full_page_without_link_probes_terminal_page() {
-        let m = mock(vec![actor(), (200, String::new(), rows(1,100)), (200, String::new(), "[]".into())]);
+        let m = mock(vec![
+            actor(),
+            (200, String::new(), rows(1, 100)),
+            (200, String::new(), "[]".into()),
+        ]);
         let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
         let scope = provider.scope();
         let inventory = scan(&mut provider, scope, 10);
