@@ -147,3 +147,7 @@ Replaced first-page-only remote dependency enumeration with up to ten pages per 
 ## Wider fork-network evidence (#8)
 
 Added explicit bounded expansion of up to 20 source-listed visible sibling forks, verifying target owner, stable source and each sibling's identity/source relation before querying all-author open pulls. Retain positive cross-fork PR evidence, expose member budget and partial warnings, never claim network absence. Also added fixed-origin credential transport validation at endpoint and request boundaries. Three loopback tests authored. Nested/private/unlisted forks, whole-operation time budget, rate-limit scheduling and persistent evidence producers remain open. Candidate CI pending.
+
+## Verified continuation
+
+Native run 48549214580 completed 4/4 at 48eca9f. Linux candidate 48550933717 passed strict Clippy and 90 distinct tests, zero failed/ignored, covering pagination and sibling fork observations. Native preflight 48550933740 failed only formatting; matrix skipped. Applied exact candidate CI-exported formatted files; full native regression required.
