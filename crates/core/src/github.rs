@@ -1,7 +1,7 @@
 //! Narrow GitHub.com inventory transport. No mutation methods, arbitrary URLs,
 //! redirects, implicit proxies, credential persistence, or server error bodies.
 
-use crate::credentials::{CredentialSlot,CredentialSource,SessionToken};
+use crate::credentials::{CredentialSlot, CredentialSource, SessionToken};
 use crate::inventory::{Continuation, Failure, Page, ReadPages, RepoId, Repository, Scope};
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, ETAG, IF_NONE_MATCH, LINK};
@@ -89,20 +89,25 @@ impl Github {
     }
 
     /// Explicitly selected slot, no fallback to another account or plaintext.
-    pub fn connect_from(source:&impl CredentialSource,slot:&CredentialSlot)->Result<Self,Failure>{
-        let token=source.load(slot).map_err(|_|Failure::Unauthorized)?;
-        let mut session=Self::connect(token.expose())?;
+    pub fn connect_from(
+        source: &impl CredentialSource,
+        slot: &CredentialSlot,
+    ) -> Result<Self, Failure> {
+        let token = source.load(slot).map_err(|_| Failure::Unauthorized)?;
+        let mut session = Self::connect(token.expose())?;
         session.bind_slot(slot)?;
         Ok(session)
     }
 
-    fn bind_slot(&mut self,slot:&CredentialSlot)->Result<(),Failure>{
-        if &self.scope.actor!=slot.actor(){return Err(Failure::Forbidden);}
-        self.scope.selection=slot.selection();
+    fn bind_slot(&mut self, slot: &CredentialSlot) -> Result<(), Failure> {
+        if &self.scope.actor != slot.actor() {
+            return Err(Failure::Forbidden);
+        }
+        self.scope.selection = slot.selection();
         Ok(())
     }
 
-    pub fn connect_token(token:&SessionToken)->Result<Self,Failure>{
+    pub fn connect_token(token: &SessionToken) -> Result<Self, Failure> {
         Self::connect(token.expose())
     }
 
@@ -134,8 +139,9 @@ impl Github {
         if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Failure::Unauthorized);
         }
-        let temporary=zeroize::Zeroizing::new(format!("Bearer {token}"));
-        let mut authorization=HeaderValue::from_str(&temporary).map_err(|_|Failure::Unauthorized)?;
+        let temporary = zeroize::Zeroizing::new(format!("Bearer {token}"));
+        let mut authorization =
+            HeaderValue::from_str(&temporary).map_err(|_| Failure::Unauthorized)?;
         drop(temporary);
         authorization.set_sensitive(true);
         let client = Client::builder()
@@ -1249,28 +1255,34 @@ mod tests {
     }
 
     #[test]
-    fn credential_slot_binding_refuses_wrong_account_and_sets_explicit_selection(){
-        let m=mock(vec![pr_actor()]);
-        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
-        let wrong=CredentialSlot::new(RepoId::new("github.com",8).unwrap(),2).unwrap();
-        assert_eq!(client.bind_slot(&wrong),Err(Failure::Forbidden));
-        assert_eq!(client.scope().selection,1);
-        let right=CredentialSlot::new(RepoId::new("github.com",9).unwrap(),2).unwrap();
+    fn credential_slot_binding_refuses_wrong_account_and_sets_explicit_selection() {
+        let m = mock(vec![pr_actor()]);
+        let mut client = Github::connect_at("fixture-only", m.base).unwrap();
+        let wrong = CredentialSlot::new(RepoId::new("github.com", 8).unwrap(), 2).unwrap();
+        assert_eq!(client.bind_slot(&wrong), Err(Failure::Forbidden));
+        assert_eq!(client.scope().selection, 1);
+        let right = CredentialSlot::new(RepoId::new("github.com", 9).unwrap(), 2).unwrap();
         client.bind_slot(&right).unwrap();
-        assert_eq!(client.scope().selection,2);
-        assert_eq!(m.handle.join().unwrap().len(),1);
+        assert_eq!(client.scope().selection, 2);
+        assert_eq!(m.handle.join().unwrap().len(), 1);
     }
 
     #[test]
-    fn credential_source_failure_never_falls_back_or_connects(){
+    fn credential_source_failure_never_falls_back_or_connects() {
         struct Locked;
-        impl CredentialSource for Locked{
-            fn load(&self,_:&CredentialSlot)->Result<SessionToken,crate::credentials::CredentialError>{
+        impl CredentialSource for Locked {
+            fn load(
+                &self,
+                _: &CredentialSlot,
+            ) -> Result<SessionToken, crate::credentials::CredentialError> {
                 Err(crate::credentials::CredentialError::Locked)
             }
         }
-        let slot=CredentialSlot::new(RepoId::new("github.com",9).unwrap(),1).unwrap();
-        assert!(matches!(Github::connect_from(&Locked,&slot),Err(Failure::Unauthorized)));
+        let slot = CredentialSlot::new(RepoId::new("github.com", 9).unwrap(), 1).unwrap();
+        assert!(matches!(
+            Github::connect_from(&Locked, &slot),
+            Err(Failure::Unauthorized)
+        ));
     }
 
     fn actor() -> (u16, String, String) {

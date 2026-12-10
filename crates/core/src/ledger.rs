@@ -1,7 +1,7 @@
 //! Persistent upstream knowledge independent of fork lifetime. No credential fields.
 
-use crate::inventory::RepoId;
 use crate::db_guard;
+use crate::inventory::RepoId;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::fs::OpenOptions;
@@ -28,8 +28,10 @@ impl From<rusqlite::Error> for LedgerError {
     }
 }
 
-impl From<db_guard::PathError> for LedgerError{
-    fn from(_:db_guard::PathError)->Self{Self::UnsafePath}
+impl From<db_guard::PathError> for LedgerError {
+    fn from(_: db_guard::PathError) -> Self {
+        Self::UnsafePath
+    }
 }
 type Result<T> = std::result::Result<T, LedgerError>;
 
@@ -120,7 +122,7 @@ fn validate_legacy(conn: &Connection) -> Result<()> {
 }
 
 fn open_existing(path: &Path) -> Result<Connection> {
-    let conn = db_guard::open(path,true,false)?;
+    let conn = db_guard::open(path, true, false)?;
     conn.busy_timeout(Duration::from_secs(3))?;
     conn.pragma_update(None, "foreign_keys", true)?;
     Ok(conn)
@@ -171,7 +173,7 @@ fn backup_to(source: &Connection, path: &Path) -> Result<()> {
         return Err(LedgerError::Integrity);
     }
     drop(destination);
-    let reopened = db_guard::open(path,false,false)?;
+    let reopened = db_guard::open(path, false, false)?;
     integrity(&reopened)?;
     if schema(source)? != schema(&reopened)? {
         return Err(LedgerError::Integrity);
@@ -187,7 +189,7 @@ impl Ledger {
     /// Open an explicitly selected local database; callers own filesystem privacy.
     /// No default path or automatic import/overwrite.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::initialize(db_guard::open(path,true,true)?)
+        Self::initialize(db_guard::open(path, true, true)?)
     }
 
     /// Explicit v1 migration. Hold a writer reservation while a second connection
@@ -197,7 +199,7 @@ impl Ledger {
         let mut conn = open_existing(path)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_legacy(&tx)?;
-        let reader = db_guard::open(path,false,false)?;
+        let reader = db_guard::open(path, false, false)?;
         reader.busy_timeout(Duration::from_secs(3))?;
         validate_legacy(&reader)?;
         backup_to(&reader, backup)?;
@@ -244,10 +246,12 @@ impl Ledger {
             }
             (1, 0) => return Err(LedgerError::MigrationRequired),
             (2, 1381256276) => {
-                let canonical=Connection::open_in_memory()?;
+                let canonical = Connection::open_in_memory()?;
                 canonical.execute_batch(LEGACY_SCHEMA)?;
                 canonical.execute_batch(UPGRADE_SCHEMA)?;
-                if db_guard::schema_objects(&tx)?!=db_guard::schema_objects(&canonical)? {return Err(LedgerError::UnknownSchema);}
+                if db_guard::schema_objects(&tx)? != db_guard::schema_objects(&canonical)? {
+                    return Err(LedgerError::UnknownSchema);
+                }
             }
             (3.., 1381256276) | (3.., 0) => return Err(LedgerError::FutureSchema),
             _ => return Err(LedgerError::UnknownSchema),
@@ -618,7 +622,8 @@ mod tests {
         );
         db.record_contribution(&id(1), 1, &id(100), Some(&id(2)))
             .unwrap();
-        let old = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let old = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
         validate_legacy(&old).unwrap();
         let body: String = old
             .query_row("SELECT body FROM recipe", [], |r| r.get(0))
@@ -678,11 +683,17 @@ mod tests {
 
     #[test]
     fn v2_matching_app_id_does_not_admit_unknown_trigger_or_schema() {
-        let conn=Connection::open_in_memory().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(LEGACY_SCHEMA).unwrap();
         conn.execute_batch(UPGRADE_SCHEMA).unwrap();
-        conn.execute_batch("CREATE TRIGGER unexpected AFTER INSERT ON upstream BEGIN DELETE FROM recipe; END").unwrap();
-        assert!(matches!(Ledger::initialize(conn),Err(LedgerError::UnknownSchema)));
+        conn.execute_batch(
+            "CREATE TRIGGER unexpected AFTER INSERT ON upstream BEGIN DELETE FROM recipe; END",
+        )
+        .unwrap();
+        assert!(matches!(
+            Ledger::initialize(conn),
+            Err(LedgerError::UnknownSchema)
+        ));
     }
 
     #[test]
