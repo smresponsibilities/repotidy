@@ -1517,7 +1517,10 @@ mod tests {
         });
         let report = scoop_first_add_preview(input.to_string().as_bytes(), &artifact).unwrap();
         assert_eq!(report["file"], "bucket/fixture.json");
-        assert_eq!(report["candidate"]["bin"], serde_json::json!(["fixture.exe"]));
+        assert_eq!(
+            report["candidate"]["bin"],
+            serde_json::json!(["fixture.exe"])
+        );
         assert_eq!(report["submission_authorized"], false);
         assert_eq!(report["license_verified"], false);
         input["executables"] = serde_json::json!(["fixture.exe", "FIXTURE.exe"]);
