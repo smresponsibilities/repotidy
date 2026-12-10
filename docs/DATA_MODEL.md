@@ -28,3 +28,7 @@ SQLite schema design (not implemented); foreign_keys=ON, WAL on local filesystem
 | audit_event | id, action, actor, time, subject, redacted details |
 
 Separate upstream rule history and contribution data from workspace tombstones; explicitly allow selective forgetting with preview of dependent records, tombstone suppression against automatic reimport and backup expiry policy. Export JSON with schema version, stable IDs, checksums, provenance; TOML for preferences only. Private data never synced by default. Event merge for optional multi-machine: immutable event IDs dedupe, divergent overrides require user resolution, tombstone wins over stale import until explicit restore. Use migrations in transaction; refuse unknown future schema; backup before migration.
+
+## Executed primitive evidence
+
+The [offline probe](../research/offline_probe.py) verified recipe persistence across workspace tombstone/recreation, distinct workspace IDs, restrictive parent FK, online backup with a committed WAL row, integrity plus foreign-key checks, and transactional schema rollback. This is Python SQLite 3.46.1 evidence, not compiled rusqlite integration. Enable and assert foreign_keys per connection, not inside a transaction; use online backup, not raw live DB copy; WAL live storage stays on one local host. See [research](DEPENDENCY_AND_OFFLINE_RESEARCH.md).
