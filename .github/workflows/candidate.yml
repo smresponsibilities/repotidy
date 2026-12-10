@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: exact-head PR evidence, fixture isolation and retention policy
+# Batch: exact-head PR evidence, retention policy and Git porcelain parsers
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

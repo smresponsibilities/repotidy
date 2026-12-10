@@ -180,8 +180,14 @@ fn locked_worktree_and_untracked_bundle_exclusion() {
     fs::write(linked.join("untracked file"), "local only").unwrap();
     let worktrees = fixture.git(&fixture.repo, &["worktree", "list", "--porcelain", "-z"]);
     assert!(worktrees.split(|b| *b == 0).any(|s| s == b"locked fixture"));
+    let parsed = repotidy_core::git_evidence::parse_worktrees(&worktrees).unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert!(parsed.iter().any(|tree| tree.locked));
     let status = fixture.git(&linked, &["status", "--porcelain=v2", "-z"]);
     assert!(status.split(|b| *b == 0).any(|s| s == b"? untracked file"));
+    let parsed = repotidy_core::git_evidence::parse_status(&status).unwrap();
+    assert_eq!(parsed.untracked, 1);
+    assert!(!parsed.clean_observed());
     let bundle = fixture.root.join("all.bundle");
     let bundle_arg = bundle.to_str().unwrap();
     fixture.git(&fixture.repo, &["bundle", "create", bundle_arg, "--all"]);

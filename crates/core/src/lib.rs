@@ -4,6 +4,7 @@
 
 pub mod attention;
 pub mod github;
+pub mod git_evidence;
 pub mod inventory;
 pub mod ledger;
 pub mod obligations;

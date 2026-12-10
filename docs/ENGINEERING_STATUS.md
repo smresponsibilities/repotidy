@@ -89,3 +89,7 @@ Added bounded REST check runs, combined commit status and review observations, c
 ## Preliminary retention decision candidate (#8)
 
 Added typed 27-gate fail-closed retention policy, explicit hard/positive protection precedence, four-state verdicts, strict optional N/A justification, scope/freshness/duplicate checks and order-independent structural evidence binding. Any changed head, revision, evidence or expired decision invalidates matching; no cryptographic plan digest or mutation approval yet. Four tests cover every gate independently, protection precedence, invalid scope/duplicates/N/A and invalidation. Actual local/remote deep-scan producers, machine registry, signed plan and backup artifacts remain open. No deletion or local pruning code.
+
+## Local Git evidence parsers (#8)
+
+Added bounded byte-oriented parsers for Git status porcelain v2 -z and worktree list porcelain -z, preserving opaque paths, untracked/ignored records, staged/unstaged/conflicts, rename source, submodule change and lock/prune/detached flags. Malformed/truncated/duplicate evidence fails closed. Real existing Git fixture now feeds production parsers; three new synthetic parser tests. No arbitrary repository process execution or machine registry yet; clean observed status is not proof of comprehensive local safety. Candidate CI pending.
