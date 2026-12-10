@@ -36,7 +36,9 @@ fn main() -> ExitCode {
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),
         ["pulls", "--token-stdin", "--json"] => pull_session(),
-        ["winget-manifest", package, version, "--token-stdin", "--json"] => manifest_session(package, version),
+        ["winget-manifest", package, version, "--token-stdin", "--json"] => {
+            manifest_session(package, version)
+        }
         ["scan", "--token-stdin", "--json", "--snapshot-db", path] if !path.is_empty() => {
             scan_session(Some(Path::new(path)))
         }
@@ -64,7 +66,9 @@ fn connect_session() -> Result<Github, Outcome> {
     let stdin = std::io::stdin();
     if stdin.is_terminal() || std::env::var_os("GITHUB_ACTIONS").is_some() {
         println!("{}", failed_scan_json(Failure::Unauthorized));
-        eprintln!("Live observations require explicit noninteractive session credentials outside CI.");
+        eprintln!(
+            "Live observations require explicit noninteractive session credentials outside CI."
+        );
         return Err(Outcome::Blocked);
     }
     let mut token = String::new();
@@ -90,28 +94,32 @@ fn pull_session() -> Outcome {
         Ok(provider) => provider,
         Err(outcome) => return outcome,
     };
-    let result = provider.authored_pulls(10,1000);
-    println!("{}",result.json());
-    if result.complete() {Outcome::Complete} else {Outcome::Partial}
+    let result = provider.authored_pulls(10, 1000);
+    println!("{}", result.json());
+    if result.complete() {
+        Outcome::Complete
+    } else {
+        Outcome::Partial
+    }
 }
 
-fn manifest_session(package:&str,version:&str)->Outcome {
-    if !repotidy_core::winget::valid_package_version(package,version) {
+fn manifest_session(package: &str, version: &str) -> Outcome {
+    if !repotidy_core::winget::valid_package_version(package, version) {
         eprintln!("Invalid package or version.");
         return Outcome::Invalid;
     }
-    let provider=match connect_session(){
-        Ok(provider)=>provider,
-        Err(outcome)=>return outcome,
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
     };
-    match provider.winget_manifest(package,version){
-        Ok(observation)=>{
-            println!("{}",observation.json());
+    match provider.winget_manifest(package, version) {
+        Ok(observation) => {
+            println!("{}", observation.json());
             // Manifest presence never establishes publication or installation.
             Outcome::Partial
         }
-        Err(failure)=>{
-            println!("{}",failed_scan_json(failure));
+        Err(failure) => {
+            println!("{}", failed_scan_json(failure));
             Outcome::Partial
         }
     }

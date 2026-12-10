@@ -109,13 +109,7 @@ impl Fixture {
     }
 
     fn refs(&self, path: &Path) -> Vec<u8> {
-        self.git(
-            path,
-            &[
-                "for-each-ref",
-                "--format=%(refname) %(objectname)",
-            ],
-        )
+        self.git(path, &["for-each-ref", "--format=%(refname) %(objectname)"])
     }
 }
 
@@ -206,9 +200,15 @@ fn locked_worktree_and_untracked_bundle_exclusion() {
     assert_eq!(fixture.refs(&fixture.repo), fixture.refs(&restored));
     fixture.git(&restored, &["fsck", "--full"]);
     let evidence = repotidy_core::backup::verify_bundle_evidence(
-        &bundle, &digest, 64 * 1024 * 1024, &refs_before,
-        &fixture.refs(&fixture.repo), &fixture.refs(&restored), [true, true],
-    ).unwrap();
+        &bundle,
+        &digest,
+        64 * 1024 * 1024,
+        &refs_before,
+        &fixture.refs(&fixture.repo),
+        &fixture.refs(&restored),
+        [true, true],
+    )
+    .unwrap();
     assert!(evidence.git_objects_verified);
     assert!(!evidence.complete_backup);
     let tree = fixture.git(&restored, &["ls-tree", "-r", "--name-only", "linked"]);

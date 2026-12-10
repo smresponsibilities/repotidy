@@ -51,12 +51,12 @@ fn git_sha(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub fn valid_package_version(package:&str,version:&str)->bool {
-    package_path(package,version).is_some()
+pub fn valid_package_version(package: &str, version: &str) -> bool {
+    package_path(package, version).is_some()
 }
 
 impl ManifestObservation {
-    pub fn json(&self)->serde_json::Value {
+    pub fn json(&self) -> serde_json::Value {
         serde_json::json!({"schema_version":1,"completeness":"partial",
             "coverage":"pinned WinGet manifest files only","manifest":self,
             "remote_mutation":false,"publication_verified":false,"installation_verified":false})
