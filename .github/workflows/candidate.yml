@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; consolidated formatted final regression
+# Candidate source validation; archive ASCII lint regression
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

@@ -245,3 +245,7 @@ SQLite candidate 48567317608 passed 110 tests including doctest and strict Clipp
 ## Consolidated pass validation correction
 
 Candidate 48570099409 identified two recovery key dereference/type-coercion compile errors. Applied exact CI rustfmt export from 48570763715 to five files, corrected both errors by binding recovered zeroizing key before borrowing, and added early aggregate byte budget enforcement during tree inspection. New candidate and native CI triggered; no success claim for these latest features until results. Prior 119-test candidate, native Git baseline and Linux signed provenance succeeded on e74b7f8. No main changes or release.
+
+## Local archive lint correction
+
+Candidate 48571077862 executed 124 tests successfully, but strict Clippy failed manual_is_ascii_check in portable filename validation. Both Linux and Windows native jobs stopped at that same lint. Replaced with is_ascii_digit without suppression. Full run 48571077937 passed preflight, browser, security, both Linux/Windows credential families (including binary recovery-key fixture); macOS queued. Native Git and WinGet certification still pending. Exact-head regression required.
