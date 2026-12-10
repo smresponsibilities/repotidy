@@ -191,3 +191,7 @@ Run 48555716620 at 369cbd1 completed successfully. Actual logs show 130 packages
 ## Offline browser-readable product report
 
 User requested browser testing comparable to other products. RepoTidy is currently a CLI, so added an actual offline HTML report command for synthetic and historical inventory; no fake desktop screenshot. Escaped untrusted content, restrictive CSP, no scripts/network or remote mutation, historical/partial authority banner, create-new output with private Unix mode. Browser CI will execute the release binary to generate and inspect the report. Two tests authored. No live dashboard or browser credential access.
+
+## Full CI expansion requested
+
+Browser workflow uses Playwright 1.56.0 and actual release CLI generated report across Chromium/Firefox/WebKit desktop and mobile viewport, assertions for partial authority, content, no external requests/script/page errors, and screenshot artifacts. Native workflow now verifies portable ZIP extraction/hash/launch/report/removal on all four platforms, and real disposable Linux DEB build/install/launch/remove. Exact-SHA concurrency avoids cross-commit native cancellations. Credential spike expanded to Windows and both macOS targets, separate private macOS Keychain, numeric run-specific synthetic fixture, separate Linux cargo-deny audit and exact lock export. All newly authored checks pending; browser report is offline CLI output, not a desktop GUI. Native Windows installer/macOS pkg and integration still pending. No release or real user credentials.

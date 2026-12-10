@@ -64,11 +64,53 @@ try:
         run("invalid", [installed, "delete"], 4)
         installed.unlink()
         assert not installed.exists()
+    # Real archive packaging, extraction, isolated launch and uninstall.
+    package = out / (f"repotidy-{os.environ['EXPECTED_TARGET']}.zip")
+    import zipfile
+    with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(binary, arcname=name)
+    with tempfile.TemporaryDirectory(prefix="repotidy-package-") as root:
+        with zipfile.ZipFile(package) as archive:
+            assert archive.namelist() == [name]
+            archive.extract(name, root)
+        installed=Path(root)/name
+        if os.name != "nt":
+            installed.chmod(0o755)
+        assert digest(installed)==digest(binary)
+        run("package-version", [installed, "--version"])
+        run("package-doctor", [installed, "doctor", "--json"], 2)
+        report=Path(root)/"report.html"
+        run("package-report", [installed, "report", "--demo", "--output", report], 2)
+        assert "Not live authority" in report.read_text(encoding="utf-8")
+        run("package-report-no-overwrite", [installed, "report", "--demo", "--output", report], 5)
+        report.unlink()
+        installed.unlink()
+        assert not installed.exists()
+    if os.environ["EXPECTED_TARGET"] == "x86_64-unknown-linux-gnu":
+        # Only the disposable hosted runner: actual Debian package installation/removal.
+        version = "0.1.0"
+        assert not Path("/usr/bin/repotidy").exists()
+        with tempfile.TemporaryDirectory(prefix="repotidy-deb-") as root:
+            staging=Path(root)/"pkg"
+            (staging/"DEBIAN").mkdir(parents=True)
+            (staging/"usr/bin").mkdir(parents=True)
+            (staging/"DEBIAN/control").write_text("Package: repotidy-ci-fixture\nVersion: "+version+"\nArchitecture: amd64\nMaintainer: RepoTidy CI\nDescription: Disposable RepoTidy CI package\n",encoding="utf-8")
+            shutil.copy2(binary,staging/"usr/bin/repotidy")
+            deb=out/"repotidy-ci-fixture_0.1.0_amd64.deb"
+            run("deb-build",["dpkg-deb","--build","--root-owner-group",staging,deb])
+            try:
+                run("deb-install",["sudo","dpkg","-i",deb])
+                assert digest("/usr/bin/repotidy")==digest(binary)
+                run("deb-version",["/usr/bin/repotidy","--version"])
+                run("deb-doctor",["/usr/bin/repotidy","doctor","--json"],2)
+            finally:
+                run("deb-remove",["sudo","dpkg","-r","repotidy-ci-fixture"])
+            assert not Path("/usr/bin/repotidy").exists()
     shutil.copy2(binary, out / name)
     (out / "build.json").write_text(json.dumps({
         "commit": sha, "target": os.environ["EXPECTED_TARGET"],
         "binary_sha256": digest(binary), "lock_sha256": digest("Cargo.lock"),
-        "install": "isolated binary copy and removal; not native package"
+        "install": "portable ZIP extraction/launch/removal on all targets; Linux DEB install/launch/remove"
     }, indent=2), encoding="utf-8")
 finally:
     (out / "results.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
