@@ -45,6 +45,89 @@ struct Identity {
     has_wiki: bool,
 }
 
+#[derive(Deserialize)]
+struct GuidelineCommit {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct GuidelineEntry {
+    path: String,
+    sha: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+pub fn valid_guideline(commit: &str, document: &str) -> bool {
+    commit.len() == 40
+        && commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        && matches!(
+            document,
+            "CONTRIBUTING.md" | ".github/CONTRIBUTING.md" | "docs/CONTRIBUTING.md"
+        )
+}
+
+impl Github {
+    /// Read one explicitly selected guideline at a pinned commit; never run or
+    /// expose its prose. A matching hash does not establish rule interpretation.
+    pub fn guideline_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        commit: &str,
+        document: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) || !valid_guideline(commit, document) {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{path}");
+        let identity = || -> Result<Identity, Failure> {
+            let (row, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+            if row.id != repo.provider_id() || !row.full_name.eq_ignore_ascii_case(path) {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let before = identity()?;
+        let (pinned, _): (GuidelineCommit, _) =
+            self.get(self.endpoint(&format!("{prefix}/commits/{commit}"))?)?;
+        if pinned.sha != commit {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut url = self.endpoint(&format!("{prefix}/contents/{document}"))?;
+        url.query_pairs_mut().append_pair("ref", commit);
+        let (entry, _): (GuidelineEntry, _) = self.get(url)?;
+        if entry.path != document || entry.kind != "file" {
+            return Err(Failure::Malformed);
+        }
+        let bytes = self.verified_manifest_blob(path, &entry.sha)?;
+        if identity()?.full_name != before.full_name {
+            return Err(Failure::EvidenceChanged);
+        }
+        let document_sha256: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "upstream":repo,
+            "commit_sha":commit,
+            "document":document,
+            "git_blob_sha":entry.sha,
+            "document_sha256":document_sha256,
+            "bytes":bytes.len(),
+            "blob_identity_verified":true,
+            "rule_interpretation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ForgeObservation {
     pub repository_id: u64,

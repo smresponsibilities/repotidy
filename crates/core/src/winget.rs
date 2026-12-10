@@ -238,7 +238,7 @@ struct Blob {
 }
 
 impl Github {
-    fn verified_manifest_blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>, Failure> {
+    pub(crate) fn verified_manifest_blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>, Failure> {
         if !git_sha(sha) {
             return Err(Failure::Malformed);
         }

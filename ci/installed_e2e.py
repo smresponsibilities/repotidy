@@ -135,6 +135,7 @@ def installed_cli(binary, name, out):
         run("invalid_eligibility_identity",["knowledge","recheck","--db",root/"missing-ledger.db","github.com","0","eligibility","1","--stdin","--json"],4,"{}")
         assert not (root/"missing-ledger.db").exists()
         blocked = [
+            ("guideline",["knowledge","guideline","fixture/upstream","42","a"*40,"CONTRIBUTING.md","--token-stdin","--json"]),
             ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),

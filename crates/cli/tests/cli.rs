@@ -518,3 +518,18 @@ fn eligibility_recheck_validates_identity_before_opening_ledger() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn guideline_rejects_arbitrary_document_paths() {
+    let output = invoke(&[
+        "knowledge",
+        "guideline",
+        "fixture/upstream",
+        "42",
+        &"a".repeat(40),
+        "../secret",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

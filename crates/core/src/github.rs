@@ -1833,4 +1833,39 @@ mod tests {
         ));
         assert_eq!(m.handle.join().unwrap().len(), 4);
     }
+
+    #[test]
+    fn guideline_is_pinned_to_repo_commit_and_verified_blob() {
+        let commit = "a".repeat(40);
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/upstream","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            deep_json(serde_json::json!({"sha":commit})),
+            deep_json(serde_json::json!({
+                "path":"CONTRIBUTING.md","sha":blob,"type":"file"
+            })),
+            deep_json(serde_json::json!({
+                "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+            })),
+            identity,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .guideline_report(&repo, "fixture/upstream", &commit, "CONTRIBUTING.md")
+            .unwrap();
+        assert_eq!(
+            report["document_sha256"],
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+        assert_eq!(report["submission_authorized"], false);
+        assert!(!report.to_string().contains("hello"));
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 6);
+        assert!(trace[3].contains(&format!("?ref={commit}")));
+    }
 }
