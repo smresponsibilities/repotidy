@@ -66,6 +66,40 @@ impl Snapshot {
         .to_string()
     }
 
+    /// Virtual owner groups are labels only, never transfer or permission plans.
+    pub fn group_summary(&self) -> serde_json::Value {
+        let mut groups = std::collections::BTreeMap::<String, [usize; 3]>::new();
+        for repo in &self.repositories {
+            let owner = repo.path.split('/').next().unwrap_or("").to_ascii_lowercase();
+            let counts = groups.entry(owner).or_default();
+            counts[0] += 1;
+            counts[1] += usize::from(repo.fork);
+            counts[2] += usize::from(repo.archived);
+        }
+        let groups: Vec<_> = groups
+            .into_iter()
+            .map(|(owner, counts)| {
+                serde_json::json!({
+                    "owner_label":owner,
+                    "repositories":counts[0],
+                    "forks":counts[1],
+                    "archived":counts[2]
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "schema_version":1,
+            "scope":self.scope,
+            "completeness":"historical",
+            "source_complete":self.failure.is_none(),
+            "observed_at_unix":self.observed_at,
+            "groups":groups,
+            "live_authority":false,
+            "transfer_authorized":false,
+            "remote_mutation":false
+        })
+    }
+
     fn validate(&self) -> bool {
         let valid_id = |id: &RepoId| RepoId::new(id.host(), id.provider_id()).as_ref() == Some(id);
         self.observed_at > 0

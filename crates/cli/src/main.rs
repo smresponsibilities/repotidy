@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -65,6 +65,14 @@ fn main() -> ExitCode {
             if !path.is_empty() =>
         {
             history(Path::new(path), actor, selection)
+        }
+        ["groups", "--db", path, "--actor", actor, "--selection", selection, "--json"]
+            if !path.is_empty() =>
+        {
+            scoped_summary(Path::new(path), actor, selection, false)
+        }
+        ["mcp", "--db", path, "--actor", actor, "--selection", selection] if !path.is_empty() => {
+            scoped_summary(Path::new(path), actor, selection, true)
         }
         ["knowledge", "list", "--db", path, "--json"] if !path.is_empty() => {
             knowledge_list(Path::new(path))
@@ -464,6 +472,42 @@ fn discover_root(root: &str, depth: &str, limit: &str) -> Outcome {
     }
     let report = repotidy_core::discovery::discover(root, &[], depth, limit);
     println!("{}", report.json());
+    Outcome::Partial
+}
+
+fn scoped_summary(path: &Path, actor: &str, selection: &str, mcp: bool) -> Outcome {
+    let Some(actor) = actor
+        .parse::<u64>()
+        .ok()
+        .and_then(|id| RepoId::new("github.com", id))
+    else {
+        return Outcome::Invalid;
+    };
+    let Ok(selection) = selection.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    if selection == 0 {
+        return Outcome::Invalid;
+    }
+    let scope = Scope { actor, selection };
+    let snapshot = match SnapshotStore::open_read_only(path).and_then(|db| db.latest(&scope)) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return Outcome::Partial,
+        Err(_) => return Outcome::Operational,
+    };
+    if mcp {
+        if repotidy_core::mcp::serve(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            &snapshot,
+        )
+        .is_err()
+        {
+            return Outcome::Operational;
+        }
+    } else {
+        println!("{}", snapshot.group_summary());
+    }
     Outcome::Partial
 }
 

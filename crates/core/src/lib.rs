@@ -19,6 +19,7 @@ pub mod github;
 pub mod inventory;
 pub mod ledger;
 pub mod local_archive;
+pub mod mcp;
 pub mod obligations;
 pub mod pull_evidence;
 pub mod pulls;

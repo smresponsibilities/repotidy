@@ -23,3 +23,5 @@ Explicit single-recipe exchange: `knowledge export --db PATH HOST ID NAME REVISI
 `release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json` observes exact GitHub release metadata and rechecks asset inventory. Provider digest declarations are not byte verification, package publication or installation proof. CI blocks live credentials.
 
 `attention LIMIT --token-stdin --json` provides a bounded authored PR action queue (1–20 detail records), combines exact-head reviews/checks with required policy evidence, and retains per-row failures. Resolved threads and stacks remain unknown; no merge authority is inferred.
+
+`groups --db PATH --actor ID --selection ID --json` summarizes owner labels in a selected historical snapshot; it does not transfer repositories. Experimental `mcp --db PATH --actor ID --selection ID` serves the same summary through legacy MCP 2025-11-25 stdio with a fixed read-only tool. No arbitrary client paths, remote access or mutation; session limits apply. Modern MCP revisions and real-client interoperability are not yet certified.

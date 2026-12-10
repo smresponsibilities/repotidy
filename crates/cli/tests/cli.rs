@@ -337,3 +337,22 @@ fn attention_cli_rejects_excessive_budget() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn scoped_interfaces_reject_zero_selection() {
+    for command in ["groups", "mcp"] {
+        let mut args = vec![
+            command,
+            "--db",
+            "missing",
+            "--actor",
+            "1",
+            "--selection",
+            "0",
+        ];
+        if command == "groups" {
+            args.push("--json");
+        }
+        assert_eq!(invoke(&args).status.code(), Some(4));
+    }
+}

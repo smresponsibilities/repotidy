@@ -60,6 +60,19 @@ def installed_cli(binary, name, out):
         history = json.loads(run("history", ["history","--db",db,"--actor","1","--selection","2","--json"],2))
         assert history["live_authority"] is False and history["repositories"][0]["path"] == "fixture/historical-repo"
         assert run("wrong_scope_history", ["history","--db",db,"--actor","9","--selection","2","--json"],2) == ""
+        groups = json.loads(run("groups",["groups","--db",db,"--actor","1","--selection","2","--json"],2))
+        assert groups["groups"][0]["owner_label"] == "fixture"
+        assert groups["transfer_authorized"] is False
+        messages = [
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}},
+            {"jsonrpc":"2.0","method":"notifications/initialized"},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inventory_summary"}},
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_repo"}},
+        ]
+        responses = [json.loads(line) for line in run("mcp",["mcp","--db",db,"--actor","1","--selection","2"],2,"".join(json.dumps(m)+"\n" for m in messages)).splitlines()]
+        assert responses[1]["result"]["structuredContent"] == groups
+        assert responses[2]["error"]["code"] == -32602
+        assert hashlib.sha256(db.read_bytes()).hexdigest() == before
         report = root / "historical.html"
         report_args = ["report","--db",db,"--actor","1","--selection","2","--output",report]
         run("historical_report",report_args,2)
