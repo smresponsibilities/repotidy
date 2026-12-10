@@ -457,3 +457,74 @@ impl Github {
         }))
     }
 }
+
+impl Github {
+    /// Bounded authored-PR queue; never treats absent threads or stacks as clear.
+    pub fn attention_queue(&self, detail_budget: usize) -> serde_json::Value {
+        use crate::pulls::PrState;
+        let discovery = self.authored_pulls(10, detail_budget.min(20));
+        let mut rows = Vec::new();
+        for pr in &discovery.pulls {
+            let mut action = "insufficient_evidence";
+            let mut actor = "unknown";
+            let mut required = "unknown";
+            let mut warnings = Vec::new();
+            match pr.state {
+                PrState::Merged => {
+                    action = "merged";
+                    actor = "none";
+                }
+                PrState::ClosedUnmerged => action = "closed_unmerged",
+                PrState::Open if pr.draft => action = "draft",
+                PrState::Open => {
+                    match self.exact_head_evidence(pr) {
+                        Ok(evidence) => {
+                            match self.required_head_evidence(pr) {
+                                Ok(policy) => {
+                                    required = match policy.required_head_checks {
+                                        Evidence::Pass => "pass",
+                                        Evidence::Fail => "fail",
+                                        Evidence::Unknown => "unknown",
+                                    };
+                                    if evidence.review.value == Review::ChangesRequested {
+                                        action = "review_requested";
+                                        actor = "contributor";
+                                    } else if policy.required_head_checks == Evidence::Fail {
+                                        action = "required_head_check_failed";
+                                    } else if evidence.check.value == Check::Running {
+                                        action = "observed_head_check_running";
+                                        actor = "automation";
+                                    }
+                                }
+                                Err(failure) => warnings.push(failure),
+                            }
+                        }
+                        Err(failure) => warnings.push(failure),
+                    }
+                }
+            }
+            rows.push(serde_json::json!({
+                "pull": pr,
+                "url": format!("https://github.com/{}/pull/{}", pr.upstream_path, pr.number),
+                "action": action,
+                "actor": actor,
+                "required_head_checks": required,
+                "stack_known": false,
+                "resolved_threads_known": false,
+                "warnings": warnings,
+                "merge_authorized": false
+            }));
+        }
+        serde_json::json!({
+            "schema_version": 1,
+            "scope": discovery.scope,
+            "completeness": "partial",
+            "search_pages": discovery.search_pages,
+            "detail_requests": discovery.detail_requests,
+            "search_failure": discovery.failure,
+            "rows": rows,
+            "absence_proven": false,
+            "remote_mutation": false
+        })
+    }
+}

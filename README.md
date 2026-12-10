@@ -21,3 +21,5 @@ Local candidate commands: `knowledge list --db PATH --json` (bounded upstream me
 Explicit single-recipe exchange: `knowledge export --db PATH HOST ID NAME REVISION --json` includes the selected recipe body; protect the output as private. `knowledge import --db PATH --stdin` targets an existing ledger with the upstream already registered, and refuses conflicting immutable revisions. This is not complete ledger portability. `backup verify-ledger PATH BYTES SHA256 --json` verifies a standalone v2 ledger against a separately trusted digest; never restores files or authenticates a full backup.
 
 `release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json` observes exact GitHub release metadata and rechecks asset inventory. Provider digest declarations are not byte verification, package publication or installation proof. CI blocks live credentials.
+
+`attention LIMIT --token-stdin --json` provides a bounded authored PR action queue (1–20 detail records), combines exact-head reviews/checks with required policy evidence, and retains per-row failures. Resolved threads and stacks remain unknown; no merge authority is inferred.

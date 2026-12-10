@@ -330,3 +330,10 @@ fn release_inspect_rejects_invalid_identity() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn attention_cli_rejects_excessive_budget() {
+    let output = invoke(&["attention", "21", "--token-stdin", "--json"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+}

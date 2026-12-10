@@ -1644,4 +1644,27 @@ mod tests {
         ));
         assert_eq!(m.handle.join().unwrap().len(), 6);
     }
+
+    #[test]
+    fn attention_queue_preserves_unknown_when_policy_unavailable() {
+        let head = "a".repeat(40);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 9),
+            evidence_check(&head, "success"),
+            evidence_status(),
+            evidence_reviews(vec![]),
+            pr_detail(7, 9),
+            (403, String::new(), String::new()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.attention_queue(10);
+        assert_eq!(result["rows"][0]["action"], "insufficient_evidence");
+        assert_eq!(result["rows"][0]["required_head_checks"], "unknown");
+        assert_eq!(result["rows"][0]["merge_authorized"], false);
+        assert_eq!(result["rows"][0]["warnings"][0], "forbidden");
+        assert_eq!(result["absence_proven"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 8);
+    }
 }
