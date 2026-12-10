@@ -72,7 +72,8 @@
     "pull_evidence": [
       "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
       "github::tests::evidence_rejects_changed_head_and_truncated_checks",
-      "github::tests::required_head_policy_rechecks_identity_app_and_policy"
+      "github::tests::required_head_policy_rechecks_identity_app_and_policy",
+      "github::tests::required_head_report_is_partial_and_target_bound"
     ],
     "pulls": [
       "github::tests::authored_external_pr_survives_deleted_head_repository"
@@ -106,7 +107,8 @@
       "version_and_help",
       "live_scan_is_blocked_in_ci_without_reading_credentials",
       "report_creates_new_file_without_overwriting",
-      "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci"
+      "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci",
+      "pull_checks_cli_validates_before_authentication"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

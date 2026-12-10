@@ -75,6 +75,7 @@ def installed_cli(binary, name, out):
             ("scan",["scan","--token-stdin","--json"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),
             ("pulls",["pulls","--token-stdin","--json"]),
+            ("pull_checks",["pull-checks","fixture/repo","42","1","--token-stdin","--json"]),
             ("inspect",["inspect","fixture/repo","4","--token-stdin","--json"]),
             ("network",["network","fixture/repo","4","2","--token-stdin","--json"]),
             ("winget",["winget-manifest","Fixture.Package","1.0","--token-stdin","--json"]),

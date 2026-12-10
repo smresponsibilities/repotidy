@@ -226,3 +226,38 @@ fn native_credential_cli_is_explicit_and_blocks_real_slots_in_ci() {
         Some(4)
     );
 }
+
+#[test]
+fn pull_checks_cli_validates_before_authentication() {
+    let exe = env!("CARGO_BIN_EXE_repotidy");
+    for (path, id, number) in [
+        ("../bad", "42", "1"),
+        ("fixture/repo", "0", "1"),
+        ("fixture/repo", "42", "0"),
+        ("fixture/repo", "42", "invalid"),
+    ] {
+        let output = Command::new(exe)
+            .args(["pull-checks", path, id, number, "--token-stdin", "--json"])
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        assert!(output.stdout.is_empty());
+    }
+    let output = Command::new(exe)
+        .args([
+            "pull-checks",
+            "fixture/repo",
+            "42",
+            "1",
+            "--token-stdin",
+            "--json",
+        ])
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains(r#""remote_mutation":false"#));
+}

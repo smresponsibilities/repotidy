@@ -418,3 +418,42 @@ impl Github {
         })
     }
 }
+
+/// Explicit authored-PR observation bound to the selected stable base ID.
+impl Github {
+    pub fn required_head_report(
+        &self,
+        path: &str,
+        base_id: u64,
+        number: u64,
+    ) -> Result<serde_json::Value, Failure> {
+        if !valid_path(path) || base_id == 0 || number == 0 {
+            return Err(Failure::InvalidPath);
+        }
+        let pr = self.pull_detail(path, number, &self.scope().actor)?;
+        if pr.upstream.provider_id() != base_id {
+            return Err(Failure::EvidenceChanged);
+        }
+        let evidence = self.required_head_evidence(&pr)?;
+        let state = match evidence.required_head_checks {
+            Evidence::Pass => "pass",
+            Evidence::Fail => "fail",
+            Evidence::Unknown => "unknown",
+        };
+        Ok(serde_json::json!({
+            "schema_version": 1,
+            "scope": self.scope(),
+            "completeness": "partial",
+            "pull": pr,
+            "url": format!("https://github.com/{path}/pull/{number}"),
+            "head_sha": evidence.head,
+            "base_sha": evidence.base_sha,
+            "observed_at_unix": evidence.observed_at,
+            "required_head_checks": state,
+            "required_workflows_present": evidence.policy.required_workflows_present,
+            "resolved_threads_known": false,
+            "merge_authorized": false,
+            "remote_mutation": false
+        }))
+    }
+}

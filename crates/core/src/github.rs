@@ -1568,4 +1568,26 @@ mod tests {
             assert_eq!(trace.len(), if changed { 9 } else { 10 });
         }
     }
+
+    #[test]
+    fn required_head_report_is_partial_and_target_bound() {
+        let m = mock(bound_policy_responses(7, false));
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client.required_head_report("fixture/repo", 42, 1).unwrap();
+        assert_eq!(report["required_head_checks"], "pass");
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(report["merge_authorized"], false);
+        assert_eq!(report["resolved_threads_known"], false);
+        assert_eq!(report["remote_mutation"], false);
+        assert_eq!(report["url"], "https://github.com/fixture/repo/pull/1");
+        assert_eq!(m.handle.join().unwrap().len(), 10);
+
+        let m = mock(vec![pr_actor(), bound_policy_pr()]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(
+            client.required_head_report("fixture/repo", 43, 1),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
 }
