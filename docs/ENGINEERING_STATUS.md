@@ -49,3 +49,7 @@ Run 48537420019 failed rustfmt only after the Clippy predicate fix: brace placem
 ## Incremental observation candidate (#3)
 
 Added in-memory ETag cache confined to a single authenticated provider object (never persisted or reused across sessions); validates entity tags, reuses only matching 304 pages, clears cache on HTTP/transport failure, preserves explicit partial errors. SQLite historical snapshots use a distinct application ID and account/selection/timestamp keys; immutable records, idempotence, conflict and corruption rejection. Historical rows never prove current authorization or deletion. Explicit local path only, no secure default path yet; no CLI snapshot wiring or persisted ETag reuse. Native CI tests pending. Existing contributor ledger is separate; contribution event schema remains to be implemented.
+
+## Contribution history candidate (#4)
+
+Ledger schema v2 adds stable upstream PR/product/workspace association and immutable typed contribution events. Repeated same event is idempotent, conflicting identity rejected, head SHA validated, old workspaces retained and two products reuse independent upstream recipe. New databases get v2 with application ID; legacy v1 databases are explicitly refused with MigrationRequired until an independently verified backup/migration path is implemented. No silent migration or deletion. Two new tests; native CI validation pending. Full provenance, secure path, export/import, rule revision/rejection schema remain open.
