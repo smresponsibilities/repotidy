@@ -204,7 +204,7 @@ pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
             Check::Passed | Check::Unknown => {}
         }
     }
-    if !thread.is_some_and(|obs| !obs.value) || !check.is_some_and(|obs| obs.value == Check::Passed)
+    if thread.is_none_or(|obs| obs.value) || !check.is_some_and(|obs| obs.value == Check::Passed)
     {
         return pull(Actor::Unknown, Reason::IncompleteEvidence);
     }
