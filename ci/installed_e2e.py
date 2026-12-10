@@ -71,6 +71,13 @@ def installed_cli(binary, name, out):
         run("wrong_scope_report",["report","--db",db,"--actor","9","--selection","2","--output",root/"wrong.html"],2)
         assert not (root/"wrong.html").exists()
         assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+        run("missing_ledger", ["knowledge","list","--db",root/"missing-ledger.db","--json"],5)
+        assert not (root/"missing-ledger.db").exists()
+        clone = root/"marker"
+        (clone/".git").mkdir(parents=True)
+        markers = json.loads(run("discover", ["discover",clone.resolve(),"3","50","--json"],2))
+        assert markers["identity_verified"] is False and markers["retention_authorized"] is False
+        assert len(markers["candidates"]) == 1
         blocked = [
             ("scan",["scan","--token-stdin","--json"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),

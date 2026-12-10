@@ -39,6 +39,35 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// Local marker report, never a proof of repository identity or safe retention.
+    pub fn json(&self) -> serde_json::Value {
+        let candidates: Vec<_> = self
+            .candidates
+            .iter()
+            .map(|candidate| {
+                let kind = match candidate.kind {
+                    Kind::WorkingTreeMarker => "working_tree_marker",
+                    Kind::LinkedWorktreeMarker => "linked_worktree_marker",
+                    Kind::BareMarker => "bare_marker",
+                };
+                serde_json::json!({"path": candidate.path.to_str(), "kind": kind})
+            })
+            .collect();
+        let warnings: Vec<_> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
+        serde_json::json!({
+            "schema_version": 1,
+            "scope": "explicit_local_root",
+            "completeness": "partial",
+            "marker_traversal_complete": self.complete(),
+            "visited": self.visited,
+            "candidates": candidates,
+            "warnings": warnings,
+            "identity_verified": false,
+            "retention_authorized": false,
+            "remote_mutation": false
+        })
+    }
+
     /// Only declared traversal completed. Markers do not authenticate repos.
     pub fn complete(&self) -> bool {
         self.warnings.is_empty()
@@ -230,6 +259,11 @@ mod tests {
         let result = discover(&base, &[], 4, 100);
         assert!(result.complete());
         assert_eq!(result.candidates.len(), 3);
+        let report = result.json();
+        assert_eq!(report["marker_traversal_complete"], true);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(report["identity_verified"], false);
+        assert!(!report.to_string().contains("/outside/secret"));
         assert!(result
             .candidates
             .iter()

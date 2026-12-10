@@ -193,3 +193,7 @@ Outstanding: upgrade, SBOM, signing/notarization, license, release and channel a
 | Owner authorizes publishing or external distribution PR separately. | Open / external gate |
 
 No release, package submission, live repository mutation or pilot is authorized by this register. New PR head CI must be linked after verification. Local environment lacks Cargo/rustc and GitHub DNS; Rust formatting/compile and native execution are pending strict CI, not locally passed.
+
+## Continuation candidate
+
+#4: read-only ledger open, bounded metadata index and explicitly named recipe retrieval; missing database is not created. #8: explicit bounded marker scan CLI; no Git configuration is read or executed. Both have mandatory regression coverage and installed-CLI cases. No claim of complete ledger portability or authenticated local Git evidence. Sources: https://sqlite.org/wal.html and https://git-scm.com/docs/gitrepository-layout.html. CI pending.

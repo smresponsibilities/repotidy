@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -65,6 +65,15 @@ fn main() -> ExitCode {
         {
             history(Path::new(path), actor, selection)
         }
+        ["knowledge", "list", "--db", path, "--json"] if !path.is_empty() => {
+            knowledge_list(Path::new(path))
+        }
+        ["knowledge", "show", "--db", path, host, id, name, revision, "--json"]
+            if !path.is_empty() =>
+        {
+            knowledge_show(Path::new(path), host, id, name, revision)
+        }
+        ["discover", root, depth, limit, "--json"] => discover_root(root, depth, limit),
         ["report", "--demo", "--output", path] if !path.is_empty() => {
             write_report(Path::new(path), &repotidy_core::report::demo(), true)
         }
@@ -240,6 +249,52 @@ fn dependency_session(path: &str, id: &str, members: Option<usize>) -> Outcome {
 
 fn serde_progress(provider: &Github) -> repotidy_core::github::ProgressJson {
     provider.request_progress_json()
+}
+
+fn knowledge_list(path: &Path) -> Outcome {
+    use repotidy_core::ledger::Ledger;
+    match Ledger::open_read_only(path).and_then(|ledger| ledger.knowledge_index()) {
+        Ok(report) => {
+            println!("{report}");
+            Outcome::Partial
+        }
+        Err(_) => Outcome::Operational,
+    }
+}
+
+fn knowledge_show(path: &Path, host: &str, id: &str, name: &str, revision: &str) -> Outcome {
+    use repotidy_core::ledger::Ledger;
+    let Some(id) = id.parse::<u64>().ok().and_then(|id| RepoId::new(host, id)) else {
+        return Outcome::Invalid;
+    };
+    let Ok(revision) = revision.parse::<u32>() else {
+        return Outcome::Invalid;
+    };
+    if id.host() != host || revision == 0 || name.is_empty() || name.len() > 128 {
+        return Outcome::Invalid;
+    }
+    match Ledger::open_read_only(path)
+        .and_then(|ledger| ledger.knowledge_recipe(&id, name, revision))
+    {
+        Ok(report) => {
+            println!("{report}");
+            Outcome::Partial
+        }
+        Err(_) => Outcome::Operational,
+    }
+}
+
+fn discover_root(root: &str, depth: &str, limit: &str) -> Outcome {
+    let (Ok(depth), Ok(limit)) = (depth.parse::<usize>(), limit.parse::<usize>()) else {
+        return Outcome::Invalid;
+    };
+    let root = Path::new(root);
+    if !root.is_absolute() || root.parent().is_none() || depth > 32 || !(1..=100000).contains(&limit) {
+        return Outcome::Invalid;
+    }
+    let report = repotidy_core::discovery::discover(root, &[], depth, limit);
+    println!("{}", report.json());
+    Outcome::Partial
 }
 
 fn history(path: &Path, actor: &str, selection: &str) -> Outcome {

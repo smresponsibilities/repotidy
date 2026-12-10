@@ -261,3 +261,33 @@ fn pull_checks_cli_validates_before_authentication() {
         .unwrap()
         .contains(r#""remote_mutation":false"#));
 }
+
+#[test]
+fn local_commands_validate_and_never_create_missing_ledger() {
+    let root = std::env::temp_dir().join(format!("repotidy-local-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let db = root.join("missing.db");
+    let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["knowledge", "list", "--db"])
+        .arg(&db)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    assert!(!db.exists());
+    let output = invoke(&["discover", "relative", "3", "50", "--json"]);
+    assert_eq!(output.status.code(), Some(4));
+    std::fs::create_dir(root.join(".git")).unwrap();
+    let root = std::fs::canonicalize(root).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .arg("discover")
+        .arg(&root)
+        .args(["3", "50", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("working_tree_marker"));
+    assert!(report.contains(r#""retention_authorized":false"#));
+    std::fs::remove_dir_all(root).unwrap();
+}

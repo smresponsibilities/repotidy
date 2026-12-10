@@ -55,7 +55,8 @@
     ],
     "ledger": [
       "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",
-      "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup"
+      "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup",
+      "ledger::tests::knowledge_read_only_index_and_recipe_preserve_history"
     ],
     "lib": [
       "tests::every_unknown_or_failure_blocks",
@@ -108,7 +109,8 @@
       "live_scan_is_blocked_in_ci_without_reading_credentials",
       "report_creates_new_file_without_overwriting",
       "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci",
-      "pull_checks_cli_validates_before_authentication"
+      "pull_checks_cli_validates_before_authentication",
+      "local_commands_validate_and_never_create_missing_ledger"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

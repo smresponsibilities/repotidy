@@ -192,6 +192,87 @@ impl Ledger {
         Self::initialize(db_guard::open(path, true, true)?)
     }
 
+    /// Existing v2 database only; no initialization or migration.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = db_guard::open(path, false, false)?;
+        conn.busy_timeout(Duration::from_secs(3))?;
+        if schema(&conn)? != (2, 1381256276) {
+            return Err(LedgerError::UnknownSchema);
+        }
+        let canonical = Connection::open_in_memory()?;
+        canonical.execute_batch(LEGACY_SCHEMA)?;
+        canonical.execute_batch(UPGRADE_SCHEMA)?;
+        if db_guard::schema_objects(&conn)? != db_guard::schema_objects(&canonical)? {
+            return Err(LedgerError::UnknownSchema);
+        }
+        integrity(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Bounded upstream index; recipe bodies and contribution text are omitted.
+    pub fn knowledge_index(&self) -> Result<serde_json::Value> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT host,id,path FROM upstream ORDER BY host,id LIMIT 1001")?;
+        let mut rows = stmt.query([])?;
+        let mut entries = Vec::new();
+        let mut truncated = false;
+        while let Some(row) = rows.next()? {
+            if entries.len() == 1000 {
+                truncated = true;
+                break;
+            }
+            let host: String = row.get(0)?;
+            let id: String = row.get(1)?;
+            let path: String = row.get(2)?;
+            let id = id
+                .parse::<u64>()
+                .ok()
+                .and_then(|id| RepoId::new(&host, id))
+                .ok_or(LedgerError::Integrity)?;
+            if id.host() != host || !crate::inventory::valid_path(&path) {
+                return Err(LedgerError::Integrity);
+            }
+            entries.push(serde_json::json!({"id": id, "path": path}));
+        }
+        Ok(serde_json::json!({
+            "schema_version": 1,
+            "scope": "selected_local_ledger",
+            "completeness": "historical",
+            "truncated": truncated,
+            "upstreams": entries,
+            "live_authority": false,
+            "remote_mutation": false
+        }))
+    }
+
+    /// Retrieve an explicitly named immutable recipe revision as inert text.
+    pub fn knowledge_recipe(
+        &self,
+        upstream: &RepoId,
+        name: &str,
+        revision: u32,
+    ) -> Result<serde_json::Value> {
+        if name.is_empty() || name.len() > 128 || revision == 0 {
+            return Err(LedgerError::Invalid);
+        }
+        let body = self.recipe(upstream, name, revision)?;
+        if body.as_ref().is_some_and(|value| value.len() > 65536) {
+            return Err(LedgerError::Integrity);
+        }
+        Ok(serde_json::json!({
+            "schema_version": 1,
+            "scope": "selected_local_ledger",
+            "completeness": "historical",
+            "upstream": upstream,
+            "name": name,
+            "revision": revision,
+            "body": body,
+            "live_authority": false,
+            "remote_mutation": false
+        }))
+    }
+
     /// Explicit v1 migration. Hold a writer reservation while a second connection
     /// backs up the last committed source, so no write can slip between backup
     /// and migration. Never overwrite a backup. Failure leaves source rolled back.
@@ -838,5 +919,33 @@ mod tests {
             Ledger::initialize(conn),
             Err(LedgerError::UnknownSchema)
         ));
+    }
+
+    #[test]
+    fn knowledge_read_only_index_and_recipe_preserve_history() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger.db");
+        assert!(Ledger::open_read_only(&path).is_err());
+        assert!(!path.exists());
+        let mut ledger = Ledger::open(&path).unwrap();
+        let upstream = id(42);
+        ledger
+            .observe_upstream(&upstream, "fixture/upstream")
+            .unwrap();
+        ledger
+            .record_recipe(&upstream, "package", 1, "inert text")
+            .unwrap();
+        ledger.attach_workspace(&id(43), &upstream).unwrap();
+        ledger.retire_workspace(&id(43)).unwrap();
+        drop(ledger);
+        let read = Ledger::open_read_only(&path).unwrap();
+        let index = read.knowledge_index().unwrap();
+        assert_eq!(index["upstreams"][0]["path"], "fixture/upstream");
+        assert_eq!(index["live_authority"], false);
+        assert!(!index.to_string().contains("inert text"));
+        let recipe = read.knowledge_recipe(&upstream, "package", 1).unwrap();
+        assert_eq!(recipe["body"], "inert text");
+        assert_eq!(recipe["remote_mutation"], false);
+        assert!(read.knowledge_recipe(&upstream, "package", 2).unwrap()["body"].is_null());
     }
 }
