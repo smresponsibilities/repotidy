@@ -17,3 +17,7 @@ Commands: scan, status, prs, actions, forks, opportunities, releases, knowledge,
 ## Adoption-informed first-use contract
 
 Show one evidence-backed contributor action, a protected fork reason, and any known recurring obligation; explicitly show unknown if no evidence. Saved views and author filters affect presentation only, never protection coverage. Distinguish local dismissal from GitHub notification state. Preserve selection across refresh but invalidate stale mutation approval. No generic multi-repo shell runner or default notification daemon. See [actual user reports](COMPETITOR_USAGE_AND_USER_EVIDENCE.md).
+
+## Feature feasibility and explicit exclusions
+
+See [50-group feature matrix](FEATURE_FEASIBILITY_MATRIX.md) and [feasibility study](FEASIBILITY_STUDY.md). First alpha: read-only inventory, external PR attention, durable upstream/recipe knowledge and manual release obligations. Use explicit preliminary-review candidate, protected and unknown states; no deletion claim from a light scan. Exclude automatic organization creation, unconditional restoration of forge identity, proof of internet-wide dependency absence, guaranteed semantic eligibility, unattended destructive actions and offline real-time monitoring. User-confirmed facts supplement classification rather than guessed intent.
