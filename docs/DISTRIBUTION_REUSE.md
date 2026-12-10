@@ -1,0 +1,39 @@
+# Distribution reuse — existing owner research
+
+Audit date: 2026-12-11 IST. This is evidence from repository reads, not newly qualified submissions. No external PR, package release or directory submission authorized by this audit.
+
+## Research sources inspected
+
+- [Agent DIYPets channel inventory](https://github.com/smresponsibilities/Agent/blob/main/projects/diypets/distribution/channels.json): 538 channel records, including 370 LEAD, 152 HOLD, 5 GATED, 4 OWNER_REPO_EXISTS, 4 LISTED_REPORTED, 2 PUBLISHED_REPORTED and 1 OWNER_CHANNEL. These are historical states; not unique publishers across projects.
+- [Agent Clickless competitor queue](https://github.com/smresponsibilities/Agent/blob/main/projects/clickless/competitor-distribution-queue.md) and [Clickless distribution tracker](https://github.com/smresponsibilities/clickless/blob/main/docs/distribution-tracker.md): prior directory PRs, OS/package gates and peer evidence.
+- [Agent OmniScrobbler inventory](https://github.com/smresponsibilities/Agent/blob/main/projects/omniscrobbler/distribution/channels.json): 11 structured records, 5 discovered and 6 blocked. Browser stores and integration directories are product-specific, not automatic RepoTidy prospects.
+- [Five-project follow-up](https://github.com/smresponsibilities/Agent/blob/main/projects/campaigns/20261210-five-project-directory-follow-up.md): historical 25 submissions, 5 published, 20 pending; RepoTidy 0 submitted and 1 blocked route. [RepoTidy eligibility checkpoint](https://github.com/smresponsibilities/Agent/blob/main/projects/repotidy/runs/20261210T2123Z-dot-directory-reconciliation.jsonl) documents no public release or confirmed license.
+- [Clickless package candidate generator and gates](https://github.com/smresponsibilities/clickless/blob/main/docs/distribution-candidates.md), [read-only planner](https://github.com/smresponsibilities/clickless/blob/main/scripts/plan_distribution_update.py), [DIYPets package CI](https://github.com/smresponsibilities/diypets/blob/main/.github/workflows/packages.yml).
+
+## Existing owner package infrastructure (tree/API read)
+
+| Destination | Stable repository ID | Current existing definition paths |
+|---|---:|---|
+| smresponsibilities/scoop-bucket | 1469087259 | bucket/clickless.json, bucket/diypets.json |
+| smresponsibilities/homebrew-tap | 1469087084 | Casks/clickless.rb, Formula/clickless-linux.rb, Formula/diypets.rb |
+| smresponsibilities/diypets-bucket | 1480709837 | bucket/diypets.json |
+| smresponsibilities/homebrew-diypets | 1480709869 | diypets.rb |
+
+All four default branches are main. Prefer existing shared bucket/tap after owner selection; no destructive consolidation or duplicate repo creation. Exact public release API read: Clickless v0.1.3 (6 assets), DIYPets v0.4.3 (7 assets), RepoTidy and OmniScrobbler no public releases returned. Draft DIYPets tags excluded. No asset-byte or native-install claim.
+
+## RepoTidy product gates
+
+Reuse Clickless's existing architecture: select exact stable release, verify SHA256SUMS and provider digest/bytes, reject prerelease/draft and unsafe archive paths, reproduce candidate output, pin destination base and detect overlapping PRs, independently install/launch/upgrade/remove before owner-approved external proposal. RepoTidy's new package-target command is a read-only existing-definition probe, not a complete replacement for that planner.
+
+| Channel | Next gate |
+|---|---|
+| GitHub Releases | License/owner approval, exact-head native build and provenance |
+| crates.io/docs.rs | Publishable crate metadata and license, verified dependency order, explicit publication |
+| WinGet | Real Windows package, exact installer checksum, schema validation, isolated install/upgrade/remove |
+| Scoop | Existing shared bucket, native validation and current destination state |
+| Homebrew | Existing shared tap, platform-specific artifact layout/checksum, native macOS/Linux validation |
+| AUR/Nix/Chocolatey/Flathub/Snap | Research only; independent native packaging constraints |
+| Awesome Rust/CLI catalogs, OSS directories | Reuse existing Agent and Clickless candidate history; confirm license, real released artifact, rules and duplicates first |
+| MCP catalogs | Hold until actual protocol/client interoperability and published installable MCP surface |
+
+No directory research count is equivalent to actionable channels, published listings, or backlinks. Recheck release and license gates before any new RepoTidy submission. Never mass resubmit or infer store approval from a merged PR.

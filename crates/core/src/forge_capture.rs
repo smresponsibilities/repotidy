@@ -128,6 +128,159 @@ impl Github {
     }
 }
 
+#[derive(Deserialize)]
+struct PackageRef {
+    #[serde(rename = "ref")]
+    reference: String,
+    object: PackageRefObject,
+}
+
+#[derive(Deserialize)]
+struct PackageRefObject {
+    #[serde(rename = "type")]
+    kind: String,
+    sha: String,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct PackagePull {
+    number: u64,
+    state: String,
+}
+
+#[derive(Deserialize)]
+struct PackageChange {
+    filename: String,
+    previous_filename: Option<String>,
+}
+
+pub fn valid_package_target(branch: &str, file: &str) -> bool {
+    let (folder, name) = file.split_once('/').unwrap_or(("", file));
+    let suffix = match folder {
+        "bucket" => ".json",
+        "Formula" | "Casks" | "" => ".rb",
+        _ => return false,
+    };
+    let Some(stem) = name.strip_suffix(suffix) else {
+        return false;
+    };
+    matches!(branch, "main" | "master")
+        && !stem.is_empty()
+        && stem.len() <= 128
+        && stem.as_bytes()[0].is_ascii_alphanumeric()
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'@'))
+}
+
+impl Github {
+    /// Inspect a caller-selected tap or bucket at an exact current base.
+    /// Ruby/JSON remains inert; overlapping open PRs are a warning, not authority.
+    pub fn package_target_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        branch: &str,
+        file: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) || !valid_package_target(branch, file) {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{path}");
+        let identity = || -> Result<Identity, Failure> {
+            let (row, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+            if row.id != repo.provider_id() || !row.full_name.eq_ignore_ascii_case(path) {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let base = || -> Result<String, Failure> {
+            let (row, _): (PackageRef, _) =
+                self.get(self.endpoint(&format!("{prefix}/git/ref/heads/{branch}"))?)?;
+            if row.reference != format!("refs/heads/{branch}")
+                || row.object.kind != "commit"
+                || row.object.sha.len() != 40
+                || !row.object.sha.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Failure::Malformed);
+            }
+            Ok(row.object.sha)
+        };
+        let read_pulls = || -> Result<Vec<PackagePull>, Failure> {
+            let mut url = self.endpoint(&format!("{prefix}/pulls"))?;
+            url.query_pairs_mut()
+                .append_pair("state", "open")
+                .append_pair("per_page", "100");
+            let (mut pulls, headers): (Vec<PackagePull>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || pulls.len() > 20 {
+                return Err(Failure::PageBudget);
+            }
+            pulls.sort_by_key(|pull| pull.number);
+            if pulls.iter().any(|pull| pull.number == 0 || pull.state != "open")
+                || pulls.windows(2).any(|pair| pair[0].number == pair[1].number)
+            {
+                return Err(Failure::Malformed);
+            }
+            Ok(pulls)
+        };
+        let before = identity()?;
+        let commit = base()?;
+        let mut url = self.endpoint(&format!("{prefix}/contents/{file}"))?;
+        url.query_pairs_mut().append_pair("ref", &commit);
+        let (entry, _): (GuidelineEntry, _) = self.get(url)?;
+        if entry.path != file || entry.kind != "file" {
+            return Err(Failure::Malformed);
+        }
+        let bytes = self.verified_manifest_blob(path, &entry.sha)?;
+        let pulls = read_pulls()?;
+        let mut overlapping = Vec::new();
+        for pull in &pulls {
+            let mut url = self.endpoint(&format!("{prefix}/pulls/{}/files", pull.number))?;
+            url.query_pairs_mut().append_pair("per_page", "100");
+            let (changes, headers): (Vec<PackageChange>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || changes.len() >= 100 {
+                return Err(Failure::PageBudget);
+            }
+            if changes.iter().any(|change| {
+                change.filename.eq_ignore_ascii_case(file)
+                    || change
+                        .previous_filename
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(file))
+            }) {
+                overlapping.push(pull.number);
+            }
+        }
+        if pulls != read_pulls()? || commit != base()? || before.full_name != identity()?.full_name {
+            return Err(Failure::EvidenceChanged);
+        }
+        let sha256: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "repository":repo,
+            "path":path,
+            "branch":branch,
+            "base_commit":commit,
+            "file":file,
+            "git_blob_sha":entry.sha,
+            "file_sha256":sha256,
+            "file_bytes":bytes.len(),
+            "overlapping_open_pull_numbers":overlapping,
+            "open_pull_count_observed":pulls.len(),
+            "duplicate_absence_proven":false,
+            "definition_executed":false,
+            "publication_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ForgeObservation {
     pub repository_id: u64,

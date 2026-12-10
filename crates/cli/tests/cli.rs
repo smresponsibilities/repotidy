@@ -533,3 +533,17 @@ fn guideline_rejects_arbitrary_document_paths() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn package_target_rejects_traversal_before_authentication() {
+    let output = invoke(&[
+        "package-target",
+        "fixture/tap",
+        "42",
+        "main",
+        "Formula/../secret.rb",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

@@ -1868,4 +1868,46 @@ mod tests {
         assert_eq!(trace.len(), 6);
         assert!(trace[3].contains(&format!("?ref={commit}")));
     }
+
+    #[test]
+    fn package_target_preserves_overlapping_rename_and_pinned_base() {
+        let commit = "a".repeat(40);
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/homebrew-tap","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+        }));
+        let pulls = deep_json(serde_json::json!([{"number":7,"state":"open"}]));
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            reference.clone(),
+            deep_json(serde_json::json!({
+                "path":"Formula/fixture.rb","sha":blob,"type":"file"
+            })),
+            deep_json(serde_json::json!({
+                "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+            })),
+            pulls.clone(),
+            deep_json(serde_json::json!([{
+                "filename":"Formula/new.rb","previous_filename":"Formula/fixture.rb"
+            }])),
+            pulls,
+            reference,
+            identity,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .package_target_report(&repo, "fixture/homebrew-tap", "main", "Formula/fixture.rb")
+            .unwrap();
+        assert_eq!(report["overlapping_open_pull_numbers"], serde_json::json!([7]));
+        assert_eq!(report["duplicate_absence_proven"], false);
+        assert_eq!(report["submission_authorized"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 10);
+        assert!(trace[3].contains(&format!("?ref={commit}")));
+    }
 }
