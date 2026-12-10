@@ -78,7 +78,8 @@
       "github::tests::evidence_rejects_changed_head_and_truncated_checks",
       "github::tests::required_head_policy_rechecks_identity_app_and_policy",
       "github::tests::required_head_report_is_partial_and_target_bound",
-      "github::tests::attention_queue_preserves_unknown_when_policy_unavailable"
+      "github::tests::attention_queue_preserves_unknown_when_policy_unavailable",
+      "github::tests::fixed_review_thread_query_preserves_partial_errors"
     ],
     "pulls": [
       "github::tests::authored_external_pr_survives_deleted_head_repository"
@@ -122,7 +123,8 @@
       "portable_import_and_backup_cli_reject_missing_or_malformed_input",
       "release_inspect_rejects_invalid_identity",
       "attention_cli_rejects_excessive_budget",
-      "scoped_interfaces_reject_zero_selection"
+      "scoped_interfaces_reject_zero_selection",
+      "thread_cli_rejects_invalid_target"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

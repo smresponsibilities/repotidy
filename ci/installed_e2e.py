@@ -99,6 +99,7 @@ def installed_cli(binary, name, out):
         assert not (root/"missing-ledger.db").exists()
         run("missing_backup", ["backup","verify-ledger",root/"missing-ledger.db","1","a"*64,"--json"],5)
         blocked = [
+            ("pull_threads",["pull-threads","fixture/repo","42","7","--token-stdin","--json"]),
             ("attention",["attention","10","--token-stdin","--json"]),
             ("release_inspect",["release","inspect","fixture/repo","42","7","--token-stdin","--json"]),
             ("scan",["scan","--token-stdin","--json"]),

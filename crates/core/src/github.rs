@@ -1,4 +1,4 @@
-//! Narrow GitHub.com inventory transport. No mutation methods, arbitrary URLs,
+//! Narrow GitHub.com inventory transport. Fixed GraphQL query, no mutation methods,
 //! redirects, implicit proxies, credential persistence, or server error bodies.
 
 use crate::credentials::{CredentialSlot, CredentialSource, SessionToken};
@@ -240,6 +240,15 @@ impl Github {
         url: Url,
         etag: Option<&HeaderValue>,
     ) -> Result<reqwest::blocking::Response, Failure> {
+        self.request_with_query(url, etag, None)
+    }
+
+    fn request_with_query(
+        &self,
+        url: Url,
+        etag: Option<&HeaderValue>,
+        query: Option<&serde_json::Value>,
+    ) -> Result<reqwest::blocking::Response, Failure> {
         self.validate_origin(&url)?;
         if let Some(reason) = self.request_progress().stopped {
             self.stopped.set(Some(reason));
@@ -251,9 +260,11 @@ impl Github {
             return Err(Failure::Deadline);
         }
         self.attempted.set(self.attempted.get() + 1);
-        let mut request = self
-            .client
-            .get(url)
+        let builder = match query {
+            Some(body) => self.client.post(url).json(body),
+            None => self.client.get(url),
+        };
+        let mut request = builder
             .timeout(remaining.min(Duration::from_secs(15)))
             .header(AUTHORIZATION, self.authorization.clone())
             .header("Accept", "application/vnd.github+json")
@@ -287,6 +298,31 @@ impl Github {
             }));
         }
         Ok(response)
+    }
+
+    /// Only this compile-time read query can use GraphQL. No caller query text.
+    pub(crate) fn review_thread_page(
+        &self,
+        path: &str,
+        number: u64,
+        cursor: Option<&str>,
+    ) -> Result<serde_json::Value, Failure> {
+        const QUERY: &str = "query ReviewThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){databaseId nameWithOwner pullRequest(number:$number){databaseId number headRefOid state isDraft reviewThreads(first:50,after:$cursor){totalCount nodes{id isResolved isOutdated} pageInfo{hasNextPage endCursor}}}}}";
+        if !crate::inventory::valid_path(path)
+            || number == 0
+            || number > i32::MAX as u64
+            || cursor.is_some_and(|c| c.is_empty() || c.len() > 2048)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let (owner, name) = path.split_once('/').ok_or(Failure::InvalidPath)?;
+        let body = serde_json::json!({
+            "query":QUERY,
+            "variables":{"owner":owner,"name":name,"number":number,"cursor":cursor}
+        });
+        let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
+        let (data, _) = self.decode(response)?;
+        Ok(data)
     }
 
     fn decode<T: DeserializeOwned>(
@@ -1671,5 +1707,58 @@ mod tests {
         assert_eq!(result["rows"][0]["warnings"][0], "forbidden");
         assert_eq!(result["absence_proven"], false);
         assert_eq!(m.handle.join().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn fixed_review_thread_query_preserves_partial_errors() {
+        let mut open = pr_detail(7, 9);
+        let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        open.2 = body.to_string();
+        let page = |next: bool, cursor: &str, id: &str| {
+            deep_json(serde_json::json!({"data":{"repository":{
+                "databaseId":41,"nameWithOwner":"upstream/project","pullRequest":{
+                    "databaseId":507,"number":7,"headRefOid":"a".repeat(40),
+                    "state":"OPEN","isDraft":false,"reviewThreads":{
+                        "totalCount":2,"nodes":[{"id":id,"isResolved":false,"isOutdated":false}],
+                        "pageInfo":{"hasNextPage":next,"endCursor":cursor}
+                    }
+                }
+            }}}))
+        };
+        let m = mock(vec![
+            pr_actor(),
+            open.clone(),
+            page(true, "cursor-1", "thread-1"),
+            page(false, "cursor-2", "thread-2"),
+            open.clone(),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client
+            .review_threads_report("upstream/project", 41, 7, 3)
+            .unwrap();
+        assert_eq!(report["coverage_complete"], true);
+        assert_eq!(report["unresolved"], 2);
+        assert_eq!(report["merge_authorized"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace[2], "POST /graphql HTTP/1.1");
+        assert_eq!(trace[3], "POST /graphql HTTP/1.1");
+        let m = mock(vec![
+            pr_actor(),
+            open.clone(),
+            page(true, "cursor-1", "thread-1"),
+            deep_json(serde_json::json!({"errors":[{"message":"private details"}],"data":null})),
+            open,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client
+            .review_threads_report("upstream/project", 41, 7, 3)
+            .unwrap();
+        assert_eq!(report["coverage_complete"], false);
+        assert_eq!(report["observed_threads"], 1);
+        assert_eq!(report["unresolved"], 1);
+        assert!(!report.to_string().contains("private details"));
+        assert_eq!(m.handle.join().unwrap().len(), 5);
     }
 }

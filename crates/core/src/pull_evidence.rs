@@ -528,3 +528,155 @@ impl Github {
         })
     }
 }
+
+impl Github {
+    /// Independently page thread summaries; no inference of addressee or readiness.
+    pub fn review_threads_report(
+        &self,
+        path: &str,
+        base_id: u64,
+        number: u64,
+        page_budget: usize,
+    ) -> Result<serde_json::Value, Failure> {
+        use crate::pulls::PrState;
+        if !valid_path(path) || base_id == 0 || number == 0 || !(1..=20).contains(&page_budget) {
+            return Err(Failure::InvalidPath);
+        }
+        let pr = self.pull_detail(path, number, &self.scope().actor)?;
+        if pr.upstream.provider_id() != base_id || pr.state != PrState::Open {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut cursors = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        let mut expected = None;
+        let mut unresolved = 0usize;
+        let mut outdated = 0usize;
+        let mut pages = 0usize;
+        let mut failure = Some(Failure::PageBudget);
+        for _ in 0..page_budget {
+            let page = match self.review_thread_page(path, number, cursor.as_deref()) {
+                Ok(page) => page,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            };
+            if page
+                .get("errors")
+                .is_some_and(|errors| !errors.as_array().is_some_and(|rows| rows.is_empty()))
+            {
+                failure = Some(Failure::SearchIncomplete);
+                break;
+            }
+            let repo = &page["data"]["repository"];
+            let pull = &repo["pullRequest"];
+            if repo["databaseId"].as_u64() != Some(base_id)
+                || !repo["nameWithOwner"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(path))
+                || pull["databaseId"].as_u64() != Some(pr.provider_pr_id)
+                || pull["number"].as_u64() != Some(number)
+                || pull["headRefOid"].as_str() != Some(pr.head_sha.as_str())
+                || pull["state"] != "OPEN"
+                || pull["isDraft"].as_bool() != Some(pr.draft)
+            {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            let connection = &pull["reviewThreads"];
+            let Some(total) = connection["totalCount"].as_u64() else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            let Some(nodes) = connection["nodes"].as_array() else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            if nodes.len() > 50 || expected.is_some_and(|old| old != total) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            expected = Some(total);
+            let mut valid = true;
+            for node in nodes {
+                let fields = (
+                    node["id"].as_str(),
+                    node["isResolved"].as_bool(),
+                    node["isOutdated"].as_bool(),
+                );
+                match fields {
+                    (Some(id), Some(resolved), Some(old))
+                        if !id.is_empty() && id.len() <= 512 && ids.insert(id.to_owned()) =>
+                    {
+                        unresolved += usize::from(!resolved);
+                        outdated += usize::from(old);
+                    }
+                    _ => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if !valid {
+                failure = Some(Failure::Malformed);
+                break;
+            }
+            pages += 1;
+            let info = &connection["pageInfo"];
+            match info["hasNextPage"].as_bool() {
+                Some(false) => {
+                    failure = if ids.len() as u64 == total {
+                        None
+                    } else {
+                        Some(Failure::SearchIncomplete)
+                    };
+                    break;
+                }
+                Some(true) => {
+                    let Some(next) = info["endCursor"].as_str() else {
+                        failure = Some(Failure::MissingCursor);
+                        break;
+                    };
+                    if nodes.is_empty() || next.is_empty() || next.len() > 2048 {
+                        failure = Some(Failure::MissingCursor);
+                        break;
+                    }
+                    if !cursors.insert(next.to_owned()) {
+                        failure = Some(Failure::RepeatedCursor);
+                        break;
+                    }
+                    cursor = Some(next.to_owned());
+                }
+                None => {
+                    failure = Some(Failure::Malformed);
+                    break;
+                }
+            }
+        }
+        let after = self.pull_detail(path, number, &pr.author)?;
+        if after.upstream != pr.upstream
+            || after.provider_pr_id != pr.provider_pr_id
+            || after.head_sha != pr.head_sha
+            || after.state != pr.state
+            || after.draft != pr.draft
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":self.scope(),
+            "pull":pr,
+            "completeness":"partial",
+            "coverage_complete":failure.is_none(),
+            "observed_threads":ids.len(),
+            "unresolved":unresolved,
+            "outdated":outdated,
+            "pages":pages,
+            "warning":failure,
+            "contributor_addressee_known":false,
+            "merge_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}

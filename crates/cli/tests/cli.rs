@@ -356,3 +356,17 @@ fn scoped_interfaces_reject_zero_selection() {
         assert_eq!(invoke(&args).status.code(), Some(4));
     }
 }
+
+#[test]
+fn thread_cli_rejects_invalid_target() {
+    let output = invoke(&[
+        "pull-threads",
+        "fixture/repo",
+        "42",
+        "0",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+}
