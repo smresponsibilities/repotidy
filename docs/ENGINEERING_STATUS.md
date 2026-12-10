@@ -183,3 +183,7 @@ Separate non-publishable workspace pins keyring 4.2.0 v1 and existing zeroize 1.
 ## Verified database and credential candidate results
 
 Linux CI 48554986436 passed 99 distinct tests and strict Clippy. Linux CI 48555331100 passed 103 distinct tests and strict Clippy, no failed/ignored; dependency security 48555331047 succeeded. Exact CI-formatted Rust source applied from 48555331100; intervening commit 369cbd1 only adds isolated credential spike and docs, no application source changes. Older native run 48553184059 passed Linux and Windows but both macOS jobs cancelled; do not count as four-platform pass. Latest exact native regression required. Separate real Secret Service feasibility run 48555716620 in progress; not part of app dependency graph or certification. No native store integration, real account tests, or release.
+
+## Native credential feasibility: Linux passed
+
+Run 48555716620 at 369cbd1 completed successfully. Actual logs show 130 packages resolved to Rust 1.90 compatible versions, keyring 4.2.0 compiled, five separate fixture process step markers and RT_NATIVE_CREDENTIAL_ROUNDTRIP_OK. Artifact 16410647052 includes lock, metadata, build/native logs. This establishes disposable real Secret Service persistence and account separation, not app integration. Capture exact candidate lock and review 130-package graph before adoption; native Windows/macOS isolated tests pending. Root dependency security 48555331047 does NOT cover this separate workspace. Native app regression 48555878164 pending. No live credentials used.
