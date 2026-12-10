@@ -12,6 +12,7 @@ pub mod credentials;
 mod db_guard;
 pub mod deep_scan;
 pub mod discovery;
+pub mod forge_capture;
 pub mod git_capture;
 pub mod git_evidence;
 pub mod github;

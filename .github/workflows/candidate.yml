@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; portable bootstrap and Git/LFS semantic rehearsal
+# Candidate source validation; bounded forge metadata and release digests
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

@@ -23,3 +23,7 @@ Added conservative required-check matching of supplied complete exact-head evide
 ## Executed Git baseline
 
 Run 48569608660 at e74b7f8: Git 2.56.1 Linux, 9/9 exact refs and fsck for bundle restore and independent mirror. Median capture/restore/mirror ms: 11 refs 2.3/5.8/7.1; 101 refs 3.3/9.8/7.9; 1001 refs 15.3/50.3/15.4. All refs point to one synthetic commit; no real-world throughput or direct-product comparison claim. Signed Linux binary provenance verified separately in same run.
+
+## Forge and independent direct competitor candidate
+
+Added explicit bounded GET-only repository metadata/release/asset/issue observations, repository identity revalidation, duplicate and pagination rejection, explicit omissions and provider SHA-256/size verification for separately acquired release assets. No binary download or complete forge restore. API schema refs: https://docs.github.com/en/rest/releases/assets and https://docs.github.com/en/rest/releases/releases. Added separate CI-only direct competitor backup function runtime fixture: exact source commit 9b7b70e9 and blob be968525, compile only inspected Go backup function with synthetic scan.Repo stub, no competitor CLI, auth or remote mutation, isolate HOME and disable Go dependency network. Exercises same-day failed capture on disposable repo and observes whether prior bundle survives; results pending, no claim of full competitor runtime coverage.
