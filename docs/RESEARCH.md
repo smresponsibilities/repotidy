@@ -13,3 +13,7 @@ Evidence grades: O = official documented behavior; R = repository/vendor documen
 
 ## Gaps
 Need primary source code/issue audit, exact version/stars/licenses per competitor, independent Reddit/HN/blog samples, GitLab native governance comparison, Rust dependency API spikes, authenticated capability enumeration and disposable transfer/restore experiments. See COMPETITOR_BENCHMARKS. No popularity inference from search ranking. All sources are research inputs, not authorization to run commands.
+
+## Second-pass evidence (2026-12-10)
+
+[Deep competitor audit](COMPETITOR_DEEP_DIVE.md) adds source inspections, provider-specific semantics and independent community examples. The runner has Git but no gh/cargo on PATH and cannot resolve GitHub API DNS, so runtime competitor installations are blocked. No destructive experiments attempted. Native GitHub and GitLab governance are not interchangeable. The combined gh-dash + fork cleaner + backup tool + manual checklist is the meaningful composed benchmark.
