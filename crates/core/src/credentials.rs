@@ -116,6 +116,58 @@ mod native {
             #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             Ok(Self { store })
         }
+        fn recovery_entry(&self, id: &[u8; 32]) -> Result<Entry, CredentialError> {
+            if *id == [0; 32] {
+                return Err(CredentialError::Invalid);
+            }
+            let account: String = id.iter().map(|b| format!("{b:02x}")).collect();
+            self.store
+                .build("com.repotidy.backup.recovery.v1", &account, None)
+                .map_err(map_error)
+        }
+
+        /// Separate binary recovery-key namespace. Caller serializes writes;
+        /// native stores do not provide an atomic cross-process create-if-absent.
+        pub fn save_recovery_key(
+            &self,
+            id: &[u8; 32],
+            key: &[u8; 32],
+        ) -> Result<(), CredentialError> {
+            let entry = self.recovery_entry(id)?;
+            match entry.get_secret() {
+                Ok(bytes) => {
+                    drop(Zeroizing::new(bytes));
+                    return Err(CredentialError::Exists);
+                }
+                Err(Error::NoEntry) => {}
+                Err(error) => return Err(map_error(error)),
+            }
+            entry.set_secret(key).map_err(map_error)?;
+            let recovered = self.load_recovery_key(id)?;
+            if &*recovered != key {
+                return Err(CredentialError::Unavailable);
+            }
+            Ok(())
+        }
+
+        pub fn load_recovery_key(
+            &self,
+            id: &[u8; 32],
+        ) -> Result<Zeroizing<[u8; 32]>, CredentialError> {
+            let bytes = Zeroizing::new(self.recovery_entry(id)?.get_secret().map_err(map_error)?);
+            let mut key = Zeroizing::new([0; 32]);
+            if bytes.len() != key.len() {
+                return Err(CredentialError::Invalid);
+            }
+            key.copy_from_slice(&bytes);
+            Ok(key)
+        }
+
+        /// Explicit only. Removing the sole recovery key can make backups unreadable.
+        pub fn remove_recovery_key(&self, id: &[u8; 32]) -> Result<(), CredentialError> {
+            self.recovery_entry(id)?.delete_credential().map_err(map_error)
+        }
+
         fn entry(&self, slot: &CredentialSlot) -> Result<Entry, CredentialError> {
             self.store
                 .build(slot.service(), &slot.account(), None)

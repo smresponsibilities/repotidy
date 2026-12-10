@@ -11,3 +11,7 @@ RT-C01–RT-C21 in [deep audit](COMPETITOR_DEEP_DIVE.md) add other-author PR, re
 ## Issue-derived regression coverage
 
 Map RT-U01–RT-U33 from [usage and user evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md) into existing cases, especially author filters never affecting protection, stacked PR dependencies, signed-log parsing, separate push/fetch URLs, auth status vs effective access, stale/missing archive metadata, partial-success exit codes, per-asset provenance and terminal focus. Real reports are not reproduced defects. Compare notification clients and multi-repo status tools as separate workflow baselines.
+
+## Benchmark evidence boundary
+
+The existing native disposable Git bundle/restore tests are a correctness baseline, not independent competitor measurements. Run direct competitors only with pinned inspected sources and no real credentials. No independent execution or superiority claimed by this candidate.
