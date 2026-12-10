@@ -20,6 +20,8 @@ const MAX_ARCHIVE: u64 = crate::backup_stream::MAX_ARTIFACT;
 pub enum TreeScope {
     WorkingTree,
     GitDirectory,
+    GitCapturePair,
+    LfsObjects,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -197,6 +199,45 @@ fn validate(manifest: &Manifest) -> Result<(), TreeError> {
             dirs.insert(row.path.as_str());
         }
     }
+    match manifest.scope {
+        TreeScope::GitCapturePair => {
+            if manifest.entries.len() != 2
+                || manifest.entries[0].path != "capture.json"
+                || manifest.entries[1].path != "repository.bundle"
+                || manifest.entries.iter().any(|row| row.artifact.is_none())
+            {
+                return Err(TreeError::Invalid);
+            }
+        }
+        TreeScope::LfsObjects => {
+            for row in &manifest.entries {
+                let parts: Vec<_> = row.path.split('/').collect();
+                let lower_hex = |s: &str| {
+                    s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                };
+                if parts.len() > 3
+                    || parts[0].len() != 2
+                    || !lower_hex(parts[0])
+                    || (parts.len() >= 2 && (parts[1].len() != 2 || !lower_hex(parts[1])))
+                {
+                    return Err(TreeError::Invalid);
+                }
+                if parts.len() == 3 {
+                    let artifact = row.artifact.as_ref().ok_or(TreeError::Invalid)?;
+                    if parts[2].len() != 64
+                        || !lower_hex(parts[2])
+                        || !parts[2].starts_with(&format!("{}{}", parts[0], parts[1]))
+                        || artifact.sha256 != parts[2]
+                    {
+                        return Err(TreeError::Invalid);
+                    }
+                } else if row.artifact.is_some() {
+                    return Err(TreeError::Invalid);
+                }
+            }
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -263,14 +304,17 @@ pub fn pack_tree(
         return Err(TreeError::Invalid);
     }
     let git = match scope {
-        TreeScope::WorkingTree => root.join(".git"),
-        TreeScope::GitDirectory => root.clone(),
+        TreeScope::WorkingTree => Some(root.join(".git")),
+        TreeScope::GitDirectory => Some(root.clone()),
+        TreeScope::GitCapturePair | TreeScope::LfsObjects => None,
     };
-    let meta = fs::symlink_metadata(&git).map_err(|_| TreeError::Invalid)?;
-    if !ordinary(&meta) || !meta.is_dir() {
-        return Err(TreeError::Invalid);
+    if let Some(git) = git {
+        let meta = fs::symlink_metadata(&git).map_err(|_| TreeError::Invalid)?;
+        if !ordinary(&meta) || !meta.is_dir() {
+            return Err(TreeError::Invalid);
+        }
+        reject_external_git(&git)?;
     }
-    reject_external_git(&git)?;
     let manifest = inspect(&root, scope)?;
     let bytes = serde_json::to_vec(&manifest).map_err(|_| TreeError::Invalid)?;
     if bytes.len() > MAX_MANIFEST {
@@ -427,6 +471,27 @@ mod tests {
             ],
         };
         assert_eq!(validate(&manifest), Err(TreeError::Invalid));
+    }
+
+    #[test]
+    fn lfs_object_names_must_match_actual_sha256() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("objects");
+        let fixture = root.path().join("fixture");
+        fs::write(&fixture, b"lfs fixture").unwrap();
+        let oid = hash_artifact(&fixture, 1024).unwrap().sha256;
+        let dir = source.join(&oid[..2]).join(&oid[2..4]);
+        fs::create_dir_all(&dir).unwrap();
+        let object = dir.join(&oid);
+        fs::copy(&fixture, &object).unwrap();
+        let packed = pack_tree(&source, root.path(), TreeScope::LfsObjects).unwrap();
+        let restored = rehearse_tree(packed.path(), root.path(), TreeScope::LfsObjects).unwrap();
+        assert_eq!(
+            fs::read(restored.path().join(&oid[..2]).join(&oid[2..4]).join(&oid)).unwrap(),
+            b"lfs fixture"
+        );
+        fs::write(object, b"wrong contents").unwrap();
+        assert!(pack_tree(&source, root.path(), TreeScope::LfsObjects).is_err());
     }
 
     #[cfg(unix)]

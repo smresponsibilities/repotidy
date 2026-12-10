@@ -111,6 +111,28 @@ pub fn rehearse_selected(
     snapshot: [u8; 32],
     capture: &Path,
     private_scratch: &Path,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<BackupManifest, StreamError> {
+    rehearse_impl(snapshot, capture, private_scratch, None, load)
+}
+
+/// Explicit trusted Git executable for semantic bundle verification. Without
+/// it, a declared Git capture is refused rather than marked verified.
+pub fn rehearse_selected_with_git(
+    snapshot: [u8; 32],
+    capture: &Path,
+    private_scratch: &Path,
+    git: &Path,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<BackupManifest, StreamError> {
+    rehearse_impl(snapshot, capture, private_scratch, Some(git), load)
+}
+
+fn rehearse_impl(
+    snapshot: [u8; 32],
+    capture: &Path,
+    private_scratch: &Path,
+    git: Option<&Path>,
     mut load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<BackupManifest, StreamError> {
     if snapshot == [0; 32] || !capture.is_absolute() || !private_scratch.is_absolute() {
@@ -163,11 +185,24 @@ pub fn rehearse_selected(
                 let scope = match row.component {
                     Component::WorkingTree => Some(crate::local_archive::TreeScope::WorkingTree),
                     Component::GitLocalState => Some(crate::local_archive::TreeScope::GitDirectory),
+                    Component::GitObjects => Some(crate::local_archive::TreeScope::GitCapturePair),
+                    Component::Lfs => Some(crate::local_archive::TreeScope::LfsObjects),
                     _ => None,
                 };
                 if let Some(scope) = scope {
-                    crate::local_archive::rehearse_tree(&restored, scratch.path(), scope)
+                    let tree = crate::local_archive::rehearse_tree(&restored, scratch.path(), scope)
                         .map_err(|_| StreamError::Authentication)?;
+                    if row.component == Component::GitObjects {
+                        let git = git.ok_or(StreamError::Invalid)?;
+                        crate::git_capture::rehearse_trusted_bundle(
+                            git,
+                            tree.path(),
+                            scratch.path(),
+                            MAX_ARTIFACT,
+                            std::time::Duration::from_secs(120),
+                        )
+                        .map_err(|_| StreamError::Authentication)?;
+                    }
                 }
                 fs::remove_file(restored).map_err(|_| StreamError::Io)?;
             }
@@ -206,7 +241,7 @@ mod tests {
         let source = root.path().join("local");
         let dest = root.path().join("capture");
         fs::write(&source, b"private fixture").unwrap();
-        let selected = [(Component::Lfs, source.as_path())];
+        let selected = [(Component::ReleaseAssets, source.as_path())];
         assert_eq!(
             capture_selected([1; 32], &dest, &selected, |_, _| Err(StreamError::Recovery)),
             Err(StreamError::Recovery)
@@ -231,7 +266,7 @@ mod tests {
         let snapshot = [4; 32];
         let selected = [
             (Component::Ledger, source.as_path()),
-            (Component::Lfs, empty.as_path()),
+            (Component::ReleaseAssets, empty.as_path()),
         ];
         let mut keys = BTreeMap::new();
         let manifest = capture_selected(snapshot, &dest, &selected, |id, key| {
@@ -254,7 +289,7 @@ mod tests {
             rehearse_selected(snapshot, &dest, root.path(), load).unwrap(),
             manifest
         );
-        let path = dest.join("lfs.sealed");
+        let path = dest.join("release-assets.sealed");
         let mut bytes = fs::read(&path).unwrap();
         bytes[0] ^= 1;
         fs::write(path, bytes).unwrap();

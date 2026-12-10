@@ -2,7 +2,7 @@
 //! Keep the independently generated wrapping key offline, separate from both
 //! the backup and the package. Losing that key prevents package recovery.
 use crate::backup_crypto::{open, seal, Purpose, SealedBackup};
-use crate::backup_manifest::{BackupManifest, Coverage};
+use crate::backup_manifest::{BackupManifest, Coverage, COMPONENTS};
 use crate::backup_stream::StreamError;
 use crate::backup_transaction::{context, slot};
 use zeroize::Zeroizing;
@@ -49,26 +49,54 @@ impl RecoveredKeys {
         package: &[u8],
         wrapping_key: &[u8; 32],
     ) -> Result<Self, StreamError> {
-        let ids = ids(manifest)?;
-        if package.len() > 1024 {
-            return Err(StreamError::Oversized);
-        }
-        let records = open(
-            package,
-            wrapping_key,
-            Purpose::RecoveryKeys,
-            &manifest.snapshot,
-        )
-        .map_err(|_| StreamError::Authentication)?;
-        if records.len() != 1 + 64 * ids.len() || records[0] as usize != ids.len() {
+        let recovered = Self::bootstrap(&manifest.snapshot, package, wrapping_key)?;
+        recovered.validate_manifest(manifest)?;
+        Ok(recovered)
+    }
+
+    /// Recover on a fresh machine using only snapshot identity and wrapping key.
+    /// Authenticate and validate the actual backup manifest afterwards.
+    pub fn bootstrap(
+        snapshot: &[u8; 32],
+        package: &[u8],
+        wrapping_key: &[u8; 32],
+    ) -> Result<Self, StreamError> {
+        if *snapshot == [0; 32] || package.len() > 1024 {
             return Err(StreamError::Invalid);
         }
-        for (row, id) in records[1..].chunks_exact(64).zip(ids) {
+        let records = open(package, wrapping_key, Purpose::RecoveryKeys, snapshot)
+            .map_err(|_| StreamError::Authentication)?;
+        let count = records.first().copied().ok_or(StreamError::Invalid)? as usize;
+        if count == 0 || count > 9 || records.len() != 1 + 64 * count {
+            return Err(StreamError::Invalid);
+        }
+        let mut possible = vec![context(snapshot, "manifest")];
+        possible.extend(COMPONENTS.iter().map(|component| context(snapshot, slot(*component).0)));
+        let mut next = 0;
+        for (index, row) in records[1..].chunks_exact(64).enumerate() {
+            let offset = possible[next..]
+                .iter()
+                .position(|id| row[..32] == *id)
+                .ok_or(StreamError::Invalid)?;
+            if index == 0 && offset != 0 {
+                return Err(StreamError::Invalid);
+            }
+            next += offset + 1;
+        }
+        Ok(Self { records })
+    }
+
+    pub fn validate_manifest(&self, manifest: &BackupManifest) -> Result<(), StreamError> {
+        let expected = ids(manifest)?;
+        if self.records.len() != 1 + 64 * expected.len() {
+            return Err(StreamError::Invalid);
+        }
+        for (row, id) in self.records[1..].chunks_exact(64).zip(expected) {
             if row[..32] != id {
                 return Err(StreamError::Invalid);
             }
         }
-        Ok(Self { records })
+        Ok(())
     }
 
     pub fn load(&self, id: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError> {
@@ -101,7 +129,7 @@ mod tests {
         let manifest = capture_selected(
             snapshot,
             &destination,
-            &[(Component::Lfs, source.as_path())],
+            &[(Component::ReleaseAssets, source.as_path())],
             |id, key| {
                 keys.insert(*id, Zeroizing::new(*key));
                 Ok(())
@@ -116,8 +144,8 @@ mod tests {
         let package = export_keys(&manifest, load).unwrap();
         drop(keys);
         assert!(RecoveredKeys::open_package(&manifest, &package.ciphertext, &[0; 32]).is_err());
-        let recovered = RecoveredKeys::open_package(
-            &manifest,
+        let recovered = RecoveredKeys::bootstrap(
+            &snapshot,
             &package.ciphertext,
             &package.recovery_key,
         )
@@ -127,6 +155,7 @@ mod tests {
                 .unwrap(),
             manifest
         );
+        recovered.validate_manifest(&manifest).unwrap();
         assert!(recovered.load(&[0; 32]).is_err());
         let mut damaged = package.ciphertext.clone();
         damaged[60] ^= 1;

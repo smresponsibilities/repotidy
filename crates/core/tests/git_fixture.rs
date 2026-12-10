@@ -314,3 +314,41 @@ fn persisted_bundle_rehearsal_rejects_tampering_and_missing_refs() {
         evidence
     );
 }
+
+/// Actual Git capture pair, encrypted, with source offline and independent fsck.
+#[test]
+fn encrypted_git_pair_rehearsal_requires_trusted_git() {
+    use repotidy_core::backup_manifest::Component;
+    use repotidy_core::backup_stream::StreamError;
+    use repotidy_core::backup_transaction::{capture_selected, rehearse_selected, rehearse_selected_with_git};
+    use repotidy_core::git_capture::capture_trusted_bundle;
+    use repotidy_core::local_archive::{pack_tree, TreeScope};
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "x=0\n");
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let captured = root.join("capture-pair");
+    capture_trusted_bundle(&git, &source, &captured, 64 * 1024 * 1024, Duration::from_secs(60)).unwrap();
+    let archive = pack_tree(&captured, &root, TreeScope::GitCapturePair).unwrap();
+    let dest = root.join("encrypted");
+    let snapshot = [8; 32];
+    let mut keys = BTreeMap::new();
+    let manifest = capture_selected(snapshot, &dest, &[(Component::GitObjects, archive.path())], |id, key| {
+        keys.insert(*id, Zeroizing::new(*key));
+        Ok(())
+    }).unwrap();
+    drop(archive);
+    fs::rename(&source, root.join("offline-source")).unwrap();
+    let load = |id: &[u8; 32]| keys.get(id).map(|key| Zeroizing::new(**key)).ok_or(StreamError::Recovery);
+    assert!(rehearse_selected(snapshot, &dest, &root, load).is_err());
+    assert_eq!(rehearse_selected_with_git(snapshot, &dest, &root, &git, load).unwrap(), manifest);
+}

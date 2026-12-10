@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; portable key export and directory durability
+# Candidate source validation; portable bootstrap and Git/LFS semantic rehearsal
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
