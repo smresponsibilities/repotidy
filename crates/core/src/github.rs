@@ -3,7 +3,7 @@
 
 use crate::inventory::{Continuation, Failure, Page, ReadPages, RepoId, Repository, Scope};
 use reqwest::blocking::Client;
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, LINK};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, ETAG, IF_NONE_MATCH, LINK};
 use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -34,6 +34,13 @@ pub struct Github {
     base: Url,
     authorization: HeaderValue,
     scope: Scope,
+    pages: BTreeMap<u64, CachedPage>,
+}
+
+#[derive(Clone)]
+struct CachedPage {
+    etag: HeaderValue,
+    page: Page,
 }
 
 impl Github {
@@ -68,6 +75,7 @@ impl Github {
                 actor: RepoId::new(HOST, 1).ok_or(Failure::Malformed)?,
                 selection: 1,
             },
+            pages: BTreeMap::new(),
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
@@ -94,15 +102,23 @@ impl Github {
     }
 
     fn get<T: DeserializeOwned>(&self, url: Url) -> Result<(T, HeaderMap), Failure> {
-        let response = self
-            .client
-            .get(url)
+        let response = self.request(url, None)?;
+        Self::decode(response)
+    }
+
+    fn request(&self, url: Url, etag: Option<&HeaderValue>) -> Result<reqwest::blocking::Response, Failure> {
+        let mut request = self.client.get(url)
             .header(AUTHORIZATION, self.authorization.clone())
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
-            .header("User-Agent", "RepoTidy/0.1")
-            .send()
-            .map_err(|_| Failure::Unavailable)?;
+            .header("User-Agent", "RepoTidy/0.1");
+        if let Some(etag) = etag {
+            request = request.header(IF_NONE_MATCH, etag.clone());
+        }
+        request.send().map_err(|_| Failure::Unavailable)
+    }
+
+    fn decode<T: DeserializeOwned>(response: reqwest::blocking::Response) -> Result<(T, HeaderMap), Failure> {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         match status {
@@ -204,7 +220,24 @@ impl ReadPages for Github {
         if page == 0 {
             return Err(Failure::MissingCursor);
         }
-        let (rows, headers): (Vec<WireRepo>, _) = self.get(self.page_url(page)?)?;
+        let previous = self.pages.get(&page).cloned();
+        let response = match self.request(self.page_url(page)?, previous.as_ref().map(|p| &p.etag)) {
+            Ok(response) => response,
+            Err(error) => { self.pages.clear(); return Err(error); }
+        };
+        if response.status().as_u16() == 304 {
+            if response.headers().contains_key(LINK) {
+                self.pages.clear();
+                return Err(Failure::Malformed);
+            }
+            return previous.map(|p| p.page).ok_or(Failure::CacheMiss);
+        }
+        // Do not retain a stale cached page after any non-304 response.
+        self.pages.remove(&page);
+        let (rows, headers): (Vec<WireRepo>, _) = match Self::decode(response) {
+            Ok(value) => value,
+            Err(error) => { self.pages.clear(); return Err(error); }
+        };
         if rows.len() > PAGE_SIZE {
             return Err(Failure::Malformed);
         }
@@ -222,11 +255,24 @@ impl ReadPages for Github {
                 })
             })
             .collect::<Result<Vec<_>, Failure>>()?;
-        Ok(Page {
-            repositories,
-            continuation,
-        })
+        let result = Page { repositories, continuation };
+        if matches!(result.continuation, Continuation::End | Continuation::Next(_))
+            && result.repositories.iter().all(|r| crate::inventory::valid_path(&r.path))
+            && result.repositories.iter().map(|r| &r.id).collect::<std::collections::BTreeSet<_>>().len() == result.repositories.len()
+        {
+            if let Some(etag) = headers.get(ETAG).filter(|v| valid_etag(v)) {
+                self.pages.insert(page, CachedPage { etag: etag.clone(), page: result.clone() });
+            }
+        }
+        Ok(result)
     }
+}
+
+fn valid_etag(value: &HeaderValue) -> bool {
+    let Ok(raw) = value.to_str() else { return false; };
+    let tag = raw.strip_prefix("W/").unwrap_or(raw);
+    tag.len() >= 2 && tag.len() <= 512 && tag.starts_with('"') && tag.ends_with('"')
+        && tag[1..tag.len()-1].bytes().all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))
 }
 
 #[cfg(test)]
@@ -277,7 +323,13 @@ mod tests {
                     .to_ascii_lowercase()
                     .contains("authorization: bearer fixture-only"));
                 // Record method/path only, never authorization headers.
-                traces.push(text.lines().next().unwrap().to_owned());
+                let request_line = text.lines().next().unwrap().to_owned();
+                if headers.contains("X-Fixture-Expect-Conditional: yes") {
+                    assert!(text.to_ascii_lowercase().contains("if-none-match: \"fixture-v1\""));
+                } else {
+                    assert!(!text.to_ascii_lowercase().contains("if-none-match:"));
+                }
+                traces.push(request_line);
                 let headers = headers.replace("{origin}", &format!("http://{address}"));
                 write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len()).unwrap();
             }
@@ -285,6 +337,37 @@ mod tests {
             traces
         });
         Mock { base, handle }
+    }
+
+    #[test]
+    fn conditional_pages_are_session_local_and_304_requires_cache() {
+        let m = mock(vec![
+            actor(),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(1,1)),
+            (304, "X-Fixture-Expect-Conditional: yes\r\n".into(), String::new()),
+            (403, "X-Fixture-Expect-Conditional: yes\r\n".into(), String::new()),
+            (304, String::new(), String::new()),
+        ]);
+        let mut client = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = client.scope();
+        let first = scan(&mut client, scope.clone(), 10);
+        assert!(first.complete());
+        let second = scan(&mut client, scope.clone(), 10);
+        assert_eq!(first.repositories, second.repositories);
+        assert!(second.complete());
+        assert_eq!(scan(&mut client, scope.clone(), 10).failure, Some(Failure::Forbidden));
+        assert_eq!(scan(&mut client, scope, 10).failure, Some(Failure::CacheMiss));
+        assert_eq!(m.handle.join().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn etag_validation_rejects_non_single_tags() {
+        for value in ["*", "unquoted", "\"a\", \"b\"", "W/\"a b\""] {
+            assert!(!valid_etag(&HeaderValue::from_str(value).unwrap()));
+        }
+        for value in ["\"v1\"", "W/\"v1\""] {
+            assert!(valid_etag(&HeaderValue::from_str(value).unwrap()));
+        }
     }
 
     fn actor() -> (u16, String, String) {

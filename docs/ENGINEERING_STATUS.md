@@ -45,3 +45,7 @@ Native run 48535586484 passed all four targets at fbba3b7e3a4e40248879d08397958e
 Run 48537088477 passed locked preflight, then Linux Clippy failed at attention.rs:207 (nonminimal_bool). Apply equivalent is_none_or predicate, retain strict lint. No runtime test failure was observed; tests did not execute on that Linux job. Subsequent native rerun required.
 
 Run 48537420019 failed rustfmt only after the Clippy predicate fix: brace placement at attention.rs:207. Applied exact CI diff; rerun required. No tests executed in the skipped matrix.
+
+## Incremental observation candidate (#3)
+
+Added in-memory ETag cache confined to a single authenticated provider object (never persisted or reused across sessions); validates entity tags, reuses only matching 304 pages, clears cache on HTTP/transport failure, preserves explicit partial errors. SQLite historical snapshots use a distinct application ID and account/selection/timestamp keys; immutable records, idempotence, conflict and corruption rejection. Historical rows never prove current authorization or deletion. Explicit local path only, no secure default path yet; no CLI snapshot wiring or persisted ETag reuse. Native CI tests pending. Existing contributor ledger is separate; contribution event schema remains to be implemented.
