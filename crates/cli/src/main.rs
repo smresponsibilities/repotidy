@@ -727,13 +727,12 @@ fn inventory_view(db: &Path, prefs: &Path, actor: &str, selection: &str) -> Outc
         Ok(None) => return Outcome::Partial,
         Err(_) => return Outcome::Operational,
     };
-    let preferences = match PreferenceStore::open_read_only(prefs)
-        .and_then(|store| store.latest(&scope))
-    {
-        Ok(Some(value)) => value,
-        Ok(None) => return Outcome::Partial,
-        Err(_) => return Outcome::Operational,
-    };
+    let preferences =
+        match PreferenceStore::open_read_only(prefs).and_then(|store| store.latest(&scope)) {
+            Ok(Some(value)) => value,
+            Ok(None) => return Outcome::Partial,
+            Err(_) => return Outcome::Operational,
+        };
     match preferences.view(&snapshot) {
         Ok(report) => println!("{report}"),
         Err(_) => return Outcome::Operational,

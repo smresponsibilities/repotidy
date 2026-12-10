@@ -292,9 +292,7 @@ pub struct Preferences {
 impl Preferences {
     fn validate(&self, scope: &Scope) -> bool {
         let label = |value: &str| {
-            !value.trim().is_empty()
-                && value.len() <= 128
-                && !value.chars().any(char::is_control)
+            !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
         };
         self.schema_version == 1
             && &self.scope == scope
@@ -324,7 +322,9 @@ impl Preferences {
         if !value.validate(scope) {
             return Err(StoreError::Invalid);
         }
-        value.entries.sort_by(|a, b| a.repository.cmp(&b.repository));
+        value
+            .entries
+            .sort_by(|a, b| a.repository.cmp(&b.repository));
         Ok(value)
     }
 
@@ -457,7 +457,13 @@ impl PreferenceStore {
             _ => {
                 tx.execute(
                     "INSERT INTO preference_revision VALUES (?1,?2,?3,?4,?5)",
-                    params![scope.actor.host(),actor,selection,value.revision,payload],
+                    params![
+                        scope.actor.host(),
+                        actor,
+                        selection,
+                        value.revision,
+                        payload
+                    ],
                 )?;
             }
         }
