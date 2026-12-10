@@ -397,3 +397,14 @@ fn bundle_rehearsal_requires_explicit_trusted_absolute_paths() {
         assert!(output.stdout.is_empty());
     }
 }
+
+#[test]
+fn package_content_rejects_untrusted_paths_before_authentication() {
+    for args in [
+        ["winget-content", "../bad", "1", "--token-stdin", "--json"],
+        ["scoop-manifest", "custom", "fixture", "--token-stdin", "--json"],
+        ["scoop-manifest", "main", "../bad", "--token-stdin", "--json"],
+    ] {
+        assert_eq!(invoke(&args).status.code(), Some(4));
+    }
+}

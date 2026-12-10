@@ -107,6 +107,8 @@ def installed_cli(binary, name, out):
         assert worktrees["retention_authorized"] is False
         run("untrusted_bundle",["backup","rehearse-bundle","git","capture","scratch","--json"],4)
         blocked = [
+            ("winget_content",["winget-content","Fixture.Package","1.0","--token-stdin","--json"]),
+            ("scoop_manifest",["scoop-manifest","main","fixture","--token-stdin","--json"]),
             ("pull_threads",["pull-threads","fixture/repo","42","7","--token-stdin","--json"]),
             ("attention",["attention","10","--token-stdin","--json"]),
             ("release_inspect",["release","inspect","fixture/repo","42","7","--token-stdin","--json"]),

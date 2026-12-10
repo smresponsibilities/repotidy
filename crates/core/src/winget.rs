@@ -167,6 +167,228 @@ impl Github {
     }
 }
 
+/// Strict bounded decoder for GitHub's line-wrapped base64 blob response.
+fn decode_blob(content: &str) -> Result<Vec<u8>, Failure> {
+    const LIMIT: usize = 256 * 1024;
+    if content.len() > LIMIT * 2 {
+        return Err(Failure::Oversized);
+    }
+    let text: Vec<u8> = content
+        .bytes()
+        .filter(|b| !matches!(b, b'\r' | b'\n'))
+        .collect();
+    if !text.len().is_multiple_of(4) {
+        return Err(Failure::Malformed);
+    }
+    let mut bytes = Vec::new();
+    let value = |b| match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let count = text.len() / 4;
+    for (index, row) in text.chunks_exact(4).enumerate() {
+        let a = value(row[0]).ok_or(Failure::Malformed)?;
+        let b = value(row[1]).ok_or(Failure::Malformed)?;
+        bytes.push((a << 2) | (b >> 4));
+        if row[2] == b'=' {
+            if index + 1 != count || row[3] != b'=' || b & 15 != 0 {
+                return Err(Failure::Malformed);
+            }
+            continue;
+        }
+        let c = value(row[2]).ok_or(Failure::Malformed)?;
+        bytes.push((b << 4) | (c >> 2));
+        if row[3] == b'=' {
+            if index + 1 != count || c & 3 != 0 {
+                return Err(Failure::Malformed);
+            }
+            continue;
+        }
+        let d = value(row[3]).ok_or(Failure::Malformed)?;
+        bytes.push((c << 6) | d);
+    }
+    if bytes.len() > LIMIT {
+        return Err(Failure::Oversized);
+    }
+    Ok(bytes)
+}
+
+fn blob_id(bytes: &[u8]) -> String {
+    // SHA-1 is required by Git's legacy object format, not an authenticity claim.
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+    hash.update(format!("blob {}\0", bytes.len()).as_bytes());
+    hash.update(bytes);
+    hash.finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Blob {
+    sha: String,
+    size: usize,
+    encoding: String,
+    content: String,
+}
+
+impl Github {
+    fn verified_manifest_blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>, Failure> {
+        if !git_sha(sha) {
+            return Err(Failure::Malformed);
+        }
+        let (blob, _): (Blob, _) =
+            self.get(self.endpoint(&format!("repos/{repo}/git/blobs/{sha}"))?)?;
+        if blob.sha != sha || blob.encoding != "base64" || blob.size > 256 * 1024 {
+            return Err(Failure::Malformed);
+        }
+        let bytes = decode_blob(&blob.content)?;
+        if bytes.len() != blob.size || blob_id(&bytes) != sha {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(bytes)
+    }
+
+    /// Verify exact bytes of the pinned YAML blobs; never execute or parse YAML.
+    pub fn winget_content_report(
+        &self,
+        package: &str,
+        version: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        let manifest = self.winget_manifest(package, version)?;
+        if manifest.files.is_empty() || manifest.files.len() > 20 {
+            return Err(Failure::PageBudget);
+        }
+        let mut rows = Vec::new();
+        for file in &manifest.files {
+            let bytes =
+                self.verified_manifest_blob("microsoft/winget-pkgs", &file.git_blob_sha)?;
+            rows.push(serde_json::json!({
+                "name":file.name,
+                "git_blob_sha":file.git_blob_sha,
+                "bytes":bytes.len(),
+                "blob_identity_verified":true
+            }));
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "manifest":manifest,
+            "files":rows,
+            "manifest_schema_verified":false,
+            "installer_bytes_verified":false,
+            "publication_verified":false,
+            "installation_verified":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+pub fn valid_scoop_target(bucket: &str, package: &str) -> bool {
+    matches!(bucket, "main" | "extras" | "versions")
+        && !package.is_empty()
+        && package.len() <= 128
+        && package.as_bytes()[0].is_ascii_alphanumeric()
+        && package
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !package.ends_with('.')
+        && !package.contains("..")
+}
+
+/// Metadata only. Script, URL and autoupdate expressions remain inert.
+fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
+    let data: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let version = data["version"]
+        .as_str()
+        .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))
+        .ok_or(Failure::Malformed)?;
+    let mut rows = Vec::new();
+    for arch in ["64bit", "32bit", "arm64"] {
+        let specific = data["architecture"].get(arch);
+        let hash = specific
+            .and_then(|value| value.get("hash"))
+            .or_else(|| data.get("hash"));
+        let url = specific
+            .and_then(|value| value.get("url"))
+            .or_else(|| data.get("url"));
+        if url.is_none() {
+            continue;
+        }
+        let sha = hash
+            .and_then(serde_json::Value::as_str)
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        rows.push(serde_json::json!({
+            "architecture":arch,
+            "declared_sha256":sha,
+            "single_url_declared":url.is_some_and(serde_json::Value::is_string),
+            "installer_bytes_verified":false
+        }));
+    }
+    Ok(serde_json::json!({
+        "version":version,
+        "architectures":rows,
+        "autoupdate_declared":data.get("autoupdate").is_some(),
+        "checkver_declared":data.get("checkver").is_some(),
+        "script_execution":false,
+        "publication_verified":false,
+        "installation_verified":false
+    }))
+}
+
+impl Github {
+    pub fn scoop_report(
+        &self,
+        bucket: &str,
+        package: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if !valid_scoop_target(bucket, package) {
+            return Err(Failure::InvalidPath);
+        }
+        let repo = match bucket {
+            "main" => "ScoopInstaller/Main",
+            "extras" => "ScoopInstaller/Extras",
+            "versions" => "ScoopInstaller/Versions",
+            _ => return Err(Failure::InvalidPath),
+        };
+        let (reference, _): (Ref, _) =
+            self.get(self.endpoint(&format!("repos/{repo}/git/ref/heads/master"))?)?;
+        if reference.reference != "refs/heads/master"
+            || reference.object.kind != "commit"
+            || !git_sha(&reference.object.sha)
+        {
+            return Err(Failure::Malformed);
+        }
+        let path = format!("bucket/{package}.json");
+        let mut url = self.endpoint(&format!("repos/{repo}/contents/{path}"))?;
+        url.query_pairs_mut()
+            .append_pair("ref", &reference.object.sha);
+        let (entry, _): (Entry, _) = self.get(url)?;
+        if entry.path != path || entry.name != format!("{package}.json") || entry.kind != "file" {
+            return Err(Failure::Malformed);
+        }
+        let bytes = self.verified_manifest_blob(repo, &entry.sha)?;
+        let manifest = scoop_summary(&bytes)?;
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "bucket":bucket,
+            "package":package,
+            "commit_sha":reference.object.sha,
+            "git_blob_sha":entry.sha,
+            "manifest":manifest,
+            "blob_identity_verified":true,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +409,28 @@ mod tests {
         ] {
             assert!(package_path(package, version).is_none());
         }
+    }
+
+    #[test]
+    fn blob_identity_and_scoop_metadata_are_bounded_and_inert() {
+        assert_eq!(decode_blob("aGVs\nbG8=").unwrap(), b"hello");
+        assert_eq!(blob_id(b"hello"), "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0");
+        for bad in ["a===", "aGV=", "aGVsbG8=AAAA", "aGVsbG8!", "a GVs"] {
+            assert!(decode_blob(bad).is_err());
+        }
+        assert!(!valid_scoop_target("custom", "test"));
+        assert!(!valid_scoop_target("main", "../bad"));
+        let data = serde_json::json!({
+            "version":"1.2.3",
+            "architecture":{"64bit":{"url":"https://example.invalid/file","hash":"a".repeat(64)}},
+            "autoupdate":{"url":"private-expression"},
+            "post_install":"private-script"
+        });
+        let summary = scoop_summary(&serde_json::to_vec(&data).unwrap()).unwrap();
+        assert_eq!(summary["architectures"].as_array().unwrap().len(), 1);
+        assert_eq!(summary["architectures"][0]["declared_sha256"], "a".repeat(64));
+        assert_eq!(summary["autoupdate_declared"], true);
+        assert_eq!(summary["installation_verified"], false);
+        assert!(!summary.to_string().contains("private"));
     }
 }

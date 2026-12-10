@@ -214,12 +214,7 @@ impl Journal {
         )
     }
 
-    fn transition(
-        &mut self,
-        plan: &Plan,
-        before: &str,
-        after: &str,
-    ) -> Result<(), JournalError> {
+    fn transition(&mut self, plan: &Plan, before: &str, after: &str) -> Result<(), JournalError> {
         let changed = self.conn.execute(
             "UPDATE rehearsal SET state=?1 WHERE nonce=?2 AND plan=?3 AND state=?4",
             params![after, plan.nonce, plan.digest(), before],
