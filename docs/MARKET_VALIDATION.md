@@ -11,3 +11,7 @@ Recruit opt-in maintainers across recurring package publishers, OSS contributors
 ## Fourth-pass evidence
 
 A historical delete-github-forks user reports removing 50+ forks; demand for pre-PR unique-commit protection and active-review workspace retention also appears in issues. Recurring attention competitors include DevHub (10.2k), Gitify (5.4k), Octobox (4.5k), and gh-dash (~12.8k). Their stars are not users. Primary Homebrew counts for seven additional packages, longitudinal tracker snapshots and sampled issue reports are recorded in [usage evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md). Validate repeat use against both composed workflow and direct task baselines; no invented conversion rate.
+
+## Seventh pass: market gap stress test
+
+See [MARKET_GAP_STRESS_TEST.md](MARKET_GAP_STRESS_TEST.md). Native GitHub's July 2026 PR dashboard, GoReleaser, Repology, OSS Scout, Repo Radar and PR Marmot materially weaken standalone differentiators. Target the integrated release-obligation / external-contribution / persistent-recipe / fork-retirement loop. Prioritize one package-channel observation in read-only alpha, retain PR attention as supporting context, and validate repeat workflow against actual alternatives. Proposed pilot thresholds are not results; no product-market fit claim.
