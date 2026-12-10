@@ -375,7 +375,6 @@ fn encrypted_git_pair_rehearsal_requires_trusted_git() {
     );
 }
 
-
 /// Complete supported local backup journey using real Git, SQLite and archives.
 /// Release and forge inputs are explicitly synthetic bytes, not remote exports.
 #[test]
@@ -408,7 +407,14 @@ fn e2e_encrypted_repository_lifecycle() {
     let root = fs::canonicalize(&fixture.root).unwrap();
     let source = fs::canonicalize(&fixture.repo).unwrap();
     let pair = root.join("pair");
-    capture_trusted_bundle(&git, &source, &pair, 64 * 1024 * 1024, Duration::from_secs(60)).unwrap();
+    capture_trusted_bundle(
+        &git,
+        &source,
+        &pair,
+        64 * 1024 * 1024,
+        Duration::from_secs(60),
+    )
+    .unwrap();
     let git_archive = pack_tree(&pair, &root, TreeScope::GitCapturePair).unwrap();
     let working = pack_tree(&source, &root, TreeScope::WorkingTree).unwrap();
     let git_dir = pack_tree(&source.join(".git"), &root, TreeScope::GitDirectory).unwrap();
@@ -426,12 +432,25 @@ fn e2e_encrypted_repository_lifecycle() {
     let upstream = RepoId::new("github.com", 1).unwrap();
     let workspace = RepoId::new("github.com", 2).unwrap();
     let project = RepoId::new("github.com", 3).unwrap();
-    ledger.observe_upstream(&upstream, "fixture/upstream").unwrap();
+    ledger
+        .observe_upstream(&upstream, "fixture/upstream")
+        .unwrap();
     ledger.attach_workspace(&workspace, &upstream).unwrap();
-    ledger.record_contribution(&upstream, 7, &project, Some(&workspace)).unwrap();
-    ledger.record_event(&upstream, 7, &ContributionEvent {
-        event_id: "fixture-merged".into(), kind: EventKind::Merged, head: None, observed_at: 1,
-    }).unwrap();
+    ledger
+        .record_contribution(&upstream, 7, &project, Some(&workspace))
+        .unwrap();
+    ledger
+        .record_event(
+            &upstream,
+            7,
+            &ContributionEvent {
+                event_id: "fixture-merged".into(),
+                kind: EventKind::Merged,
+                head: None,
+                observed_at: 1,
+            },
+        )
+        .unwrap();
     ledger.retire_workspace(&workspace).unwrap();
     ledger.backup(&ledger_backup).unwrap();
     drop(ledger);
@@ -451,8 +470,13 @@ fn e2e_encrypted_repository_lifecycle() {
     let mut writes = 0;
     assert!(capture_selected([11; 32], &interrupted, &selected, |_, _| {
         writes += 1;
-        if writes == 3 { Err(StreamError::Recovery) } else { Ok(()) }
-    }).is_err());
+        if writes == 3 {
+            Err(StreamError::Recovery)
+        } else {
+            Ok(())
+        }
+    })
+    .is_err());
     assert!(!interrupted.join("manifest.sealed").exists());
     let destination = root.join("complete");
     let snapshot = [12; 32];
@@ -460,9 +484,14 @@ fn e2e_encrypted_repository_lifecycle() {
     let manifest = capture_selected(snapshot, &destination, &selected, |id, key| {
         keys.insert(*id, Zeroizing::new(*key));
         Ok(())
-    }).unwrap();
+    })
+    .unwrap();
     assert!(manifest.missing(&snapshot).unwrap().is_empty());
-    let load = |id: &[u8; 32]| keys.get(id).map(|key| Zeroizing::new(**key)).ok_or(StreamError::Recovery);
+    let load = |id: &[u8; 32]| {
+        keys.get(id)
+            .map(|key| Zeroizing::new(**key))
+            .ok_or(StreamError::Recovery)
+    };
     let package = export_keys(&manifest, load).unwrap();
     drop(keys);
     drop(git_archive);
@@ -473,14 +502,24 @@ fn e2e_encrypted_repository_lifecycle() {
     fs::remove_file(ledger_backup).unwrap();
     fs::remove_file(asset).unwrap();
     fs::remove_file(forge).unwrap();
-    let recovered = RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &package.recovery_key).unwrap();
+    let recovered =
+        RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &package.recovery_key).unwrap();
     let load = |id: &[u8; 32]| recovered.load(id);
     let verified = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
     recovered.validate_manifest(&verified).unwrap();
     assert_eq!(verified, manifest);
     let prior = fs::read(destination.join("manifest.sealed")).unwrap();
-    assert!(capture_selected(snapshot, &destination, &[(Component::Ledger, ledger_file.as_path())], |_, _| Ok(())).is_err());
-    assert_eq!(fs::read(destination.join("manifest.sealed")).unwrap(), prior);
+    assert!(capture_selected(
+        snapshot,
+        &destination,
+        &[(Component::Ledger, ledger_file.as_path())],
+        |_, _| Ok(())
+    )
+    .is_err());
+    assert_eq!(
+        fs::read(destination.join("manifest.sealed")).unwrap(),
+        prior
+    );
     let tampered = destination.join("working-tree.sealed");
     let mut bytes = fs::read(&tampered).unwrap();
     let last = bytes.len() - 1;

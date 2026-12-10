@@ -138,3 +138,7 @@ Applied exact seven CI rustfmt exports from 48573410984. Candidate 48573410907 p
 ## Provider E2E expansion
 
 Added actual loopback HTTP request tests for forge observation (stable repository identity, asset listing, GET-only trace, explicit omissions) and required policy (classic and effective rule integration IDs, slash-encoded branch, 403 fail closed). Both are required by the feature contract; candidate now fails if mapped execution evidence is absent. This verifies adapters against controlled fixtures, not live account access. Existing PR #1 is the only open PR and must remain unmerged until its exact-head full certification and scope review. No issue closed prematurely.
+
+## E2E execution checkpoint
+
+Candidate 48575551680 passed 131 tests and strict Clippy, including the integrated encrypted repository lifecycle. Exact rustfmt exports for github.rs and git_fixture.rs from latest native preflight 48575774582 applied. Added an independent installed executable journey to Linux candidate so CLI coverage can execute before slower native matrix; full native package and browser/credential/security gates unchanged. New exact-head results pending. No merge.
