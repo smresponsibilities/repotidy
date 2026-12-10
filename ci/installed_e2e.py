@@ -136,6 +136,7 @@ def installed_cli(binary, name, out):
         assert not (root/"missing-ledger.db").exists()
         run("invalid_package_preview",["package-preview","scoop","fixture.zip","--stdin","--json"],4,"{}")
         run("invalid_brew_preview",["package-preview","brew","fixture.tar.gz","--stdin","--json"],4,"{}")
+        run("invalid_winget_preview",["package-preview","winget","fixture.zip","--stdin","--json"],4,"{}")
         blocked = [
             ("package_target",["package-target","fixture/tap","42","main","Formula/fixture.rb","--token-stdin","--json"]),
             ("guideline",["knowledge","guideline","fixture/upstream","42","a"*40,"CONTRIBUTING.md","--token-stdin","--json"]),

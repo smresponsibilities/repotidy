@@ -736,6 +736,166 @@ pub fn brew_update_preview(
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortableInstaller {
+    executable: String,
+    alias: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WinGetPreview {
+    schema_version: u32,
+    product: crate::inventory::RepoId,
+    repository: String,
+    package: String,
+    version: String,
+    asset_name: String,
+    artifact: crate::backup::ArtifactDigest,
+    publisher: String,
+    name: String,
+    license: String,
+    description: String,
+    executables: Vec<PortableInstaller>,
+    dependencies: Vec<String>,
+}
+
+fn portable_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !value.contains("..")
+        && !value.ends_with('.')
+}
+
+fn manifest_text(value: &str) -> Option<String> {
+    if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
+        return None;
+    }
+    serde_json::to_string(value).ok()
+}
+
+/// Build a narrow, inert x64 portable ZIP multi-file candidate from explicit
+/// metadata and a verified local digest. Native schema/ZIP/PE and publication
+/// evidence are separate gates; no files are written or executed.
+pub fn winget_preview(
+    bytes: &[u8],
+    artifact: &std::path::Path,
+) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 64 * 1024 || !artifact.is_absolute() {
+        return Err(Failure::InvalidPath);
+    }
+    let input: WinGetPreview = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    if input.schema_version != 1
+        || input.product.host() != "github.com"
+        || !crate::inventory::valid_path(&input.repository)
+        || stable_version(&input.version).is_none()
+        || !portable_name(&input.asset_name)
+        || !input.asset_name.ends_with(".zip")
+        || input.artifact.bytes == 0
+        || input.executables.is_empty()
+        || input.executables.len() > 16
+        || input.dependencies.len() > 16
+    {
+        return Err(Failure::Malformed);
+    }
+    let path = package_path(&input.package, &input.version).ok_or(Failure::InvalidPath)?;
+    let publisher = manifest_text(&input.publisher).ok_or(Failure::Malformed)?;
+    let name = manifest_text(&input.name).ok_or(Failure::Malformed)?;
+    let license = manifest_text(&input.license).ok_or(Failure::Malformed)?;
+    let description = manifest_text(&input.description).ok_or(Failure::Malformed)?;
+    let mut executable_names = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    for row in &input.executables {
+        if !portable_name(&row.executable)
+            || !row.executable.ends_with(".exe")
+            || !portable_name(&row.alias)
+            || !executable_names.insert(row.executable.to_ascii_lowercase())
+            || !aliases.insert(row.alias.to_ascii_lowercase())
+        {
+            return Err(Failure::Malformed);
+        }
+    }
+    let mut dependencies = BTreeSet::new();
+    for dependency in &input.dependencies {
+        if package_path(dependency, "1").is_none()
+            || dependency.eq_ignore_ascii_case(&input.package)
+            || !dependencies.insert(dependency.to_ascii_lowercase())
+        {
+            return Err(Failure::Malformed);
+        }
+    }
+    crate::backup::verify_artifact(artifact, &input.artifact, 1024 * 1024 * 1024)
+        .map_err(|_| Failure::EvidenceChanged)?;
+    let schema = "1.6.0";
+    let common = format!(
+        "PackageIdentifier: {}\nPackageVersion: {}\n",
+        input.package, input.version
+    );
+    let footer = |kind: &str| format!("ManifestType: {kind}\nManifestVersion: {schema}\n");
+    let mut installer = format!(
+        "{common}Installers:\n  - Architecture: x64\n    InstallerType: zip\n    NestedInstallerType: portable\n    NestedInstallerFiles:\n"
+    );
+    for row in &input.executables {
+        installer.push_str(&format!(
+            "      - RelativeFilePath: {}\n        PortableCommandAlias: {}\n",
+            row.executable, row.alias
+        ));
+    }
+    if !input.dependencies.is_empty() {
+        installer.push_str("    Dependencies:\n      PackageDependencies:\n");
+        for dependency in &input.dependencies {
+            installer.push_str(&format!("        - PackageIdentifier: {dependency}\n"));
+        }
+    }
+    installer.push_str(&format!(
+        "    InstallerUrl: https://github.com/{}/releases/download/v{}/{}\n    InstallerSha256: {}\n{}",
+        input.repository,
+        input.version,
+        input.asset_name,
+        input.artifact.sha256.to_ascii_uppercase(),
+        footer("installer")
+    ));
+    let locale = format!(
+        "{common}PackageLocale: en-US\nPublisher: {publisher}\nPackageName: {name}\nLicense: {license}\nShortDescription: {description}\n{}",
+        footer("defaultLocale")
+    );
+    let version = format!("{common}DefaultLocale: en-US\n{}", footer("version"));
+    let files = std::collections::BTreeMap::from([
+        (format!("{}.yaml", input.package), version),
+        (format!("{}.installer.yaml", input.package), installer),
+        (format!("{}.locale.en-US.yaml", input.package), locale),
+    ]);
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "state":"manual_candidate_review",
+        "product":input.product,
+        "repository":input.repository,
+        "package":input.package,
+        "version":input.version,
+        "path":path,
+        "manifest_version":schema,
+        "files":files,
+        "local_artifact":input.artifact,
+        "local_artifact_bytes_verified":true,
+        "archive_layout_verified":false,
+        "pe_architecture_verified":false,
+        "manifest_schema_verified":false,
+        "release_source_authenticated":false,
+        "version_order_verified":false,
+        "destination_revalidated":false,
+        "duplicate_absence_proven":false,
+        "installation_verified":false,
+        "submission_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,6 +1019,42 @@ mod tests {
         input["version"] = "0.9.9".into();
         assert_eq!(run(&input).unwrap()["state"], "downgrade_refused");
         input["existing_sha256"] = "b".repeat(64).into();
+        assert_eq!(run(&input), Err(Failure::EvidenceChanged));
+    }
+
+    #[test]
+    fn winget_preview_binds_three_files_and_refuses_duplicate_aliases() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.zip");
+        std::fs::write(&artifact, b"not an archive").unwrap();
+        let digest = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","package":"Fixture.Product","version":"1.0.1",
+            "asset_name":"fixture.zip","artifact":digest,"publisher":"Fixture",
+            "name":"Fixture","license":"MIT","description":"Fixture: portable",
+            "executables":[{"executable":"fixture.exe","alias":"fixture"}],
+            "dependencies":["Microsoft.VCRedist"]
+        });
+        let run = |input: &serde_json::Value| {
+            winget_preview(input.to_string().as_bytes(), &artifact)
+        };
+        let report = run(&input).unwrap();
+        assert_eq!(report["files"].as_object().unwrap().len(), 3);
+        assert_eq!(report["path"], "manifests/f/Fixture/Product/1.0.1");
+        assert_eq!(report["manifest_schema_verified"], false);
+        assert_eq!(report["submission_authorized"], false);
+        let installer = report["files"]["Fixture.Product.installer.yaml"]
+            .as_str()
+            .unwrap();
+        assert!(installer.contains("Architecture: x64"));
+        assert!(installer.contains("/v1.0.1/fixture.zip"));
+        input["executables"].as_array_mut().unwrap().push(serde_json::json!({
+            "executable":"other.exe","alias":"FIXTURE"
+        }));
+        assert_eq!(run(&input), Err(Failure::Malformed));
+        input["executables"].as_array_mut().unwrap().pop();
+        input["artifact"]["sha256"] = "a".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
     }
 }

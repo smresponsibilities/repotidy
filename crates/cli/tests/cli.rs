@@ -571,3 +571,15 @@ fn brew_preview_refuses_relative_artifact() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn winget_preview_refuses_relative_artifact() {
+    let output = invoke(&[
+        "package-preview",
+        "winget",
+        "fixture.zip",
+        "--stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

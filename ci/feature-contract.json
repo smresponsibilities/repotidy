@@ -114,7 +114,8 @@
       "winget::tests::blob_identity_and_scoop_metadata_are_bounded_and_inert",
       "github::tests::scoop_pinned_blob_rejects_mismatched_bytes",
       "winget::tests::scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering",
-      "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references"
+      "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references",
+      "winget::tests::winget_preview_binds_three_files_and_refuses_duplicate_aliases"
     ],
     "mcp": [
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override"
@@ -154,7 +155,8 @@
       "guideline_rejects_arbitrary_document_paths",
       "package_target_rejects_traversal_before_authentication",
       "scoop_preview_refuses_relative_artifact",
-      "brew_preview_refuses_relative_artifact"
+      "brew_preview_refuses_relative_artifact",
+      "winget_preview_refuses_relative_artifact"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"
