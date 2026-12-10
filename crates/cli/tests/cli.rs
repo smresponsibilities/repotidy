@@ -291,3 +291,14 @@ fn local_commands_validate_and_never_create_missing_ledger() {
     assert!(report.contains(r#""retention_authorized":false"#));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn release_demo_distinguishes_repeat_submission_and_install() {
+    let output = invoke(&["release", "demo", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains(r#""scope":"synthetic_two_product_repeat_release""#));
+    assert!(report.contains(r#""reason":"existing_submission""#));
+    assert!(report.contains(r#""installation_verified":false"#));
+    assert!(report.contains(r#""submission_authorized":false"#));
+}

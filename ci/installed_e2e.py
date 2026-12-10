@@ -78,6 +78,10 @@ def installed_cli(binary, name, out):
         markers = json.loads(run("discover", ["discover",clone.resolve(),"3","50","--json"],2))
         assert markers["identity_verified"] is False and markers["retention_authorized"] is False
         assert len(markers["candidates"]) == 1
+        releases = json.loads(run("repeat_release", ["release","demo","--json"],2))
+        assert len(releases["rows"]) == 4 and releases["installation_verified"] is False
+        assert [row["decision"]["state"] for row in releases["rows"]] == ["verified","awaiting_maintainer"]*2
+        run("malformed_release", ["release","status","--stdin","--json"],4,"not json")
         blocked = [
             ("scan",["scan","--token-stdin","--json"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),

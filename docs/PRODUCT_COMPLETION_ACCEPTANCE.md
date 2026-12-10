@@ -197,3 +197,5 @@ No release, package submission, live repository mutation or pilot is authorized 
 ## Continuation candidate
 
 #4: read-only ledger open, bounded metadata index and explicitly named recipe retrieval; missing database is not created. #8: explicit bounded marker scan CLI; no Git configuration is read or executed. Both have mandatory regression coverage and installed-CLI cases. No claim of complete ledger portability or authenticated local Git evidence. Sources: https://sqlite.org/wal.html and https://git-scm.com/docs/gitrepository-layout.html. CI pending.
+
+#6/#7/#10: manual release-obligation evaluator exposed via CLI, explicit unverified provenance and a synthetic two-product/two-release journey. Zero observation timestamp is stale. GitHub Releases added as a manual mapping channel, not a live adapter. No provider publication/install or human pilot claim. Mandatory regression and installed CLI checks pending.

@@ -15,3 +15,5 @@ Review [merged baseline PR #1](https://github.com/smresponsibilities/repotidy/pu
 `repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json` requests exact-head required-check evidence for an authored PR, bound to a stable base repository ID. It always reports partial authority; review threads and merge authorization remain unknown/false. Candidate validation pending.
 
 Local candidate commands: `knowledge list --db PATH --json` (bounded upstream metadata), `knowledge show --db PATH HOST ID NAME REVISION --json` (explicit inert recipe text), and `discover ROOT DEPTH LIMIT --json` (opt-in marker scan, no Git execution). Use a private, explicitly selected database and root. Results are historical or partial, never permission to delete. SQLite may need WAL shared-memory sidecars. Candidate native validation pending.
+
+`release demo --json` runs a synthetic two-product, two-release workflow. `release status --stdin --json` evaluates versioned, manually supplied JSON, not authenticated provider evidence; no publication, install or submission authorization is inferred. See the input fields in `crates/core/src/obligations.rs` (`ManualInput`).

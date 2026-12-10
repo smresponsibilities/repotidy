@@ -68,7 +68,8 @@
     ],
     "obligations": [
       "obligations::tests::only_matching_fresh_install_is_verified",
-      "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission"
+      "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission",
+      "obligations::tests::manual_report_and_repeat_release_never_authorize"
     ],
     "pull_evidence": [
       "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
@@ -110,7 +111,8 @@
       "report_creates_new_file_without_overwriting",
       "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci",
       "pull_checks_cli_validates_before_authentication",
-      "local_commands_validate_and_never_create_missing_ledger"
+      "local_commands_validate_and_never_create_missing_ledger",
+      "release_demo_distinguishes_repeat_submission_and_install"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

@@ -2,24 +2,29 @@
 //! This policy recommends manual next actions, never sends requests or publishes.
 
 use crate::inventory::RepoId;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Channel {
     WinGet,
+    GitHubReleases,
     Scoop,
     Homebrew,
     CratesIo,
     Manual,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Arch {
     X64,
     Arm64,
     Universal,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Artifact {
     pub arch: Arch,
     pub sha256: String,
@@ -35,7 +40,8 @@ impl Artifact {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Release {
     pub product: RepoId,
     pub version: String,
@@ -43,7 +49,8 @@ pub struct Release {
     pub artifact: Artifact,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Mapping {
     pub product: RepoId,
     pub channel: Channel,
@@ -53,7 +60,8 @@ pub struct Mapping {
     pub automatic: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Publication {
     Unknown,
     Absent,
@@ -63,14 +71,16 @@ pub enum Publication {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SubmissionState {
     Open,
     Merged,
     Rejected,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Submission {
     Unknown,
     NoneConfirmed,
@@ -81,7 +91,8 @@ pub enum Submission {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Installation {
     pub version: String,
     pub artifact: Artifact,
@@ -89,7 +100,8 @@ pub struct Installation {
     pub succeeded: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observation {
     pub channel: Channel,
     pub package: String,
@@ -101,7 +113,8 @@ pub struct Observation {
     pub manual_exception: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     NotApplicable,
     Unknown,
@@ -115,7 +128,8 @@ pub enum State {
     Verified,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     IdentityMismatch,
     InvalidArtifact,
@@ -138,7 +152,8 @@ pub enum Reason {
     ManualUpdateNeeded,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Actor {
     Contributor,
     Maintainer,
@@ -147,7 +162,7 @@ pub enum Actor {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Decision {
     pub state: State,
     pub reason: Reason,
@@ -156,7 +171,7 @@ pub struct Decision {
 }
 
 fn fresh(at: u64, now: u64, age: u64) -> bool {
-    at <= now && now - at <= age
+    at > 0 && at <= now && now - at <= age
 }
 
 /// Versions use exact channel-specific strings. Ordering or semantic-version
@@ -308,6 +323,130 @@ pub fn evaluate(
         };
     }
     result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManualInput {
+    schema_version: u32,
+    observed_now: u64,
+    max_age: u64,
+    mapping: Mapping,
+    release: Release,
+    observation: Observation,
+}
+
+/// Evaluate explicitly supplied local evidence, never verified provider facts.
+pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
+    if bytes.len() > 1024 * 1024 {
+        return None;
+    }
+    let input: ManualInput = serde_json::from_slice(bytes).ok()?;
+    let valid_text = |text: &str| {
+        !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control)
+    };
+    if input.schema_version != 1
+        || input.observed_now == 0
+        || !(1..=604800).contains(&input.max_age)
+        || !valid_text(&input.mapping.package)
+        || !valid_text(&input.release.version)
+        || !valid_text(&input.observation.package)
+    {
+        return None;
+    }
+    let decision = evaluate(
+        &input.mapping,
+        &input.release,
+        &input.observation,
+        input.observed_now,
+        input.max_age,
+    );
+    Some(serde_json::json!({
+        "schema_version": 1,
+        "scope": "manual_unverified_input",
+        "completeness": "partial",
+        "product": input.release.product,
+        "channel": input.mapping.channel,
+        "package": input.mapping.package,
+        "version": input.release.version,
+        "as_of": input.observed_now,
+        "decision": decision,
+        "live_authority": false,
+        "installation_verified": false,
+        "submission_authorized": false,
+        "remote_mutation": false
+    }))
+}
+
+pub fn demo_report() -> serde_json::Value {
+    let mut rows = Vec::new();
+    for product_id in [1, 2] {
+        let product = RepoId::new("github.com", product_id).expect("fixed fixture identity");
+        let package = format!("Fixture.Product{product_id}");
+        let mapping = Mapping {
+            product: product.clone(),
+            channel: Channel::WinGet,
+            package: package.clone(),
+            arch: Arch::X64,
+            stable_only: true,
+            automatic: false,
+        };
+        let first = Artifact {
+            arch: Arch::X64,
+            sha256: "a".repeat(64),
+        };
+        let mut release = Release {
+            product,
+            version: "1.0.0".into(),
+            prerelease: false,
+            artifact: first.clone(),
+        };
+        let mut observation = Observation {
+            channel: Channel::WinGet,
+            package,
+            observed_at: 95,
+            publication: Publication::Published {
+                version: release.version.clone(),
+                artifact: Some(first.clone()),
+            },
+            submission: Submission::Unknown,
+            install: Some(Installation {
+                version: release.version.clone(),
+                artifact: first,
+                observed_at: 98,
+                succeeded: true,
+            }),
+            auto_wait_until: None,
+            manual_exception: false,
+        };
+        rows.push(serde_json::json!({
+            "product": release.product,
+            "version": release.version,
+            "decision": evaluate(&mapping, &release, &observation, 100, 20)
+        }));
+        release.version = "1.1.0".into();
+        release.artifact.sha256 = "b".repeat(64);
+        observation.submission = Submission::Present {
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            state: SubmissionState::Open,
+        };
+        rows.push(serde_json::json!({
+            "product": release.product,
+            "version": release.version,
+            "decision": evaluate(&mapping, &release, &observation, 100, 20)
+        }));
+    }
+    serde_json::json!({
+        "schema_version": 1,
+        "scope": "synthetic_two_product_repeat_release",
+        "completeness": "partial",
+        "rows": rows,
+        "live_authority": false,
+        "installation_verified": false,
+        "submission_authorized": false,
+        "remote_mutation": false
+    })
 }
 
 #[cfg(test)]
@@ -516,5 +655,41 @@ mod tests {
             evaluate(&map, &release, &observation, 100, 20).reason,
             Reason::ManualException
         );
+    }
+
+    #[test]
+    fn manual_report_and_repeat_release_never_authorize() {
+        let (mapping, release, mut observation) = fixture();
+        let wire = serde_json::json!({
+            "schema_version": 1,
+            "observed_now": 100,
+            "max_age": 20,
+            "mapping": mapping,
+            "release": release,
+            "observation": observation
+        });
+        let report = manual_report(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(report["decision"]["state"], "drift");
+        assert_eq!(report["submission_authorized"], false);
+        assert_eq!(report["live_authority"], false);
+        let mut invalid = wire;
+        invalid["unknown"] = true.into();
+        assert!(manual_report(&serde_json::to_vec(&invalid).unwrap()).is_none());
+        assert!(manual_report(b"not json").is_none());
+        assert!(manual_report(&vec![b' '; 1024 * 1024 + 1]).is_none());
+        observation.observed_at = 0;
+        assert_eq!(
+            evaluate(&mapping, &release, &observation, 10, 20).state,
+            State::Unknown
+        );
+        let demo = demo_report();
+        let rows = demo["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for pair in rows.chunks_exact(2) {
+            assert_eq!(pair[0]["decision"]["state"], "verified");
+            assert_eq!(pair[1]["decision"]["reason"], "existing_submission");
+            assert_eq!(pair[0]["product"], pair[1]["product"]);
+        }
+        assert_eq!(demo["installation_verified"], false);
     }
 }

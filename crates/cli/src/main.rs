@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -74,6 +74,11 @@ fn main() -> ExitCode {
             knowledge_show(Path::new(path), host, id, name, revision)
         }
         ["discover", root, depth, limit, "--json"] => discover_root(root, depth, limit),
+        ["release", "status", "--stdin", "--json"] => release_status(),
+        ["release", "demo", "--json"] => {
+            println!("{}", repotidy_core::obligations::demo_report());
+            Outcome::Partial
+        }
         ["report", "--demo", "--output", path] if !path.is_empty() => {
             write_report(Path::new(path), &repotidy_core::report::demo(), true)
         }
@@ -249,6 +254,30 @@ fn dependency_session(path: &str, id: &str, members: Option<usize>) -> Outcome {
 
 fn serde_progress(provider: &Github) -> repotidy_core::github::ProgressJson {
     provider.request_progress_json()
+}
+
+fn release_status() -> Outcome {
+    use std::io::Read;
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Outcome::Invalid;
+    }
+    let mut bytes = Vec::new();
+    if stdin
+        .lock()
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Outcome::Operational;
+    }
+    match repotidy_core::obligations::manual_report(&bytes) {
+        Some(report) => {
+            println!("{report}");
+            Outcome::Partial
+        }
+        None => Outcome::Invalid,
+    }
 }
 
 fn knowledge_list(path: &Path) -> Outcome {
