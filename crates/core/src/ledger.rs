@@ -1268,7 +1268,13 @@ mod tests {
         });
         let run = |input: &serde_json::Value, now| {
             ledger
-                .eligibility_recheck(&upstream, "eligibility", 1, input.to_string().as_bytes(), now)
+                .eligibility_recheck(
+                    &upstream,
+                    "eligibility",
+                    1,
+                    input.to_string().as_bytes(),
+                    now,
+                )
                 .unwrap()
         };
         let first = run(&input, 20);
@@ -1287,7 +1293,13 @@ mod tests {
         assert_eq!(changed["submission_authorized"], false);
         input["previous_rejection"]["product"]["provider_id"] = 21.into();
         assert!(ledger
-            .eligibility_recheck(&upstream, "eligibility", 1, input.to_string().as_bytes(), 21)
+            .eligibility_recheck(
+                &upstream,
+                "eligibility",
+                1,
+                input.to_string().as_bytes(),
+                21
+            )
             .is_err());
     }
 }
