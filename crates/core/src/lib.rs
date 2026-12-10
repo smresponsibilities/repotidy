@@ -9,6 +9,7 @@ mod db_guard;
 pub mod deep_scan;
 pub mod discovery;
 pub mod git_evidence;
+pub mod git_capture;
 pub mod github;
 pub mod inventory;
 pub mod ledger;

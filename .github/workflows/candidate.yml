@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; locked graph required
+# Candidate source validation; trusted Git capture
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
