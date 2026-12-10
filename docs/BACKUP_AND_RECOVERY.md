@@ -7,3 +7,7 @@ Use SQLite online backup API to consistent temp file, integrity_check and foreig
 ## Competitor-derived requirements
 
 Bundle verification alone is insufficient. Stage unique ID directories, reject collisions, preserve prior verified backups when a retry fails, verify restored ref set and objects independently, track LFS and release assets separately. A recreated private repository is not the former fork or forge identity. See RT-C08–C10 in [deep audit](COMPETITOR_DEEP_DIVE.md).
+
+## Persisted bundle rehearsal implementation
+
+The explicit trusted-source API now supports independent later rehearsal from capture.json and repository.bundle, without the original repository. Copies the bundle into a fresh caller-private temporary location with a byte budget; verifies digest before/after clone, runs bundle verify and fsck, and compares every restored ref and HEAD. No existing repository is overwritten. Unsigned manifest integrity is not authenticity; no complete backup claim. Expanded disk usage and descendant process containment remain open. Native certification pending.

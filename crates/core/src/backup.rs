@@ -287,6 +287,30 @@ impl CaptureManifest {
         Ok(())
     }
 
+    /// Compare independently restored refs and HEAD against the stored manifest.
+    /// This checks identity, not authenticity of an unsigned manifest.
+    pub fn verify_restored(
+        &self,
+        refs: &[u8],
+        head_ref: &[u8],
+        head_oid: &str,
+    ) -> Result<(), BackupError> {
+        self.validate()?;
+        let restored = parse_refs(refs)?;
+        if restored.len() != self.refs.len()
+            || self.head_ref_hex != hex(head_ref)
+            || self.head_oid != head_oid
+        {
+            return Err(BackupError::RefMismatch);
+        }
+        for row in &self.refs {
+            if restored.get(&unhex(&row.name_hex)?) != Some(&row.oid) {
+                return Err(BackupError::RefMismatch);
+            }
+        }
+        Ok(())
+    }
+
     /// Revalidate bytes and manifest structure only. Independent restore must
     /// still be executed to establish object/ref completeness at a later time.
     pub fn verify_file(&self, bundle: &Path, max_bytes: u64) -> Result<(), BackupError> {

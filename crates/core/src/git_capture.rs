@@ -331,3 +331,104 @@ pub fn capture_trusted_bundle(
         .map_err(|_| CaptureError::Incomplete)?;
     Ok(evidence)
 }
+
+/// Rehearse a persisted, explicitly trusted bundle in a new private scratch
+/// directory, without consulting the original repository. Never use an
+/// untrusted archive or an unsigned manifest as mutation authorization.
+/// The restored mirror is temporary; no existing repository is overwritten.
+/// Time/size bounds do not constrain descendant processes or restored disk use.
+pub fn rehearse_trusted_bundle(
+    git: &Path,
+    capture: &Path,
+    private_scratch: &Path,
+    max_bundle: u64,
+    timeout: Duration,
+) -> Result<BundleEvidence, CaptureError> {
+    if !git.is_absolute()
+        || !capture.is_absolute()
+        || !private_scratch.is_absolute()
+        || max_bundle == 0
+        || max_bundle > 1024 * 1024 * 1024
+        || timeout.is_zero()
+        || timeout > Duration::from_secs(300)
+        || !ordinary(capture, true)
+        || !ordinary(private_scratch, true)
+    {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let git = fs::canonicalize(git).map_err(|_| CaptureError::InvalidSelection)?;
+    let capture = fs::canonicalize(capture).map_err(|_| CaptureError::InvalidSelection)?;
+    let private_scratch =
+        fs::canonicalize(private_scratch).map_err(|_| CaptureError::InvalidSelection)?;
+    if !ordinary(&git, false) || private_scratch.starts_with(&capture) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let manifest_path = capture.join("capture.json");
+    let source_bundle = capture.join("repository.bundle");
+    if !ordinary(&manifest_path, false) || !ordinary(&source_bundle, false) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let deadline = Instant::now() + timeout;
+    let manifest = CaptureManifest::read(&manifest_path).map_err(|_| CaptureError::Incomplete)?;
+    let scratch = tempfile::Builder::new()
+        .prefix("rehearsal-")
+        .tempdir_in(private_scratch)
+        .map_err(|_| CaptureError::Io)?;
+    File::create(scratch.path().join("empty-config")).map_err(|_| CaptureError::Io)?;
+    fs::create_dir(scratch.path().join("hooks")).map_err(|_| CaptureError::Io)?;
+    let bundle = scratch.path().join("repository.bundle");
+    let mut input = File::open(source_bundle).map_err(|_| CaptureError::Io)?;
+    let mut output = File::create(&bundle).map_err(|_| CaptureError::Io)?;
+    let mut total = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(CaptureError::Timeout);
+        }
+        let n = input.read(&mut buf).map_err(|_| CaptureError::Io)?;
+        if n == 0 {
+            break;
+        }
+        total = total.checked_add(n as u64).ok_or(CaptureError::Oversized)?;
+        if total > max_bundle {
+            return Err(CaptureError::Oversized);
+        }
+        output.write_all(&buf[..n]).map_err(|_| CaptureError::Io)?;
+    }
+    output.sync_all().map_err(|_| CaptureError::Io)?;
+    drop(output);
+    manifest
+        .verify_file(&bundle, max_bundle)
+        .map_err(|_| CaptureError::Incomplete)?;
+    let runner = Runner {
+        git,
+        scratch: scratch.path().to_path_buf(),
+        deadline,
+        max_bundle,
+    };
+    let restore = scratch.path().join("restored.git");
+    let bundle_arg = bundle.to_str().ok_or(CaptureError::InvalidSelection)?;
+    let restore_arg = restore.to_str().ok_or(CaptureError::InvalidSelection)?;
+    runner.run(
+        scratch.path(),
+        &["clone", "--mirror", "--no-local", bundle_arg, restore_arg],
+        None,
+    )?;
+    runner.run(&restore, &["bundle", "verify", bundle_arg], None)?;
+    runner.run(&restore, &["fsck", "--full"], None)?;
+    let refs = runner.refs(&restore)?;
+    let head_ref = runner.run(&restore, &["symbolic-ref", "-q", "HEAD"], None)?;
+    let head_ref = head_ref
+        .strip_suffix(b"\n")
+        .ok_or(CaptureError::Incomplete)?;
+    let head_ref = head_ref.strip_suffix(b"\r").unwrap_or(head_ref);
+    let head_oid = runner.run(&restore, &["rev-parse", "--verify", "HEAD"], None)?;
+    let head_oid = std::str::from_utf8(&head_oid)
+        .map_err(|_| CaptureError::Incomplete)?
+        .trim_end_matches(['\r', '\n']);
+    manifest
+        .verify_restored(&refs, head_ref, head_oid)
+        .and_then(|()| manifest.verify_file(&bundle, max_bundle))
+        .map_err(|_| CaptureError::Incomplete)?;
+    Ok(manifest.evidence)
+}

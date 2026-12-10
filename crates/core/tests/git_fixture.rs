@@ -261,3 +261,54 @@ fn production_capture_restores_exact_refs_without_claiming_local_file_backup() {
     )
     .is_err());
 }
+
+/// A later rehearsal must work from the persisted capture alone.
+#[test]
+fn persisted_bundle_rehearsal_rejects_tampering_and_missing_refs() {
+    use repotidy_core::git_capture::{capture_trusted_bundle, rehearse_trusted_bundle};
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "x=0\n");
+    fixture.git(&fixture.repo, &["tag", "-am", "unique tag", "unique"]);
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let dest = root.join("capture");
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let limit = 64 * 1024 * 1024;
+    let timeout = Duration::from_secs(60);
+    let evidence = capture_trusted_bundle(&git, &source, &dest, limit, timeout).unwrap();
+    fs::rename(&source, root.join("offline-source")).unwrap();
+    assert_eq!(
+        rehearse_trusted_bundle(&git, &dest, &scratch, limit, timeout).unwrap(),
+        evidence
+    );
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+    let manifest_path = dest.join("capture.json");
+    let original = fs::read(&manifest_path).unwrap();
+    let mut changed = repotidy_core::backup::CaptureManifest::read(&manifest_path).unwrap();
+    changed.refs.retain(|row| row.name_hex == changed.head_ref_hex);
+    changed.evidence.exact_refs = 1;
+    fs::write(&manifest_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(rehearse_trusted_bundle(&git, &dest, &scratch, limit, timeout).is_err());
+    fs::write(&manifest_path, original).unwrap();
+    let bundle = dest.join("repository.bundle");
+    let original = fs::read(&bundle).unwrap();
+    let mut corrupted = original.clone();
+    corrupted[0] ^= 1;
+    fs::write(&bundle, corrupted).unwrap();
+    assert!(rehearse_trusted_bundle(&git, &dest, &scratch, limit, timeout).is_err());
+    fs::write(&bundle, original).unwrap();
+    assert!(rehearse_trusted_bundle(&git, &dest, &scratch, 1, timeout).is_err());
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+    assert_eq!(
+        rehearse_trusted_bundle(&git, &dest, &scratch, limit, timeout).unwrap(),
+        evidence
+    );
+}

@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; Git capture manifest
+# Candidate source validation; persisted bundle rehearsal
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
