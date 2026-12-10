@@ -28,6 +28,8 @@ jobs:
           cargo fmt --all
           git diff --binary > evidence/format.patch
           python ci/export-ci-files.py --source-only
+      - name: Test coverage validator before compiling Rust
+        run: python -m unittest discover -s ci -p test_coverage_contract.py -v
       - name: Locked dependency metadata
         run: cargo metadata --locked --format-version 1 > evidence/metadata.json
       - name: Lint candidate without suppressing warnings

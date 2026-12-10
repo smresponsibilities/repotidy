@@ -3,24 +3,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import subprocess
 import tempfile
+from coverage_contract import evaluate_contract
 
 ROOT = Path(__file__).resolve().parent.parent
 
 def require_coverage(log, target, out):
-    passed = set(re.findall(r"^test (.+?) \.\.\. ok\s*$", log, re.M))
     contract = json.loads((ROOT / "ci/feature-contract.json").read_text())
     modules = {p.stem for p in (ROOT / "crates/core/src").glob("*.rs")}
-    assert modules == set(contract["modules"]), (modules, set(contract["modules"]))
-    rows = {}
-    for feature, required in contract["modules"].items():
-        missing = [test for test in required if test not in passed]
-        rows[feature] = {"required": required, "missing": missing}
-    for feature, required in contract["journeys"].items():
-        rows[feature] = {"required": required, "missing": [t for t in required if t not in passed]}
+    passed, rows = evaluate_contract(contract, modules, log)
     result = {"commit": os.environ["GITHUB_SHA"], "target": target,
               "passed_tests": len(passed), "features": rows,
               "scope": "implemented core/tested CLI; not live authority or remote mutation"}
