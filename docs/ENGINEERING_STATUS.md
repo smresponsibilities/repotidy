@@ -59,3 +59,7 @@ Added bounded 128-page session cache and canonical identity deserialization; mal
 ## Candidate and native verification
 
 Native run 48537859053 passed all four targets at dfc29ce (39 distinct tests per target, zero failed/ignored). Candidate 48538568730 passed strict Clippy and tests on CI-formatted cfb39bf source; native preflight 48538568724 failed rustfmt only and skipped matrix. Commit exact CI-exported formatted source and rerun normal native checks; candidate result is not an exact committed native result.
+
+## Backup and explicit migration candidate (#4, #9)
+
+Added exclusive-destination online SQLite backup with bounded backup steps, integrity and foreign-key checks, schema verification and read-only reopen. Explicit v1 migration uses an immediate writer transaction plus separate read connection for consistent committed backup; exact legacy schema comparison, no automatic migration, no destination overwrite. Failure rolls back source transaction; a failed backup may leave a partial file and is not marked valid. Caller chooses private destination directory; hardened no-follow/path race and platform ACL management remain open. Three fixture tests for WAL preservation, refusal, and contribution restore. Candidate CI only until exact native validation. No real user database touched.

@@ -3,6 +3,9 @@
 use crate::inventory::RepoId;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
+use std::fs::OpenOptions;
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::OpenFlags;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -11,6 +14,9 @@ pub enum LedgerError {
     FutureSchema,
     UnknownSchema,
     MigrationRequired,
+    BackupExists,
+    BackupFailed,
+    Integrity,
     Conflict,
     Invalid,
 }
@@ -55,6 +61,112 @@ pub struct ContributionEvent {
     pub observed_at: u64,
 }
 
+const LEGACY_SCHEMA: &str = "                    CREATE TABLE upstream(host TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(host,id));
+                    CREATE TABLE alias(host TEXT NOT NULL, upstream_id TEXT NOT NULL, path TEXT NOT NULL,
+                        PRIMARY KEY(host,upstream_id,path), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));
+                    CREATE TABLE workspace(host TEXT NOT NULL, id TEXT NOT NULL, upstream_host TEXT NOT NULL,
+                        upstream_id TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
+                        PRIMARY KEY(host,id), FOREIGN KEY(upstream_host,upstream_id) REFERENCES upstream(host,id));
+                    CREATE TABLE recipe(host TEXT NOT NULL, upstream_id TEXT NOT NULL, name TEXT NOT NULL,
+                        revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL,
+                        PRIMARY KEY(host,upstream_id,name,revision), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));
+";
+const UPGRADE_SCHEMA: &str = "                    CREATE TABLE contribution(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,
+                        project TEXT NOT NULL, workspace_host TEXT, workspace_id TEXT,
+                        PRIMARY KEY(host,upstream_id,pr),
+                        FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id),
+                        FOREIGN KEY(workspace_host,workspace_id) REFERENCES workspace(host,id),
+                        CHECK((workspace_host IS NULL) = (workspace_id IS NULL)));
+                    CREATE TABLE contribution_event(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,
+                        event_id TEXT NOT NULL, kind TEXT NOT NULL, head TEXT, observed_at INTEGER NOT NULL,
+                        PRIMARY KEY(host,upstream_id,pr,event_id),
+                        FOREIGN KEY(host,upstream_id,pr) REFERENCES contribution(host,upstream_id,pr));
+                    PRAGMA application_id=1381256276;
+                    PRAGMA user_version=2;
+";
+
+fn integrity(conn: &Connection) -> Result<()> {
+    let result: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
+    if result != "ok" || stmt.query([])?.next()?.is_some() {
+        return Err(LedgerError::Integrity);
+    }
+    Ok(())
+}
+
+fn schema(conn: &Connection) -> Result<(i64,i64)> {
+    Ok((conn.query_row("PRAGMA user_version",[],|r|r.get(0))?,
+        conn.query_row("PRAGMA application_id",[],|r|r.get(0))?))
+}
+
+// Compare the exact known legacy schema to a canonical fresh database;
+// unknown tables, triggers, indexes or modified column constraints are refused.
+fn schema_objects(conn: &Connection) -> Result<Vec<(String,String,String)>> {
+    let mut stmt = conn.prepare("SELECT type,name,coalesce(sql,'') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn validate_legacy(conn: &Connection) -> Result<()> {
+    if schema(conn)? != (1,0) {
+        return Err(LedgerError::UnknownSchema);
+    }
+    let canonical = Connection::open_in_memory()?;
+    canonical.execute_batch(LEGACY_SCHEMA)?;
+    if schema_objects(conn)? != schema_objects(&canonical)? {
+        return Err(LedgerError::UnknownSchema);
+    }
+    integrity(conn)
+}
+
+fn open_existing(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(Duration::from_secs(3))?;
+    conn.pragma_update(None,"foreign_keys",true)?;
+    Ok(conn)
+}
+
+fn backup_to(source: &Connection, path: &Path) -> Result<()> {
+    // Exclusively reserve a new file: no overwrite, including symlink targets.
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists { LedgerError::BackupExists } else { LedgerError::BackupFailed }
+    })?;
+    drop(file);
+    // Destination must be an explicitly chosen path in a caller-controlled private directory.
+    let mut destination = open_existing(path)?;
+    {
+        let backup = Backup::new(source,&mut destination)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if std::time::Instant::now() >= deadline { return Err(LedgerError::BackupFailed); }
+            match backup.step(128)? {
+                StepResult::Done => break,
+                StepResult::More => {},
+                StepResult::Busy | StepResult::Locked => std::thread::sleep(Duration::from_millis(10)),
+                _ => return Err(LedgerError::BackupFailed),
+            }
+        }
+    }
+    destination.pragma_update(None,"journal_mode","DELETE")?;
+    destination.pragma_update(None,"synchronous","FULL")?;
+    integrity(&destination)?;
+    if schema(source)? != schema(&destination)? || schema_objects(source)? != schema_objects(&destination)? {
+        return Err(LedgerError::Integrity);
+    }
+    drop(destination);
+    let reopened = Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    integrity(&reopened)?;
+    if schema(source)? != schema(&reopened)? { return Err(LedgerError::Integrity); }
+    Ok(())
+}
+
 pub struct Ledger {
     conn: Connection,
 }
@@ -64,6 +176,31 @@ impl Ledger {
     /// No default path or automatic import/overwrite.
     pub fn open(path: &Path) -> Result<Self> {
         Self::initialize(Connection::open(path)?)
+    }
+
+    /// Explicit v1 migration. Hold a writer reservation while a second connection
+    /// backs up the last committed source, so no write can slip between backup
+    /// and migration. Never overwrite a backup. Failure leaves source rolled back.
+    pub fn migrate_v1(path: &Path, backup: &Path) -> Result<Self> {
+        let mut conn = open_existing(path)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        validate_legacy(&tx)?;
+        let reader = Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        reader.busy_timeout(Duration::from_secs(3))?;
+        validate_legacy(&reader)?;
+        backup_to(&reader,backup)?;
+        drop(reader);
+        tx.execute_batch(UPGRADE_SCHEMA)?;
+        integrity(&tx)?;
+        tx.commit()?;
+        Self::initialize(conn)
+    }
+
+    /// Verified online copy of the current ledger, including committed WAL data.
+    /// A failed copy is not a valid backup and may leave a partial destination.
+    pub fn backup(&self, destination: &Path) -> Result<()> {
+        integrity(&self.conn)?;
+        backup_to(&self.conn,destination)
     }
 
     pub fn in_memory() -> Result<Self> {
@@ -90,29 +227,8 @@ impl Ledger {
                 if objects != 0 {
                     return Err(LedgerError::UnknownSchema);
                 }
-                tx.execute_batch("
-                    CREATE TABLE upstream(host TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(host,id));
-                    CREATE TABLE alias(host TEXT NOT NULL, upstream_id TEXT NOT NULL, path TEXT NOT NULL,
-                        PRIMARY KEY(host,upstream_id,path), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));
-                    CREATE TABLE workspace(host TEXT NOT NULL, id TEXT NOT NULL, upstream_host TEXT NOT NULL,
-                        upstream_id TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
-                        PRIMARY KEY(host,id), FOREIGN KEY(upstream_host,upstream_id) REFERENCES upstream(host,id));
-                    CREATE TABLE recipe(host TEXT NOT NULL, upstream_id TEXT NOT NULL, name TEXT NOT NULL,
-                        revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL,
-                        PRIMARY KEY(host,upstream_id,name,revision), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));
-                    CREATE TABLE contribution(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,
-                        project TEXT NOT NULL, workspace_host TEXT, workspace_id TEXT,
-                        PRIMARY KEY(host,upstream_id,pr),
-                        FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id),
-                        FOREIGN KEY(workspace_host,workspace_id) REFERENCES workspace(host,id),
-                        CHECK((workspace_host IS NULL) = (workspace_id IS NULL)));
-                    CREATE TABLE contribution_event(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,
-                        event_id TEXT NOT NULL, kind TEXT NOT NULL, head TEXT, observed_at INTEGER NOT NULL,
-                        PRIMARY KEY(host,upstream_id,pr,event_id),
-                        FOREIGN KEY(host,upstream_id,pr) REFERENCES contribution(host,upstream_id,pr));
-                    PRAGMA application_id=1381256276;
-                    PRAGMA user_version=2;
-                ")?;
+                tx.execute_batch(LEGACY_SCHEMA)?;
+                tx.execute_batch(UPGRADE_SCHEMA)?;
             }
             (1, 0) => return Err(LedgerError::MigrationRequired),
             (2, 1381256276) => {}
@@ -450,6 +566,68 @@ mod tests {
             db.record_event(&upstream, 1, &conflicting),
             Err(LedgerError::Conflict)
         );
+    }
+
+
+    fn legacy(path: &Path) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(LEGACY_SCHEMA).unwrap();
+        conn.execute_batch("PRAGMA user_version=1; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            INSERT INTO upstream VALUES ('github.com','1','fixture/old');
+            INSERT INTO alias VALUES ('github.com','1','fixture/old');
+            INSERT INTO workspace VALUES ('github.com','2','github.com','1',1);
+            INSERT INTO recipe VALUES ('github.com','1','manifest',1,'wal-evidence');").unwrap();
+        conn
+    }
+
+    #[test]
+    fn migration_preserves_committed_wal_and_old_schema_backup() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("legacy.db");
+        let backup = root.path().join("backup.db");
+        let writer = legacy(&source);
+        let mut db = Ledger::migrate_v1(&source,&backup).unwrap();
+        assert_eq!(schema(&db.conn).unwrap(),(2,1381256276));
+        assert_eq!(db.recipe(&id(1),"manifest",1).unwrap().as_deref(),Some("wal-evidence"));
+        assert_eq!(db.attach_workspace(&id(2),&id(1)),Err(LedgerError::Conflict));
+        db.record_contribution(&id(1),1,&id(100),Some(&id(2))).unwrap();
+        let old = Connection::open_with_flags(&backup,OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        validate_legacy(&old).unwrap();
+        let body: String = old.query_row("SELECT body FROM recipe",[],|r|r.get(0)).unwrap();
+        assert_eq!(body,"wal-evidence");
+        drop(writer);
+    }
+
+    #[test]
+    fn failed_backup_or_foreign_schema_cannot_migrate() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("legacy.db");
+        let backup = root.path().join("existing.db");
+        let conn = legacy(&source);
+        std::fs::write(&backup,b"do not overwrite").unwrap();
+        assert!(matches!(Ledger::migrate_v1(&source,&backup),Err(LedgerError::BackupExists)));
+        assert_eq!(std::fs::read(&backup).unwrap(),b"do not overwrite");
+        assert_eq!(schema(&conn).unwrap(),(1,0));
+        conn.execute_batch("CREATE TABLE unexpected(id INT)").unwrap();
+        let new = root.path().join("new.db");
+        assert!(matches!(Ledger::migrate_v1(&source,&new),Err(LedgerError::UnknownSchema)));
+        assert!(!new.exists());
+        assert_eq!(schema(&conn).unwrap(),(1,0));
+    }
+
+    #[test]
+    fn current_backup_reopens_and_preserves_contribution_history() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("ledger.db");
+        let backup = root.path().join("backup.db");
+        let mut db = Ledger::open(&source).unwrap();
+        db.observe_upstream(&id(1),"fixture/repo").unwrap();
+        db.record_contribution(&id(1),1,&id(9),None).unwrap();
+        db.record_event(&id(1),1,&ContributionEvent{event_id:"e1".into(),kind:EventKind::Merged,head:None,observed_at:1}).unwrap();
+        db.backup(&backup).unwrap();
+        let copy = Ledger::open(&backup).unwrap();
+        assert_eq!(copy.contribution_event_count(&id(1),1).unwrap(),1);
+        assert_eq!(db.backup(&backup),Err(LedgerError::BackupExists));
     }
 
     #[test]

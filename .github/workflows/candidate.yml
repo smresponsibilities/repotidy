@@ -1,4 +1,5 @@
 name: CI-only candidate validation
+# Batch: ledger backup and migration
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
