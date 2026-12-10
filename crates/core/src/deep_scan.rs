@@ -3,7 +3,8 @@
 
 use crate::github::Github;
 use crate::inventory::{valid_path, Failure, RepoId};
-use reqwest::header::LINK;
+use reqwest::header::{HeaderMap, LINK};
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,9 +90,9 @@ struct IdRow {
     id: u64,
 }
 #[derive(Deserialize)]
-struct WorkflowRows {
+struct WorkflowRows<T> {
     total_count: usize,
-    workflows: Vec<IdRow>,
+    workflows: Vec<T>,
 }
 #[derive(Deserialize)]
 struct Head {
@@ -127,25 +128,87 @@ impl Github {
         Ok(value)
     }
 
-    // Fixed next page is never followed without a separate coverage implementation.
-    // Retain accepted rows even if a Link or full page makes coverage partial.
-    fn deep_page<T: serde::de::DeserializeOwned>(
-        &self,
-        path: &str,
-    ) -> Result<(Vec<T>, bool), Failure> {
+    fn deep_url(&self, path: &str, page: usize) -> Result<Url, Failure> {
         let mut url = self.endpoint(path)?;
-        url.query_pairs_mut()
-            .append_pair("per_page", "100")
-            .append_pair("page", "1");
+        url.query_pairs_mut().append_pair("per_page", "100").append_pair("page", &page.to_string());
         if path.ends_with("/pulls") {
             url.query_pairs_mut().append_pair("state", "open");
         }
-        let (rows, headers): (Vec<T>, _) = self.get(url)?;
-        if rows.len() > 100 {
-            return Err(Failure::Malformed);
+        Ok(url)
+    }
+
+    // Never follow a server-provided URL; verify its fixed next-page identity,
+    // including GitHub's numeric repository alias, and reconstruct locally.
+    fn deep_next(&self, path: &str, repository_id: u64, page: usize, count: usize, headers: &HeaderMap) -> Result<bool, Failure> {
+        let canonical = self.deep_url(path, page + 1)?;
+        let suffix = path.splitn(4, '/').nth(3).ok_or(Failure::InvalidPath)?;
+        let alias = format!("/repositories/{repository_id}/{suffix}");
+        let expected: BTreeMap<_,_> = canonical.query_pairs().collect();
+        let mut next = false;
+        for header in headers.get_all(LINK) {
+            let raw = header.to_str().map_err(|_| Failure::Malformed)?;
+            for item in raw.split(',') {
+                let (target, params) = item.trim().split_once('>').ok_or(Failure::Malformed)?;
+                let target = target.strip_prefix('<').ok_or(Failure::Malformed)?;
+                let mut relation = None;
+                for param in params.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+                    let (key,value) = param.split_once('=').ok_or(Failure::Malformed)?;
+                    if key == "rel" && relation.replace(value.trim_matches('"')).is_some() {
+                        return Err(Failure::Malformed);
+                    }
+                }
+                if !relation.ok_or(Failure::Malformed)?.split_ascii_whitespace().any(|r| r=="next") {
+                    continue;
+                }
+                let url = Url::parse(target).map_err(|_| Failure::Malformed)?;
+                if url.origin()!=canonical.origin() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+                    return Err(Failure::WrongHost);
+                }
+                if url.path()!=canonical.path() && url.path()!=alias {
+                    return Err(Failure::MissingCursor);
+                }
+                let actual:BTreeMap<_,_> = url.query_pairs().collect();
+                if next || actual!=expected || url.query_pairs().count()!=expected.len() {
+                    return Err(Failure::MissingCursor);
+                }
+                next=true;
+            }
         }
-        let partial = rows.len() == 100 || headers.contains_key(LINK);
-        Ok((rows, partial))
+        Ok(next || count==100)
+    }
+
+    fn deep_pages<T: serde::de::DeserializeOwned>(&self, path:&str, repository_id:u64) -> (Vec<T>,Option<Failure>,usize) {
+        let mut result=Vec::new();
+        let mut requests=0;
+        let mut total=None;
+        let counted=path.ends_with("/actions/workflows");
+        for page in 1..=10 {
+            let url=match self.deep_url(path,page){Ok(url)=>url,Err(e)=>return (result,Some(e),requests)};
+            requests+=1;
+            let fetched=if counted {
+                self.get::<WorkflowRows<T>>(url).map(|(rows,headers)|(rows.workflows,Some(rows.total_count),headers))
+            } else {
+                self.get::<Vec<T>>(url).map(|(rows,headers)|(rows,None,headers))
+            };
+            let (rows,reported,headers)=match fetched{Ok(value)=>value,Err(e)=>return (result,Some(e),requests)};
+            let count=rows.len();
+            if count>100{return (result,Some(Failure::Malformed),requests);}
+            result.extend(rows);
+            if let Some(reported)=reported {
+                if total.is_some_and(|old|old!=reported) || result.len()>reported {
+                    return (result,Some(Failure::EvidenceChanged),requests);
+                }
+                total=Some(reported);
+            }
+            let next=match self.deep_next(path,repository_id,page,count,&headers){Ok(next)=>next,Err(e)=>return (result,Some(e),requests)};
+            if !next {
+                if total.is_some_and(|n|n!=result.len()) {
+                    return (result,Some(Failure::MissingCursor),requests);
+                }
+                return (result,None,requests);
+            }
+        }
+        (result,Some(Failure::PageBudget),requests)
     }
 
     pub fn deep_observation(&self, target: &RepoId, path: &str) -> DeepObservation {
@@ -186,9 +249,9 @@ impl Github {
         out.pages_enabled = Some(repo.has_pages);
         let prefix = format!("repos/{path}");
         for (family, suffix) in [(Family::Branches, "branches"), (Family::Tags, "tags")] {
-            out.requests += 1;
-            match self.deep_page::<RefRow>(&format!("{prefix}/{suffix}")) {
-                Ok((rows, partial)) => {
+            let (rows,error,requests)=self.deep_pages::<RefRow>(&format!("{prefix}/{suffix}"),repo.id);
+            out.requests+=requests;
+            {
                     let mut seen = BTreeSet::new();
                     let result = if family == Family::Branches {
                         &mut out.branches
@@ -209,13 +272,7 @@ impl Github {
                         });
                     }
                     result.sort_by(|a, b| a.name.cmp(&b.name));
-                    if partial {
-                        out.errors.entry(family).or_insert(Failure::PageBudget);
-                    }
-                }
-                Err(e) => {
-                    out.errors.insert(family, e);
-                }
+                    if let Some(error)=error {out.errors.entry(family).or_insert(error);}
             }
         }
         for (family, suffix) in [
@@ -223,9 +280,9 @@ impl Github {
             (Family::ChildForks, "forks"),
             (Family::Deployments, "deployments"),
         ] {
-            out.requests += 1;
-            match self.deep_page::<IdRow>(&format!("{prefix}/{suffix}")) {
-                Ok((rows, partial)) => {
+            let (rows,error,requests)=self.deep_pages::<IdRow>(&format!("{prefix}/{suffix}"),repo.id);
+            out.requests+=requests;
+            {
                     let mut ids = BTreeSet::new();
                     for row in rows {
                         if row.id == 0 || !ids.insert(row.id) {
@@ -240,47 +297,17 @@ impl Github {
                         &mut out.deployment_ids
                     };
                     result.extend(ids);
-                    if partial {
-                        out.errors.entry(family).or_insert(Failure::PageBudget);
-                    }
-                }
-                Err(e) => {
-                    out.errors.insert(family, e);
-                }
+                    if let Some(error)=error {out.errors.entry(family).or_insert(error);}
             }
         }
-        out.requests += 1;
-        let workflows = (|| {
-            let mut url = self.endpoint(&format!("{prefix}/actions/workflows"))?;
-            url.query_pairs_mut().append_pair("per_page", "100");
-            self.get::<WorkflowRows>(url)
-        })();
-        match workflows {
-            Ok((rows, headers)) => {
-                let mut ids = BTreeSet::new();
-                if rows.workflows.len() > 100 {
-                    out.errors.insert(Family::Workflows, Failure::Malformed);
-                } else {
-                    for row in rows.workflows {
-                        if row.id == 0 || !ids.insert(row.id) {
-                            out.errors.insert(Family::Workflows, Failure::Malformed);
-                        }
-                    }
-                    if rows.total_count != ids.len()
-                        || ids.len() == 100
-                        || headers.contains_key(LINK)
-                    {
-                        out.errors
-                            .entry(Family::Workflows)
-                            .or_insert(Failure::PageBudget);
-                    }
-                    out.workflow_ids.extend(ids);
-                }
-            }
-            Err(e) => {
-                out.errors.insert(Family::Workflows, e);
-            }
+        let (rows,error,requests)=self.deep_pages::<IdRow>(&format!("{prefix}/actions/workflows"),repo.id);
+        out.requests+=requests;
+        let mut ids=BTreeSet::new();
+        for row in rows {
+            if row.id==0 || !ids.insert(row.id){out.errors.insert(Family::Workflows,Failure::Malformed);}
         }
+        out.workflow_ids.extend(ids);
+        if let Some(error)=error{out.errors.entry(Family::Workflows).or_insert(error);}
         let mut bases = vec![(
             Family::OwnPulls,
             Identity {
@@ -324,9 +351,9 @@ impl Github {
                     }
                 }
             }
-            out.requests += 1;
-            match self.deep_page::<PullRow>(&format!("repos/{}/pulls", base.full_name)) {
-                Ok((rows, partial)) => {
+            let (rows,error,requests)=self.deep_pages::<PullRow>(&format!("repos/{}/pulls",base.full_name),base.id);
+            out.requests+=requests;
+            {
                     let mut numbers = BTreeSet::new();
                     for row in rows {
                         if row.number == 0
@@ -353,13 +380,7 @@ impl Github {
                             }
                         }
                     }
-                    if partial {
-                        out.errors.entry(family).or_insert(Failure::PageBudget);
-                    }
-                }
-                Err(e) => {
-                    out.errors.insert(family, e);
-                }
+                    if let Some(error)=error {out.errors.entry(family).or_insert(error);}
             }
         }
         out.requests += 1;

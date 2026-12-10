@@ -779,7 +779,7 @@ mod tests {
             client.deep_observation(&RepoId::new("github.com", 7).unwrap(), "fixture/fork");
         assert_eq!(
             result.errors.get(&Family::Branches),
-            Some(&Failure::PageBudget)
+            Some(&Failure::WrongHost)
         );
         assert_eq!(result.branches.len(), 1);
         assert_eq!(result.open_pulls.len(), 1);
@@ -841,6 +841,41 @@ mod tests {
         );
         assert!(!result.identity_revalidated && !result.absence_proven);
         assert_eq!(m.handle.join().unwrap().len(), 10);
+    }
+
+
+    #[test]
+    fn deep_pagination_follows_verified_numeric_alias_and_keeps_page_one_on_failure() {
+        use crate::deep_scan::Family;
+        let repo=deep_repo_fixture(7,"fixture/project",false);
+        let mut first=deep_json(serde_json::json!([{"name":"main","commit":{"sha":"a".repeat(40)}}]));
+        first.1="Link: <{origin}/repositories/7/branches?per_page=100&page=2>; rel=\"next\"\r\n".into();
+        let m=mock(vec![pr_actor(),repo.clone(),first,(429,String::new(),String::new()),deep_empty(),deep_empty(),deep_empty(),deep_empty(),deep_workflows(),deep_empty(),repo]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project");
+        assert_eq!(result.branches.len(),1);
+        assert_eq!(result.errors.get(&Family::Branches),Some(&Failure::RateLimited));
+        assert_eq!(result.requests,10);
+        let trace=m.handle.join().unwrap();
+        assert!(trace[3].contains("/repos/fixture/project/branches?per_page=100&page=2"));
+        assert!(!trace.iter().any(|line|line.contains("/repositories/7/branches")));
+    }
+
+    #[test]
+    fn deep_pagination_retains_later_refs_and_detects_duplicate_rows() {
+        use crate::deep_scan::Family;
+        let repo=deep_repo_fixture(7,"fixture/project",false);
+        let mut first=deep_json(serde_json::json!([{"name":"main","commit":{"sha":"a".repeat(40)}}]));
+        first.1="Link: <{origin}/repos/fixture/project/branches?page=2&per_page=100>; rel=\"next\"\r\n".into();
+        let second=deep_json(serde_json::json!([
+            {"name":"main","commit":{"sha":"a".repeat(40)}},{"name":"later","commit":{"sha":"b".repeat(40)}}]));
+        let m=mock(vec![pr_actor(),repo.clone(),first,second,deep_empty(),deep_empty(),deep_empty(),deep_empty(),deep_workflows(),deep_empty(),repo]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project");
+        assert_eq!(result.branches.len(),2);
+        assert_eq!(result.errors.get(&Family::Branches),Some(&Failure::Malformed));
+        assert!(!result.absence_proven);
+        assert_eq!(m.handle.join().unwrap().len(),11);
     }
 
     fn actor() -> (u16, String, String) {

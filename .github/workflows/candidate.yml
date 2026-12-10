@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: remote observations, plan digest and measured synthetic scale
+# Batch: bounded remote pagination
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

@@ -139,3 +139,7 @@ RT_SCALE {"size":1000,"requests":10,"scan_us":3868,"retention_us":329055,"prelim
 ```
 
 Remote observation only first page per family, full page/Link partial; no global coverage, no proof of deletion safety. Retention digest is not approval. No real account scans or mutation.
+
+## Bounded remote pagination (#8)
+
+Replaced first-page-only remote dependency enumeration with up to ten pages per family including workflows. Validate next Link origin, canonical path or verified numeric repository alias, exact query and page; reconstruct request rather than following server URL. Full page without Link probes next page. Preserve accepted rows on errors, reject duplicates across pages, detect changed workflow totals; never infer network-wide absence. Tests cover alias, later-page rate limit, duplicates and later-page refs. No global wall-clock budget or wider fork-network traversal yet. Candidate pending.
