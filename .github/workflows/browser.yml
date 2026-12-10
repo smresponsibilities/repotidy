@@ -1,0 +1,28 @@
+name: Browser report CI
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: cargo build --release --locked
+      - name: Install pinned browser runner
+        run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium firefox webkit
+      - name: Verify real offline report in browser
+        run: python ci/browser.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: browser-report-screenshots
+          path: browser-evidence/
+          if-no-files-found: error

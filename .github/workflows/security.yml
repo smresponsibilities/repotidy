@@ -1,0 +1,40 @@
+name: Dependency security and license checks
+# Full CI validation includes the application dependency graph.
+on:
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.sha }}-${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - name: Retrieve and verify exact cargo-deny binary
+        run: |
+          mkdir -p evidence /tmp/repotidy-deny
+          curl --fail --silent --show-error --location https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-unknown-linux-musl.tar.gz -o /tmp/repotidy-deny/tool.tar.gz
+          echo '9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf  /tmp/repotidy-deny/tool.tar.gz' | sha256sum --check
+          tar -xzf /tmp/repotidy-deny/tool.tar.gz -C /tmp/repotidy-deny --strip-components=1
+          /tmp/repotidy-deny/cargo-deny --version | tee evidence/tool.txt
+      - name: Run current advisory and license policies
+        run: |
+          set -o pipefail
+          git rev-parse HEAD > evidence/commit.txt
+          sha256sum Cargo.lock > evidence/lock.sha256
+          /tmp/repotidy-deny/cargo-deny --locked --format json check advisories licenses sources 2>&1 | tee evidence/deny.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: dependency-security
+          path: evidence/
+          if-no-files-found: error

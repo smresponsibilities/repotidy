@@ -1,0 +1,7 @@
+# Fork lifecycle
+
+Independent axes: workspace present/archived/transferred/missing/deleted/recreated; contribution planned/open/closed-unmerged/merged/reopened; knowledge verified/stale/inaccessible/forgotten; obligation active/dormant/closed. Link by stable IDs, not path. A missing workspace is not evidence of deletion. A new fork is a new ID, with historical lineage.
+
+Retention decision checks all refs and all linked PRs, not just author's open PR or default branch. Enumerate parent/source and child forks, same head repository across accounts and bases; compare reachable history against upstream refs. For squash/rebase use authoritative merged PR head SHA and patch equivalence (git patch-id stable, diff/tree checks); verify later commits separately. Patch-ID similarity alone insufficient for binary/mode/rename/conflict differences; ambiguous manual review. Closed-unmerged protects until explicit disposition and verified backup. A merged PR can have later unmerged commits. Preserve tags, release assets, LFS, notes, submodules and branch refs where relevant. Recreate only after refreshing upstream rules, network permissions and dedupe. Do not reuse old path if it destroys important transfer redirects.
+
+Plan sequence: scan -> classify -> persist knowledge -> inventory local/external dependencies -> backup -> independent restore rehearsal -> show losses -> approval bound to plan -> fresh preflight -> mutation -> reconcile -> tombstone workspace only. On uncertain response stop and query current state, never blind retry.

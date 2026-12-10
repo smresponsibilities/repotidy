@@ -1,0 +1,228 @@
+use std::process::Command;
+
+fn invoke(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(args)
+        .output()
+        .expect("launch CLI")
+}
+
+#[test]
+fn version_and_help() {
+    let version = invoke(&["--version"]);
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        concat!("repotidy ", env!("CARGO_PKG_VERSION"))
+    );
+    let help = invoke(&["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8(help.stdout).unwrap().contains("doctor"));
+}
+
+#[test]
+fn partial_demo_never_authorizes() {
+    let output = invoke(&["demo", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let json = String::from_utf8(output.stdout).unwrap();
+    assert!(json.contains(r#""review_eligible":false"#));
+    assert!(json.contains(r#""remote_mutation":false"#));
+}
+
+#[test]
+fn invalid_command_does_not_echo_input() {
+    let output = invoke(&["delete", "SYNTHETIC_SECRET"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("SYNTHETIC_SECRET"));
+}
+
+#[test]
+fn doctor_is_explicitly_partial() {
+    let output = invoke(&["doctor", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains(r#""completeness":"partial"#));
+}
+
+#[test]
+fn live_scan_is_blocked_in_ci_without_reading_credentials() {
+    let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["scan", "--token-stdin", "--json"])
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let json = String::from_utf8(output.stdout).unwrap();
+    assert!(json.contains(r#""scope":null"#));
+    assert!(json.contains(r#""remote_mutation":false"#));
+}
+
+#[test]
+fn history_missing_database_is_not_created() {
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-missing-history-{}.db",
+        std::process::id()
+    ));
+    assert!(!path.exists());
+    let result = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["history", "--db"])
+        .arg(&path)
+        .args(["--actor", "1", "--selection", "1", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(5));
+    assert!(!path.exists());
+}
+
+#[test]
+fn ci_scan_refuses_before_creating_snapshot_database() {
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-blocked-snapshot-{}.db",
+        std::process::id()
+    ));
+    assert!(!path.exists());
+    let result = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["scan", "--token-stdin", "--json", "--snapshot-db"])
+        .arg(&path)
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(3));
+    assert!(!path.exists());
+}
+
+#[test]
+fn new_live_commands_are_blocked_in_ci() {
+    for args in [
+        vec!["pulls", "--token-stdin", "--json"],
+        vec![
+            "winget-manifest",
+            "Microsoft.WindowsTerminal",
+            "1.2.3",
+            "--token-stdin",
+            "--json",
+        ],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(3));
+        let json = String::from_utf8(result.stdout).unwrap();
+        assert!(json.contains(r#""remote_mutation":false"#));
+    }
+}
+
+#[test]
+fn invalid_manifest_input_is_rejected_without_echo() {
+    let output = invoke(&[
+        "winget-manifest",
+        "../SYNTHETIC_SECRET",
+        "1",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("SYNTHETIC_SECRET"));
+}
+
+#[test]
+fn deep_and_network_cli_validate_before_reading_credentials() {
+    let exe = env!("CARGO_BIN_EXE_repotidy");
+    for args in [
+        vec!["inspect", "../bad", "1", "--token-stdin", "--json"],
+        vec!["inspect", "owner/repo", "0", "--token-stdin", "--json"],
+        vec![
+            "network",
+            "owner/repo",
+            "1",
+            "21",
+            "--token-stdin",
+            "--json",
+        ],
+    ] {
+        let output = Command::new(exe)
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        assert!(output.stdout.is_empty());
+    }
+    for args in [
+        vec!["inspect", "owner/repo", "7", "--token-stdin", "--json"],
+        vec!["network", "owner/repo", "7", "5", "--token-stdin", "--json"],
+    ] {
+        let output = Command::new(exe)
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        assert!(String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(r#""remote_mutation":false"#));
+    }
+}
+
+#[test]
+fn report_creates_new_file_without_overwriting() {
+    let root = std::env::temp_dir().join(format!("repotidy-report-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("report.html");
+    let exe = env!("CARGO_BIN_EXE_repotidy");
+    let run = || {
+        Command::new(exe)
+            .args(["report", "--demo", "--output"])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run().status.code(), Some(2));
+    let original = std::fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&original).contains("Synthetic demonstration"));
+    assert_eq!(run().status.code(), Some(5));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_credential_cli_is_explicit_and_blocks_real_slots_in_ci() {
+    let exe = env!("CARGO_BIN_EXE_repotidy");
+    for args in [
+        vec![
+            "credential-save",
+            "--actor",
+            "1",
+            "--selection",
+            "1",
+            "--token-stdin",
+        ],
+        vec!["credential-remove", "--actor", "1", "--selection", "1"],
+        vec!["scan", "--credential", "1", "1", "--json"],
+    ] {
+        let output = Command::new(exe)
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+    }
+    assert_eq!(
+        Command::new(exe)
+            .args(["scan", "--credential", "0", "1", "--json"])
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(4)
+    );
+}

@@ -1,0 +1,9 @@
+[package]
+name = "repotidy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+repotidy-core = { path = "../core" }

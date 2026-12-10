@@ -1,0 +1,119 @@
+{
+  "modules": {
+    "attention": [
+      "attention::tests::review_threads_and_waiting",
+      "attention::tests::stale_and_old_head_never_assign_wrong_actor"
+    ],
+    "backup": [
+      "backup::tests::changed_unique_tag_and_failed_restore_are_blocked"
+    ],
+    "backup_crypto": [
+      "backup_crypto::tests::every_byte_tamper_and_truncation_rejected"
+    ],
+    "backup_manifest": [
+      "backup_manifest::tests::partial_capture_keeps_every_missing_component_visible"
+    ],
+    "backup_stream": [
+      "backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure"
+    ],
+    "backup_transaction": [
+      "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
+      "e2e_encrypted_repository_lifecycle"
+    ],
+    "credentials": [
+      "credentials::tests::credential_slots_are_stable_and_separate_accounts_and_selections"
+    ],
+    "db_guard": [
+      "db_guard::tests::fresh_file_is_exclusive_and_read_only_does_not_create"
+    ],
+    "deep_scan": [
+      "github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage",
+      "github::tests::wider_network_detects_other_author_pull_into_sibling_fork"
+    ],
+    "discovery": [
+      "discovery::tests::opt_in_marker_discovery_never_reads_git_file"
+    ],
+    "forge_capture": [
+      "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
+      "github::tests::forge_observation_get_only_and_asset_identity_revalidated"
+    ],
+    "git_capture": [
+      "production_capture_restores_exact_refs_without_claiming_local_file_backup",
+      "encrypted_git_pair_rehearsal_requires_trusted_git"
+    ],
+    "git_evidence": [
+      "git_evidence::tests::malformed_and_truncated_status_never_becomes_clean"
+    ],
+    "github": [
+      "github::tests::transport_refuses_cross_origin_before_sending_credentials",
+      "github::tests::exact_get_trace_and_101_rows",
+      "github::tests::successful_last_quota_response_is_preserved_and_stops_further_requests"
+    ],
+    "inventory": [
+      "inventory_sizes_and_exact_cursor_trace",
+      "scope_switch_and_wrong_host_do_not_mix_observations"
+    ],
+    "ledger": [
+      "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",
+      "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup"
+    ],
+    "lib": [
+      "tests::every_unknown_or_failure_blocks",
+      "tests::exit_codes_are_stable"
+    ],
+    "local_archive": [
+      "local_archive::tests::working_tree_and_git_directory_are_separate",
+      "local_archive::tests::lfs_object_names_must_match_actual_sha256"
+    ],
+    "obligations": [
+      "obligations::tests::only_matching_fresh_install_is_verified",
+      "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission"
+    ],
+    "pull_evidence": [
+      "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
+      "github::tests::evidence_rejects_changed_head_and_truncated_checks",
+      "github::tests::required_head_policy_rechecks_identity_app_and_policy"
+    ],
+    "pulls": [
+      "github::tests::authored_external_pr_survives_deleted_head_repository"
+    ],
+    "report": [
+      "report::tests::report_escapes_untrusted_text_and_discloses_partial_authority"
+    ],
+    "recovery_export": [
+      "recovery_export::tests::recover_backup_without_original_key_store"
+    ],
+    "required_checks": [
+      "required_checks::policy_tests::classic_and_effective_rules_preserve_integration_binding",
+      "required_checks::tests::required_app_exact_head_and_complete_policy_are_conjunctive",
+      "github::tests::policy_get_only_preserves_app_binding_and_permission_failure"
+    ],
+    "retention": [
+      "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale"
+    ],
+    "snapshots": [
+      "snapshots::tests::history_survives_reopen_without_scope_leakage"
+    ],
+    "winget": [
+      "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication"
+    ]
+  },
+  "journeys": {
+    "local_lifecycle": [
+      "e2e_encrypted_repository_lifecycle"
+    ],
+    "cli": [
+      "version_and_help",
+      "live_scan_is_blocked_in_ci_without_reading_credentials",
+      "report_creates_new_file_without_overwriting",
+      "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci"
+    ],
+    "scale": [
+      "synthetic_inventory_and_retention_at_three_scales"
+    ],
+    "safety": [
+      "locked_worktree_and_untracked_bundle_exclusion",
+      "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs"
+    ]
+  }
+}

@@ -1,0 +1,3 @@
+# Contributing
+
+Use stable Rust and cargo fmt --check, cargo clippy --all-targets --all-features -- -D warnings, cargo test --locked once a crate exists. Add fixture-based tests before behavior changes. Network tests are opt-in, with disposable accounts and credentials isolated from developer accounts. Do not execute commands obtained from upstream content. Each PR identifies its ticket, evidence, threat impact, migration impact, and limitations. Use synthetic identities and private fixtures. Dependency additions require a rationale, license and advisories review. Project license is not chosen yet; do not assume a license grant.

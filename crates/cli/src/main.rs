@@ -1,0 +1,360 @@
+#![forbid(unsafe_code)]
+
+use repotidy_core::credentials::{CredentialSlot, NativeStore, SessionToken};
+use repotidy_core::github::Github;
+use repotidy_core::inventory::{failed_scan_json, scan, valid_path, Failure, RepoId, Scope};
+use repotidy_core::snapshots::{Snapshot, SnapshotStore};
+use repotidy_core::{review_eligible, Evidence, Outcome};
+use std::io::IsTerminal;
+use std::path::Path;
+use std::process::ExitCode;
+
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<_> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
+    let outcome = match args.as_slice() {
+        [] | ["--help"] | ["-h"] => {
+            println!("{HELP}");
+            Outcome::Complete
+        }
+        ["--version"] | ["-V"] => {
+            println!("repotidy {}", env!("CARGO_PKG_VERSION"));
+            Outcome::Complete
+        }
+        ["doctor"] => {
+            println!("Read-only foundation: explicit native credential selection supported; store availability not probed; snapshot storage is opt-in.");
+            Outcome::Partial
+        }
+        ["doctor", "--json"] => {
+            println!(
+                r#"{{"schema_version":1,"scope":"local-build","completeness":"partial","os":"{}","arch":"{}","remote_mutation":false,"warnings":["Native credential availability not probed"]}}"#,
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+            Outcome::Partial
+        }
+        ["scan", "--token-stdin", "--json"] => scan_session(None),
+        ["credential-save", "--actor", actor, "--selection", selection, "--token-stdin"] => {
+            save_credential(actor, selection)
+        }
+        ["credential-remove", "--actor", actor, "--selection", selection] => {
+            remove_credential(actor, selection)
+        }
+        ["scan", "--credential", actor, selection, "--json"] => stored_scan(actor, selection),
+        ["pulls", "--token-stdin", "--json"] => pull_session(),
+        ["inspect", path, id, "--token-stdin", "--json"] => dependency_session(path, id, None),
+        ["network", path, id, members, "--token-stdin", "--json"] => {
+            match members.parse::<usize>() {
+                Ok(n) if (1..=20).contains(&n) => dependency_session(path, id, Some(n)),
+                _ => Outcome::Invalid,
+            }
+        }
+        ["winget-manifest", package, version, "--token-stdin", "--json"] => {
+            manifest_session(package, version)
+        }
+        ["scan", "--token-stdin", "--json", "--snapshot-db", path] if !path.is_empty() => {
+            scan_session(Some(Path::new(path)))
+        }
+        ["history", "--db", path, "--actor", actor, "--selection", selection, "--json"]
+            if !path.is_empty() =>
+        {
+            history(Path::new(path), actor, selection)
+        }
+        ["report", "--demo", "--output", path] if !path.is_empty() => {
+            write_report(Path::new(path), &repotidy_core::report::demo(), true)
+        }
+        ["report", "--db", db, "--actor", actor, "--selection", selection, "--output", path]
+            if !db.is_empty() && !path.is_empty() =>
+        {
+            historical_report(Path::new(db), actor, selection, Path::new(path))
+        }
+        ["demo"] | ["demo", "--json"] => {
+            let eligible = review_eligible(&[Evidence::Pass, Evidence::Unknown]);
+            println!(
+                r#"{{"schema_version":1,"scope":"synthetic","completeness":"partial","review_eligible":{eligible},"remote_mutation":false,"warnings":["Missing dependency evidence"]}}"#
+            );
+            Outcome::Partial
+        }
+        _ => {
+            eprintln!("Invalid command. See --help.");
+            Outcome::Invalid
+        }
+    };
+    ExitCode::from(outcome.code())
+}
+
+fn connect_session() -> Result<Github, Outcome> {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() || std::env::var_os("GITHUB_ACTIONS").is_some() {
+        println!("{}", failed_scan_json(Failure::Unauthorized));
+        eprintln!(
+            "Live observations require explicit noninteractive session credentials outside CI."
+        );
+        return Err(Outcome::Blocked);
+    }
+    let token = match SessionToken::from_reader(stdin.lock()) {
+        Ok(token) => token,
+        Err(_) => {
+            println!("{}", failed_scan_json(Failure::Unauthorized));
+            return Err(Outcome::Blocked);
+        }
+    };
+    match Github::connect_token(&token) {
+        Ok(provider) => Ok(provider),
+        Err(failure) => {
+            println!("{}", failed_scan_json(failure));
+            Err(match failure {
+                Failure::Unauthorized | Failure::Forbidden => Outcome::Blocked,
+                _ => Outcome::Operational,
+            })
+        }
+    }
+}
+
+fn pull_session() -> Outcome {
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
+    };
+    let result = provider.authored_pulls(10, 1000);
+    let mut output = result.json();
+    output["request_progress"] = serde_progress(&provider);
+    println!("{output}");
+    if result.complete() {
+        Outcome::Complete
+    } else {
+        Outcome::Partial
+    }
+}
+
+fn manifest_session(package: &str, version: &str) -> Outcome {
+    if !repotidy_core::winget::valid_package_version(package, version) {
+        eprintln!("Invalid package or version.");
+        return Outcome::Invalid;
+    }
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
+    };
+    match provider.winget_manifest(package, version) {
+        Ok(observation) => {
+            let mut output = observation.json();
+            output["request_progress"] = serde_progress(&provider);
+            println!("{output}");
+            // Manifest presence never establishes publication or installation.
+            Outcome::Partial
+        }
+        Err(failure) => {
+            println!("{}", failed_scan_json(failure));
+            Outcome::Partial
+        }
+    }
+}
+
+fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
+    };
+    scan_provider(provider, snapshot_db)
+}
+
+fn scan_provider(mut provider: Github, snapshot_db: Option<&Path>) -> Outcome {
+    let scope = provider.scope();
+    let result = scan(&mut provider, scope, 100);
+    let mut output = result.json();
+    output["request_progress"] = serde_progress(&provider);
+    if let Some(path) = snapshot_db {
+        let observed_at = output["observed_at_unix"].as_u64().unwrap_or(0);
+        let snapshot = Snapshot::from_inventory(&result, observed_at);
+        let stored = SnapshotStore::open(path).and_then(|mut db| db.record(&snapshot));
+        if stored.is_err() {
+            eprintln!("Snapshot storage failed; live result has not been persisted.");
+            output["completeness"] = "partial".into();
+            output["snapshot_storage"] = "failed".into();
+            println!("{output}");
+            return Outcome::Operational;
+        }
+        output["snapshot_storage"] = "recorded".into();
+    }
+    println!("{output}");
+    if result.complete() {
+        Outcome::Complete
+    } else {
+        Outcome::Partial
+    }
+}
+
+fn dependency_session(path: &str, id: &str, members: Option<usize>) -> Outcome {
+    let Some(target) = id
+        .parse::<u64>()
+        .ok()
+        .and_then(|id| RepoId::new("github.com", id))
+    else {
+        return Outcome::Invalid;
+    };
+    if !valid_path(path) {
+        return Outcome::Invalid;
+    }
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
+    };
+    let observation = match members {
+        Some(n) => {
+            repotidy_core::deep_scan::network_json(&provider.network_observation(&target, path, n))
+        }
+        None => repotidy_core::deep_scan::deep_json(&provider.deep_observation(&target, path)),
+    };
+    let mut output = observation;
+    output["request_progress"] = serde_progress(&provider);
+    println!("{output}");
+    Outcome::Partial
+}
+
+fn serde_progress(provider: &Github) -> repotidy_core::github::ProgressJson {
+    provider.request_progress_json()
+}
+
+fn history(path: &Path, actor: &str, selection: &str) -> Outcome {
+    let Ok(actor) = actor.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    let Some(actor) = RepoId::new("github.com", actor) else {
+        return Outcome::Invalid;
+    };
+    let Ok(selection) = selection.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    if selection == 0 {
+        return Outcome::Invalid;
+    }
+    let scope = Scope { actor, selection };
+    match SnapshotStore::open_read_only(path).and_then(|db| db.latest(&scope)) {
+        Ok(Some(snapshot)) => {
+            println!("{}", snapshot.historical_json());
+            // History never satisfies a live completeness gate.
+            Outcome::Partial
+        }
+        Ok(None) => {
+            eprintln!("No historical observation for the selected scope.");
+            Outcome::Partial
+        }
+        Err(_) => {
+            eprintln!("Cannot read selected historical database.");
+            Outcome::Operational
+        }
+    }
+}
+
+fn historical_report(db: &Path, actor: &str, selection: &str, output: &Path) -> Outcome {
+    let Some(actor) = actor
+        .parse::<u64>()
+        .ok()
+        .and_then(|id| RepoId::new("github.com", id))
+    else {
+        return Outcome::Invalid;
+    };
+    let Ok(selection) = selection.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    if selection == 0 {
+        return Outcome::Invalid;
+    }
+    let scope = Scope { actor, selection };
+    match SnapshotStore::open_read_only(db).and_then(|store| store.latest(&scope)) {
+        Ok(Some(snapshot)) => write_report(output, &snapshot, false),
+        Ok(None) => Outcome::Partial,
+        Err(_) => Outcome::Operational,
+    }
+}
+fn write_report(path: &Path, snapshot: &Snapshot, synthetic: bool) -> Outcome {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = options.open(path).and_then(|mut file| {
+        file.write_all(repotidy_core::report::render(snapshot, synthetic).as_bytes())?;
+        file.sync_all()
+    });
+    if result.is_err() {
+        eprintln!("Cannot create new report; existing files are not overwritten.");
+        return Outcome::Operational;
+    }
+    println!("Offline report created; historical or synthetic evidence only.");
+    Outcome::Partial
+}
+
+fn slot(actor: &str, selection: &str) -> Option<CredentialSlot> {
+    CredentialSlot::new(
+        RepoId::new("github.com", actor.parse().ok()?)?,
+        selection.parse().ok()?,
+    )
+}
+fn save_credential(actor: &str, selection: &str) -> Outcome {
+    let Some(slot) = slot(actor, selection) else {
+        return Outcome::Invalid;
+    };
+    let stdin = std::io::stdin();
+    if std::env::var_os("GITHUB_ACTIONS").is_some() || stdin.is_terminal() {
+        return Outcome::Blocked;
+    }
+    let Ok(token) = SessionToken::from_reader(stdin.lock()) else {
+        return Outcome::Blocked;
+    };
+    let Ok(provider) = Github::connect_token(&token) else {
+        return Outcome::Blocked;
+    };
+    if &provider.scope().actor != slot.actor() {
+        return Outcome::Blocked;
+    }
+    match NativeStore::open().and_then(|store| store.save_new(&slot, &token)) {
+        Ok(()) => {
+            println!("Stored credential in explicitly selected native account slot.");
+            Outcome::Complete
+        }
+        Err(_) => {
+            eprintln!("Native store unavailable or slot already exists; no fallback.");
+            Outcome::Blocked
+        }
+    }
+}
+fn remove_credential(actor: &str, selection: &str) -> Outcome {
+    let Some(slot) = slot(actor, selection) else {
+        return Outcome::Invalid;
+    };
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return Outcome::Blocked;
+    }
+    match NativeStore::open().and_then(|store| store.remove(&slot)) {
+        Ok(()) => {
+            println!("Removed selected native credential.");
+            Outcome::Complete
+        }
+        Err(_) => {
+            eprintln!("Selected native credential could not be removed.");
+            Outcome::Blocked
+        }
+    }
+}
+fn stored_scan(actor: &str, selection: &str) -> Outcome {
+    let Some(slot) = slot(actor, selection) else {
+        return Outcome::Invalid;
+    };
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return Outcome::Blocked;
+    }
+    match NativeStore::open() {
+        Ok(store) => match Github::connect_from(&store, &slot) {
+            Ok(provider) => scan_provider(provider, None),
+            Err(_) => Outcome::Blocked,
+        },
+        Err(_) => Outcome::Blocked,
+    }
+}

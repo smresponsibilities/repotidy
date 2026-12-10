@@ -1,0 +1,67 @@
+name: CI-only candidate validation
+# Strict exact-commit dry run; full CI calls this before the expensive matrix.
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
+      - name: Record exact candidate
+        run: |
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/base.txt
+          test "$(cat evidence/base.txt)" = "$GITHUB_SHA"
+      - name: Strict formatting check (never rewrite passing candidate)
+        id: fmt
+        run: cargo fmt --all -- --check
+      - name: Export exact formatter correction for review
+        if: failure() && steps.fmt.outcome == 'failure'
+        run: |
+          cargo fmt --all
+          git diff --binary > evidence/format.patch
+          python ci/export-ci-files.py --source-only
+      - name: Test coverage validator before compiling Rust
+        run: python -m unittest discover -s ci -p test_coverage_contract.py -v
+      - name: Locked dependency metadata
+        run: cargo metadata --locked --format-version 1 > evidence/metadata.json
+      - name: Lint candidate without suppressing warnings
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee evidence/clippy.log
+      - name: Test candidate
+        if: success()
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked -- --nocapture 2>&1 | tee evidence/tests.log
+      - name: Verify feature execution contract
+        run: |
+          PYTHONPATH=ci python -c 'from pathlib import Path; from installed_e2e import require_coverage; require_coverage(Path("evidence/tests.log").read_text(), "linux-candidate", Path("evidence"))'
+      - name: Build and execute installed CLI fixture on Linux
+        run: |
+          cargo build --workspace --release --locked
+          EXPECTED_TARGET=x86_64-unknown-linux-gnu PYTHONPATH=ci python - <<'PY'
+          from pathlib import Path
+          import shutil, tempfile
+          from installed_e2e import installed_cli
+          with tempfile.TemporaryDirectory() as tmp:
+              binary = Path(tmp) / "repotidy"
+              shutil.copy2("target/release/repotidy", binary)
+              installed_cli(binary, "candidate", Path("evidence"))
+          PY
+      - name: Verify source was not changed by validation
+        run: git diff --exit-code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: candidate-validation
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14

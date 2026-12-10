@@ -1,0 +1,201 @@
+//! Explicit bounded read-only forge metadata and release asset observations.
+//! No remote writes, binary downloads, secrets, or claims of full restoration.
+use crate::backup::{verify_artifact, ArtifactDigest};
+use crate::github::Github;
+use crate::inventory::{valid_path, Failure, RepoId};
+use reqwest::header::LINK;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ReleaseAsset {
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    pub digest: Option<String>,
+    pub state: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Release {
+    pub id: u64,
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub body: Option<String>,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Issue {
+    pub id: u64,
+    pub number: u64,
+    pub title: String,
+    pub body: Option<String>,
+    pub state: String,
+    pub pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    id: u64,
+    full_name: String,
+    has_wiki: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ForgeObservation {
+    pub repository_id: u64,
+    pub full_name: String,
+    pub has_wiki: bool,
+    pub releases: Vec<Release>,
+    pub issues_and_pulls: Vec<Issue>,
+    pub observed_at: u64,
+    pub complete_backup: bool,
+    pub omitted: Vec<&'static str>,
+}
+
+impl ReleaseAsset {
+    /// Validate a separately acquired, explicitly selected regular file
+    /// against the provider's declared bytes and SHA-256. Missing digest fails.
+    pub fn verify_file(&self, path: &Path, budget: u64) -> Result<(), Failure> {
+        if self.id == 0 || self.state != "uploaded" || self.size > budget {
+            return Err(Failure::Malformed);
+        }
+        let sha = self
+            .digest
+            .as_deref()
+            .and_then(|s| s.strip_prefix("sha256:"))
+            .ok_or(Failure::Malformed)?;
+        verify_artifact(
+            path,
+            &ArtifactDigest {
+                bytes: self.size,
+                sha256: sha.to_owned(),
+            },
+            budget,
+        )
+        .map_err(|_| Failure::Malformed)
+    }
+}
+
+impl Github {
+    /// One bounded page per family, explicit partial failure on truncation.
+    /// Revalidate stable repository identity; not an atomic remote snapshot.
+    /// Caller explicitly selects the repository and protects returned text.
+    pub fn forge_observation(
+        &self,
+        repo: &RepoId,
+        path: &str,
+    ) -> Result<ForgeObservation, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{path}");
+        let (before, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+        if before.id != repo.provider_id() || !before.full_name.eq_ignore_ascii_case(path) {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut url = self.endpoint(&format!("{prefix}/releases"))?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let (mut releases, headers): (Vec<Release>, _) = self.get(url)?;
+        if headers.contains_key(LINK) || releases.len() >= 100 {
+            return Err(Failure::PageBudget);
+        }
+        let mut seen = BTreeSet::new();
+        let mut assets_seen = BTreeSet::new();
+        for release in &mut releases {
+            if release.id == 0 || !seen.insert(release.id) || release.tag_name.is_empty() {
+                return Err(Failure::Malformed);
+            }
+            let mut url = self.endpoint(&format!("{prefix}/releases/{}/assets", release.id))?;
+            url.query_pairs_mut().append_pair("per_page", "100");
+            let (assets, headers): (Vec<ReleaseAsset>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || assets.len() >= 100 {
+                return Err(Failure::PageBudget);
+            }
+            for asset in &assets {
+                if asset.id == 0 || !assets_seen.insert(asset.id) || asset.name.is_empty() {
+                    return Err(Failure::Malformed);
+                }
+            }
+            release.assets = assets;
+        }
+        let mut url = self.endpoint(&format!("{prefix}/issues"))?;
+        url.query_pairs_mut()
+            .append_pair("state", "all")
+            .append_pair("per_page", "100");
+        let (issues, headers): (Vec<Issue>, _) = self.get(url)?;
+        if headers.contains_key(LINK) || issues.len() >= 100 {
+            return Err(Failure::PageBudget);
+        }
+        seen.clear();
+        let mut numbers = BTreeSet::new();
+        for issue in &issues {
+            if issue.id == 0
+                || issue.number == 0
+                || !seen.insert(issue.id)
+                || !numbers.insert(issue.number)
+            {
+                return Err(Failure::Malformed);
+            }
+        }
+        let (after, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+        if before.id != after.id
+            || before.full_name != after.full_name
+            || before.has_wiki != after.has_wiki
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(ForgeObservation {
+            repository_id: before.id,
+            full_name: before.full_name,
+            has_wiki: before.has_wiki,
+            releases,
+            issues_and_pulls: issues,
+            observed_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            complete_backup: false,
+            omitted: vec![
+                "release asset bytes",
+                "wiki Git objects",
+                "issue comments",
+                "PR reviews and threads",
+                "permissions and settings",
+                "secrets",
+                "actions artifacts",
+                "original forge identities",
+            ],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::hash_artifact;
+
+    #[test]
+    fn release_asset_requires_provider_digest_and_exact_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("asset");
+        std::fs::write(&path, b"fixture").unwrap();
+        let digest = hash_artifact(&path, 100).unwrap();
+        let mut asset = ReleaseAsset {
+            id: 1,
+            name: "fixture".into(),
+            size: digest.bytes,
+            digest: Some(format!("sha256:{}", digest.sha256)),
+            state: "uploaded".into(),
+        };
+        assert_eq!(asset.verify_file(&path, 100), Ok(()));
+        std::fs::write(&path, b"tampered").unwrap();
+        assert!(asset.verify_file(&path, 100).is_err());
+        std::fs::write(&path, b"fixture").unwrap();
+        asset.digest = None;
+        assert!(asset.verify_file(&path, 100).is_err());
+    }
+}

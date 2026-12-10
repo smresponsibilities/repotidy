@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "bundle_excludes_untracked": true,
+    "foreign_key_blocks_parent_delete": true,
+    "later_commit_changes_tree": true,
+    "locked_worktree_visible": true,
+    "online_backup_includes_wal_commit": true,
+    "patch_id_whitespace_collision": true,
+    "recipe_survives_tombstone": true,
+    "restored_refs_match": true,
+    "snapshot_integrity": true,
+    "squash_equal_tree": true,
+    "squash_not_ancestor": true,
+    "transactional_schema_rollback": true,
+    "untracked_visible": true,
+    "workspace_ids_distinct": true
+  },
+  "git": "git version 2.47.3",
+  "script_sha256": "6ce9fc123e264ccce1c7e6cb5717da8e4280df84130ca2d490ad476ab2006dc4",
+  "sqlite": "3.46.1"
+}

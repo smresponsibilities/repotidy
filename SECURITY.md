@@ -1,0 +1,3 @@
+# Security
+
+Report suspected vulnerabilities privately to the repository owner; avoid public disclosure of credentials or affected private repository identities. A dedicated private reporting channel should be configured before release. Scope includes deletion/transfer authorization, privacy leaks, malicious Git config, archive traversal, prompt injection and data integrity. No token in config, logs, URLs, backups or CLI arguments. Read-only provider and separate mutation capability. Fail closed on incomplete evidence, unknown dependencies and stale approvals. See docs/THREAT_MODEL.md and docs/BACKUP_AND_RECOVERY.md. No production security claims before independent tests.

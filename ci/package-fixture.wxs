@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RepoTidy CI Fixture" Language="1033" Version="0.1.0" Manufacturer="RepoTidy CI" UpgradeCode="A5C847BC-116D-4EF3-8DB5-35A1904A4E12">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="RepoTidy CI Fixture">
+          <Component Id="CliBinary" Guid="BB727169-4AA1-44A3-8B64-061AB37C2E80" Win64="yes">
+            <File Id="RepoTidyExe" Source="$(var.BinaryPath)" KeyPath="yes" Name="repotidy.exe" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="MainFeature" Title="RepoTidy CLI" Level="1"><ComponentRef Id="CliBinary" /></Feature>
+  </Product>
+</Wix>

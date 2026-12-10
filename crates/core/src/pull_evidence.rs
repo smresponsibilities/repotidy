@@ -1,0 +1,420 @@
+//! Bounded exact-head evidence. REST cannot establish resolved-thread or required-check coverage.
+
+use crate::attention::{Actor, Check, Observation, Review};
+use crate::github::Github;
+use crate::inventory::{valid_path, Failure};
+use crate::pulls::PrObservation;
+use crate::required_checks::{reconcile, CheckRow, PolicyObservation};
+use crate::Evidence;
+use reqwest::header::LINK;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug)]
+pub struct PullEvidence {
+    pub check: Observation<Check>,
+    pub review: Observation<Review>,
+    pub observed_checks: usize,
+    pub observed_reviews: usize,
+    pub required_checks_known: bool,
+    pub resolved_threads_known: bool,
+    pub head_revalidated: bool,
+}
+
+#[derive(Deserialize)]
+struct CheckBatch {
+    total_count: usize,
+    check_runs: Vec<CheckRun>,
+}
+#[derive(Deserialize)]
+struct CheckRun {
+    id: u64,
+    head_sha: String,
+    status: String,
+    conclusion: Option<String>,
+    name: Option<String>,
+    app: Option<CheckApp>,
+}
+#[derive(Deserialize)]
+struct CheckApp {
+    id: u64,
+}
+#[derive(Deserialize)]
+struct StatusBatch {
+    sha: String,
+    total_count: usize,
+    statuses: Vec<Status>,
+}
+#[derive(Deserialize)]
+struct Status {
+    id: u64,
+    context: String,
+    state: String,
+}
+#[derive(Deserialize)]
+struct Reviewer {
+    id: u64,
+}
+#[derive(Deserialize)]
+struct ReviewRow {
+    id: u64,
+    user: Option<Reviewer>,
+    state: String,
+    commit_id: Option<String>,
+    author_association: String,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+fn sha_valid(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Github {
+    /// Uses only fixed GET endpoints and a single bounded page per evidence family.
+    /// Any truncation, identity change or missing evidence is never a pass.
+    pub fn exact_head_evidence(&self, pr: &PrObservation) -> Result<PullEvidence, Failure> {
+        if pr.author != self.scope().actor
+            || pr.upstream.host() != "github.com"
+            || pr.number == 0
+            || !valid_path(&pr.upstream_path)
+            || !sha_valid(&pr.head_sha)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{}", pr.upstream_path);
+        let mut url = self.endpoint(&format!("{prefix}/commits/{}/check-runs", pr.head_sha))?;
+        url.query_pairs_mut()
+            .append_pair("filter", "latest")
+            .append_pair("per_page", "100");
+        let (checks, ch): (CheckBatch, _) = self.get(url)?;
+        let mut url = self.endpoint(&format!("{prefix}/commits/{}/status", pr.head_sha))?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let (statuses, sh): (StatusBatch, _) = self.get(url)?;
+        let mut url = self.endpoint(&format!("{prefix}/pulls/{}/reviews", pr.number))?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let (reviews, rh): (Vec<ReviewRow>, _) = self.get(url)?;
+        if ch.contains_key(LINK)
+            || sh.contains_key(LINK)
+            || rh.contains_key(LINK)
+            || checks.total_count != checks.check_runs.len()
+            || statuses.total_count != statuses.statuses.len()
+            || checks.check_runs.len() > 100
+            || statuses.statuses.len() > 100
+            || reviews.len() >= 100
+        {
+            return Err(Failure::PageBudget);
+        }
+        if !statuses.sha.eq_ignore_ascii_case(&pr.head_sha) {
+            return Err(Failure::Malformed);
+        }
+        let mut ids = BTreeSet::new();
+        let mut failed = false;
+        let mut running = false;
+        let mut unknown = false;
+        for check in &checks.check_runs {
+            if check.id == 0
+                || !ids.insert(check.id)
+                || !check.head_sha.eq_ignore_ascii_case(&pr.head_sha)
+            {
+                return Err(Failure::Malformed);
+            }
+            match (check.status.as_str(), check.conclusion.as_deref()) {
+                ("completed", Some("success")) => {}
+                (
+                    "completed",
+                    Some("failure" | "timed_out" | "action_required" | "startup_failure"),
+                ) => failed = true,
+                ("queued" | "in_progress" | "waiting" | "pending" | "requested", None) => {
+                    running = true
+                }
+                _ => unknown = true,
+            }
+        }
+        ids.clear();
+        let mut contexts = BTreeSet::new();
+        for status in &statuses.statuses {
+            if status.id == 0
+                || !ids.insert(status.id)
+                || status.context.is_empty()
+                || !contexts.insert(&status.context)
+            {
+                return Err(Failure::Malformed);
+            }
+            match status.state.as_str() {
+                "success" => {}
+                "failure" | "error" => failed = true,
+                "pending" => running = true,
+                _ => unknown = true,
+            }
+        }
+        // Even all observed green checks do not prove required checks or merge readiness.
+        let check = if failed {
+            Check::Failed(Actor::Unknown)
+        } else if running && !unknown {
+            Check::Running
+        } else {
+            Check::Unknown
+        };
+        let mut latest = BTreeMap::<u64, &ReviewRow>::new();
+        ids.clear();
+        for review in &reviews {
+            if review.id == 0 || !ids.insert(review.id) {
+                return Err(Failure::Malformed);
+            }
+            let Some(user) = &review.user else {
+                continue;
+            };
+            if user.id == 0 {
+                return Err(Failure::Malformed);
+            }
+            if user.id == pr.author.provider_id() {
+                continue;
+            }
+            if !matches!(
+                review.state.as_str(),
+                "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
+            ) {
+                continue;
+            }
+            if latest.get(&user.id).is_none_or(|old| old.id < review.id) {
+                latest.insert(user.id, review);
+            }
+        }
+        let requested = latest.values().any(|review| {
+            review.state == "CHANGES_REQUESTED"
+                && review
+                    .commit_id
+                    .as_deref()
+                    .is_some_and(|head| head.eq_ignore_ascii_case(&pr.head_sha))
+                && matches!(
+                    review.author_association.as_str(),
+                    "OWNER" | "MEMBER" | "COLLABORATOR"
+                )
+        });
+        // No positive approval claim without branch protection and resolved threads.
+        let review = if requested {
+            Review::ChangesRequested
+        } else {
+            Review::Unknown
+        };
+        let after = self.pull_detail(&pr.upstream_path, pr.number, &pr.author)?;
+        if after.upstream != pr.upstream
+            || after.provider_pr_id != pr.provider_pr_id
+            || after.head_sha != pr.head_sha
+            || after.state != pr.state
+            || after.draft != pr.draft
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let observed_at = now();
+        Ok(PullEvidence {
+            check: Observation {
+                value: check,
+                head: pr.head_sha.clone(),
+                observed_at,
+            },
+            review: Observation {
+                value: review,
+                head: pr.head_sha.clone(),
+                observed_at,
+            },
+            observed_checks: checks.check_runs.len() + statuses.statuses.len(),
+            observed_reviews: reviews.len(),
+            required_checks_known: false,
+            resolved_threads_known: false,
+            head_revalidated: true,
+        })
+    }
+}
+
+/// Evidence for the observed PR head only, not merge-commit or merge-queue
+/// readiness. Review threads and permissions are separate unknowns.
+#[derive(Debug)]
+pub struct RequiredHeadEvidence {
+    pub head: String,
+    pub base_sha: String,
+    pub policy: PolicyObservation,
+    pub required_head_checks: Evidence,
+    pub observed_at: u64,
+    pub merge_authorized: bool,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+struct PolicyBinding {
+    id: u64,
+    number: u64,
+    user: BindingUser,
+    state: String,
+    draft: bool,
+    base: BindingBase,
+    head: BindingHead,
+}
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+struct BindingUser {
+    id: u64,
+}
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+struct BindingBase {
+    #[serde(rename = "ref")]
+    branch: String,
+    sha: String,
+    repo: BindingRepo,
+}
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+struct BindingRepo {
+    id: u64,
+    full_name: String,
+}
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+struct BindingHead {
+    sha: String,
+}
+
+impl Github {
+    fn check_policy_binding(&self, pr: &PrObservation) -> Result<PolicyBinding, Failure> {
+        let url = self.endpoint(&format!("repos/{}/pulls/{}", pr.upstream_path, pr.number))?;
+        let (binding, _): (PolicyBinding, _) = self.get(url)?;
+        if binding.id != pr.provider_pr_id
+            || binding.number != pr.number
+            || binding.user.id != pr.author.provider_id()
+            || binding.base.repo.id != pr.upstream.provider_id()
+            || !binding
+                .base
+                .repo
+                .full_name
+                .eq_ignore_ascii_case(&pr.upstream_path)
+            || binding.head.sha != pr.head_sha
+            || binding.state != "open"
+            || binding.draft != pr.draft
+            || !sha_valid(&binding.base.sha)
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(binding)
+    }
+
+    /// Revalidate both PR binding and branch policy before returning evidence.
+    /// No success inference from absent policy, required workflows, skipped
+    /// checks, incomplete pages, foreign application identity, or duplicates.
+    pub fn required_head_evidence(
+        &self,
+        pr: &PrObservation,
+    ) -> Result<RequiredHeadEvidence, Failure> {
+        if pr.author != self.scope().actor
+            || pr.upstream.host() != "github.com"
+            || pr.state != crate::pulls::PrState::Open
+            || pr.provider_pr_id == 0
+            || pr.number == 0
+            || !valid_path(&pr.upstream_path)
+            || !sha_valid(&pr.head_sha)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let before = self.check_policy_binding(pr)?;
+        let policy = self.required_policy(&pr.upstream_path, &before.base.branch)?;
+        let prefix = format!("repos/{}/commits/{}", pr.upstream_path, pr.head_sha);
+        let mut url = self.endpoint(&format!("{prefix}/check-runs"))?;
+        url.query_pairs_mut()
+            .append_pair("filter", "latest")
+            .append_pair("per_page", "100");
+        let (checks, ch): (CheckBatch, _) = self.get(url)?;
+        let mut url = self.endpoint(&format!("{prefix}/status"))?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let (statuses, sh): (StatusBatch, _) = self.get(url)?;
+        if ch.contains_key(LINK)
+            || sh.contains_key(LINK)
+            || checks.total_count != checks.check_runs.len()
+            || statuses.total_count != statuses.statuses.len()
+            || checks.check_runs.len() >= 100
+            || statuses.statuses.len() >= 100
+        {
+            return Err(Failure::PageBudget);
+        }
+        if !statuses.sha.eq_ignore_ascii_case(&pr.head_sha) {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut rows = Vec::new();
+        let mut ids = BTreeSet::new();
+        for check in checks.check_runs {
+            let context = check
+                .name
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+                .ok_or(Failure::Malformed)?;
+            if check.id == 0
+                || !ids.insert(check.id)
+                || !check.head_sha.eq_ignore_ascii_case(&pr.head_sha)
+            {
+                return Err(Failure::Malformed);
+            }
+            let app_id = check.app.map(|app| app.id);
+            if app_id == Some(0) {
+                return Err(Failure::Malformed);
+            }
+            let success = match (check.status.as_str(), check.conclusion.as_deref()) {
+                ("completed", Some("success")) => Evidence::Pass,
+                (
+                    "completed",
+                    Some("failure" | "timed_out" | "action_required" | "startup_failure"),
+                ) => Evidence::Fail,
+                _ => Evidence::Unknown,
+            };
+            rows.push(CheckRow {
+                context,
+                app_id,
+                head: check.head_sha,
+                success,
+            });
+        }
+        ids.clear();
+        for status in statuses.statuses {
+            if status.id == 0
+                || !ids.insert(status.id)
+                || status.context.is_empty()
+                || status.context.len() > 512
+            {
+                return Err(Failure::Malformed);
+            }
+            let success = match status.state.as_str() {
+                "success" => Evidence::Pass,
+                "failure" | "error" => Evidence::Fail,
+                _ => Evidence::Unknown,
+            };
+            rows.push(CheckRow {
+                context: status.context,
+                app_id: None,
+                head: statuses.sha.clone(),
+                success,
+            });
+        }
+        // A matching context from both status and check APIs is ambiguous.
+        // Do not pass an app-bound check when a same-name legacy status exists.
+        let mut result = reconcile(&pr.head_sha, Some(&policy.requirements), &rows, true);
+        if result == Evidence::Pass
+            && (policy.required_workflows_present
+                || policy.requirements.iter().any(|requirement| {
+                    rows.iter()
+                        .filter(|row| row.context == requirement.context)
+                        .count()
+                        != 1
+                }))
+        {
+            result = Evidence::Unknown;
+        }
+        let after_policy = self.required_policy(&pr.upstream_path, &before.base.branch)?;
+        if policy != after_policy || before != self.check_policy_binding(pr)? {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(RequiredHeadEvidence {
+            head: pr.head_sha.clone(),
+            base_sha: before.base.sha,
+            policy,
+            required_head_checks: result,
+            observed_at: now(),
+            merge_authorized: false,
+        })
+    }
+}

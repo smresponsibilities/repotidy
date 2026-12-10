@@ -1,3 +1,13 @@
 # RepoTidy
 
-Repository and contribution lifecycle management. Research and design are in progress; no executable product exists yet.
+Local-first repository and contribution lifecycle management for GitHub. Rust; Windows, macOS, Linux. **Development branch: a read-only Rust CLI and SQLite ledger core are under validation in draft PR #1; no public release is shipped.**
+
+A fork is a replaceable workspace, not the source of truth for contribution knowledge. RepoTidy should answer what requires attention, what must be retained, and how to reconstruct a contribution without retaining every fork.
+
+Start with [product specification](docs/PRODUCT_SPEC.md), [architecture](docs/ARCHITECTURE.md), [safety policy](docs/RETENTION_POLICY.md), [roadmap](ROADMAP.md), and [handoff](docs/HANDOFF.md). No public installation instructions until a signed, runnable release exists. No mandatory cloud or AI. Initial release is read-only against GitHub.
+
+Engineering evidence: [status and CI runs](docs/ENGINEERING_STATUS.md). Implemented development CLI paths include session-only inventory, authored PR discovery, WinGet manifest observation, dependency/network inspection, native credential opt-in, historical snapshots and offline reports. Library-only foundations include retention, ledger, encrypted selected-artifact recovery and exact-head policy observation. No global inventory coverage, automatic deletion, remote mutation or released installer is claimed. CI runs only sanitized synthetic fixtures; live CLI account scans are blocked in CI.
+
+## Maintainer acceptance
+
+Review [draft PR #1](https://github.com/smresponsibilities/repotidy/pull/1) and [full CI](https://github.com/smresponsibilities/repotidy/actions). The exact candidate must pass strict formatting, locked dependencies, lint, tests, feature evidence and an installed CLI journey before native/platform certification. All native and credential targets, browser, security and competitor gates must pass for the same commit. Do not merge on a green Linux-only run, or close roadmap issues solely because their modules have tests. No secrets or live account access needed for CI. Code-signing credentials, license choice and public package publication are separate release decisions, not needed now. See [acceptance](docs/ACCEPTANCE_CRITERIA.md).

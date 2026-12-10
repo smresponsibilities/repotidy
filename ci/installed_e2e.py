@@ -1,0 +1,90 @@
+"""Installed CLI journeys and feature-to-executed-test contract. CI only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+from coverage_contract import evaluate_contract
+
+ROOT = Path(__file__).resolve().parent.parent
+
+def require_coverage(log, target, out):
+    contract = json.loads((ROOT / "ci/feature-contract.json").read_text())
+    modules = {p.stem for p in (ROOT / "crates/core/src").glob("*.rs")}
+    passed, rows = evaluate_contract(contract, modules, log)
+    result = {"commit": os.environ["GITHUB_SHA"], "target": target,
+              "passed_tests": len(passed), "features": rows,
+              "scope": "implemented core/tested CLI; not live authority or remote mutation"}
+    (out / "feature-coverage.json").write_text(json.dumps(result, indent=2))
+    assert all(not row["missing"] for row in rows.values()), result
+
+def installed_cli(binary, name, out):
+    """Run actual installed executable; no live credentials or API traffic."""
+    binary = Path(binary).resolve()
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="repotidy-installed-e2e-") as tmp:
+        root = Path(tmp)
+        secret = "SYNTHETIC_CI_SECRET_NOT_A_REAL_TOKEN"
+        def run(label, args, expected, stdin=""):
+            p = subprocess.run([str(binary), *map(str,args)], cwd=root,
+                               input=stdin, capture_output=True, text=True, timeout=30)
+            rows.append({"case": label, "exit": p.returncode, "expected": expected})
+            assert p.returncode == expected, (label, p.returncode, p.stderr)
+            assert secret not in p.stdout + p.stderr
+            return p.stdout
+        assert run("version", ["--version"], 0).startswith("repotidy ")
+        assert "read-only" in run("help", ["--help"], 0)
+        assert json.loads(run("doctor", ["doctor", "--json"], 2))["remote_mutation"] is False
+        assert json.loads(run("demo", ["demo", "--json"], 2))["review_eligible"] is False
+        db = root / "snapshot.db"
+        conn = sqlite3.connect(db)
+        conn.executescript("""
+                    CREATE TABLE snapshot (
+                        host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
+                        observed_at INTEGER NOT NULL, payload TEXT NOT NULL,
+                        PRIMARY KEY(host, actor, selection, observed_at)
+                    );
+                    PRAGMA application_id=1381255507;
+                    PRAGMA user_version=1;
+                """)
+        payload = {"scope":{"actor":{"host":"github.com","provider_id":1},"selection":2},
+                   "observed_at":123,"pages":1,"failure":None,
+                   "repositories":[{"id":{"host":"github.com","provider_id":4},
+                                    "path":"fixture/historical-repo","fork":False,"archived":False}]}
+        conn.execute("INSERT INTO snapshot VALUES (?,?,?,?,?)", ("github.com","1","2",123,json.dumps(payload)))
+        conn.commit()
+        conn.close()
+        before = hashlib.sha256(db.read_bytes()).hexdigest()
+        history = json.loads(run("history", ["history","--db",db,"--actor","1","--selection","2","--json"],2))
+        assert history["live_authority"] is False and history["repositories"][0]["path"] == "fixture/historical-repo"
+        assert run("wrong_scope_history", ["history","--db",db,"--actor","9","--selection","2","--json"],2) == ""
+        report = root / "historical.html"
+        report_args = ["report","--db",db,"--actor","1","--selection","2","--output",report]
+        run("historical_report",report_args,2)
+        original = report.read_bytes()
+        assert b"Not live authority" in original
+        run("report_no_clobber",report_args,5)
+        assert original == report.read_bytes()
+        run("demo_report",["report","--demo","--output",root/"demo.html"],2)
+        run("wrong_scope_report",["report","--db",db,"--actor","9","--selection","2","--output",root/"wrong.html"],2)
+        assert not (root/"wrong.html").exists()
+        assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+        blocked = [
+            ("scan",["scan","--token-stdin","--json"]),
+            ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),
+            ("pulls",["pulls","--token-stdin","--json"]),
+            ("inspect",["inspect","fixture/repo","4","--token-stdin","--json"]),
+            ("network",["network","fixture/repo","4","2","--token-stdin","--json"]),
+            ("winget",["winget-manifest","Fixture.Package","1.0","--token-stdin","--json"]),
+            ("credential_save",["credential-save","--actor","1","--selection","2","--token-stdin"]),
+            ("credential_remove",["credential-remove","--actor","1","--selection","2"]),
+            ("stored_scan",["scan","--credential","1","2","--json"]),
+        ]
+        for label, args in blocked:
+            run(label,args,3,secret)
+        assert not (root/"never.db").exists()
+        run("destructive_command_refused",["delete",secret],4)
+        run("invalid_package",["winget-manifest","../bad","1","--token-stdin","--json"],4,secret)
+    (out / f"installed-{name}-e2e.json").write_text(json.dumps({"target":os.environ["EXPECTED_TARGET"],"cases":rows},indent=2))
