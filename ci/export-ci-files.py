@@ -3,8 +3,9 @@ import base64
 from pathlib import Path
 import hashlib
 import subprocess
+import sys
 
-paths = ["Cargo.lock", "ci/spike/Cargo.lock"]
+paths = [] if "--source-only" in sys.argv else ["Cargo.lock", "ci/spike/Cargo.lock"]
 paths += [p for p in subprocess.check_output(["git", "diff", "--name-only"], text=True).splitlines()
           if p.startswith("crates/") and p.endswith(".rs")]
 for name in sorted(set(paths)):

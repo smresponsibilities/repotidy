@@ -5,6 +5,7 @@
 pub mod github;
 pub mod inventory;
 pub mod ledger;
+pub mod attention;
 
 /// Evidence for an applicable safety condition.
 ///

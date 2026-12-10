@@ -43,7 +43,7 @@ try:
         "project_license": "undecided", "advisory_database_checked": False
     }), encoding="utf-8")
     run("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
-    run("tests", ["cargo", "test", "--workspace", "--locked"])
+    run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--nocapture"])
     run("doc-tests", ["cargo", "test", "--workspace", "--doc", "--locked"])
     run("build", ["cargo", "build", "--workspace", "--release", "--locked"])
     name = "repotidy.exe" if os.name == "nt" else "repotidy"

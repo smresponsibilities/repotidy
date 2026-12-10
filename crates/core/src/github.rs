@@ -118,12 +118,13 @@ impl Github {
             403 => return Err(Failure::Forbidden),
             404 => return Err(Failure::NotFound),
             429 => return Err(Failure::RateLimited),
+            304 => return Err(Failure::CacheMiss),
             300..=399 => return Err(Failure::WrongHost),
             500..=599 => return Err(Failure::Unavailable),
             _ => return Err(Failure::Malformed),
         }
         if response.content_length().is_some_and(|size| size > LIMIT) {
-            return Err(Failure::Malformed);
+            return Err(Failure::Oversized);
         }
         let mut body = Vec::new();
         response
@@ -131,7 +132,7 @@ impl Github {
             .read_to_end(&mut body)
             .map_err(|_| Failure::Unavailable)?;
         if body.len() as u64 > LIMIT {
-            return Err(Failure::Malformed);
+            return Err(Failure::Oversized);
         }
         let data = serde_json::from_slice(&body).map_err(|_| Failure::Malformed)?;
         Ok((data, headers))
@@ -207,7 +208,9 @@ impl ReadPages for Github {
         if rows.len() > PAGE_SIZE {
             return Err(Failure::Malformed);
         }
-        let continuation = self.continuation(&headers, page, rows.len())?;
+        let continuation = self
+            .continuation(&headers, page, rows.len())
+            .unwrap_or_else(Continuation::Invalid);
         let repositories = rows
             .into_iter()
             .map(|row| {
@@ -278,6 +281,7 @@ mod tests {
                 let headers = headers.replace("{origin}", &format!("http://{address}"));
                 write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len()).unwrap();
             }
+            println!("sanitized HTTP trace: {traces:?}");
             traces
         });
         Mock { base, handle }
@@ -318,7 +322,7 @@ mod tests {
             (404, "", Failure::NotFound),
             (429, "", Failure::RateLimited),
             (503, "", Failure::Unavailable),
-            (304, "", Failure::WrongHost),
+            (304, "", Failure::CacheMiss),
         ] {
             let m = mock(vec![
                 actor(),
@@ -344,7 +348,9 @@ mod tests {
             let m = mock(vec![actor(), (status, headers.into(), rows(1,1))]);
             let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
             let scope = provider.scope();
-            assert_eq!(scan(&mut provider, scope, 10).failure, Some(expected));
+            let result = scan(&mut provider, scope, 10);
+            assert_eq!(result.failure, Some(expected));
+            assert_eq!(result.repositories.len(), usize::from(status == 200));
             assert_eq!(m.handle.join().unwrap().len(), 2);
         }
     }
@@ -365,6 +371,51 @@ mod tests {
             Some(Failure::Malformed)
         );
         assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn real_http_inventory_sizes() {
+        for count in [0, 1, 100, 1000] {
+            let mut responses = vec![actor()];
+            let mut start = 1;
+            loop {
+                let size = (count + 1 - start).min(100);
+                responses.push((200, String::new(), rows(start, size)));
+                start += size;
+                if size < 100 {
+                    break;
+                }
+            }
+            let requests = responses.len();
+            let m = mock(responses);
+            let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let scope = provider.scope();
+            let result = scan(&mut provider, scope, 20);
+            assert!(result.complete());
+            assert_eq!(result.repositories.len(), count as usize);
+            assert_eq!(m.handle.join().unwrap().len(), requests);
+            assert_eq!(result.json()["repositories"].as_array().unwrap().len(), count as usize);
+        }
+    }
+
+    #[test]
+    fn duplicate_next_link_and_repeated_page_preserve_evidence() {
+        let link = "Link: <{origin}/user/repos?affiliation=owner&per_page=100&sort=full_name&direction=asc&page=2>; rel=\"next\"\r\n";
+        let m = mock(vec![actor(), (200, format!("{link}{link}"), rows(1,1))]);
+        let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = provider.scope();
+        let result = scan(&mut provider, scope, 10);
+        assert_eq!(result.failure, Some(Failure::MissingCursor));
+        assert_eq!(result.repositories.len(), 1);
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+
+        let m = mock(vec![actor(), (200, String::new(), rows(1,100)), (200, String::new(), rows(1,1))]);
+        let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = provider.scope();
+        let result = scan(&mut provider, scope, 10);
+        assert_eq!(result.failure, Some(Failure::DuplicateIdentity));
+        assert_eq!(result.repositories.len(), 100);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     #[test]

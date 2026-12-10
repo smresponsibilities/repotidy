@@ -2,15 +2,15 @@ name: Native Rust CI
 on:
   push:
     branches: [main, docs/lifecycle-research-20261210]
-    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/**', '.github/workflows/**']
+    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/native.py', 'ci/export-ci-files.py', '.github/workflows/ci.yml']
   pull_request:
-    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/**', '.github/workflows/**']
+    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/native.py', 'ci/export-ci-files.py', '.github/workflows/ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[preserve-ci]') }}
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: '0'
@@ -23,7 +23,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
-      - run: cargo fmt --all -- --check
+      - id: fmt
+        run: cargo fmt --all -- --check
+      - if: failure() && steps.fmt.outcome == 'failure'
+        run: |
+          cargo fmt --all
+          python ci/export-ci-files.py --source-only
       - run: cargo metadata --locked --format-version 1
   native:
     needs: preflight

@@ -61,6 +61,7 @@ pub enum Continuation {
     End,
     Next(String),
     Missing,
+    Invalid(Failure),
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +86,8 @@ pub enum Failure {
     WrongHost,
     PageBudget,
     InvalidPath,
+    CacheMiss,
+    Oversized,
 }
 
 pub trait ReadPages {
@@ -103,9 +106,23 @@ impl Inventory {
     pub fn complete(&self) -> bool {
         self.failure.is_none()
     }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "schema_version": 1,
+            "scope": self.scope,
+            "coverage": "selected credential-visible owner affiliation only",
+            "completeness": if self.complete() { "complete" } else { "partial" },
+            "observed_at_unix": observed_at(),
+            "pages": self.pages,
+            "warnings": self.failure.into_iter().collect::<Vec<_>>(),
+            "repositories": self.repositories.values().collect::<Vec<_>>(),
+            "remote_mutation": false,
+        })
+    }
 }
 
-fn valid_path(path: &str) -> bool {
+pub(crate) fn valid_path(path: &str) -> bool {
     let mut parts = path.split('/');
     let valid = |part: &str| {
         !part.is_empty()
@@ -160,6 +177,10 @@ pub fn scan(provider: &mut impl ReadPages, scope: Scope, page_budget: usize) -> 
         }
         match page.continuation {
             Continuation::End => break,
+            Continuation::Invalid(failure) => {
+                inventory.failure = Some(failure);
+                break;
+            }
             Continuation::Missing => {
                 inventory.failure = Some(Failure::MissingCursor);
                 break;
@@ -178,4 +199,24 @@ pub fn scan(provider: &mut impl ReadPages, scope: Scope, page_budget: usize) -> 
         }
     }
     inventory
+}
+
+fn observed_at() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+/// Redacted, versioned output when account identity could not be verified.
+pub fn failed_scan_json(failure: Failure) -> String {
+    serde_json::json!({
+        "schema_version": 1,
+        "scope": null,
+        "completeness": "partial",
+        "observed_at_unix": observed_at(),
+        "pages": 0,
+        "warnings": [failure],
+        "repositories": [],
+        "remote_mutation": false,
+    }).to_string()
 }
