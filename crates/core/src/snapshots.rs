@@ -50,9 +50,15 @@ impl Snapshot {
             && self.pages <= 10000
             && (self.failure.is_some() || self.pages > 0)
             && self.repositories.len() <= 100000
-            && self.repositories.iter().all(|r| valid_id(&r.id)
-                && r.id.host() == self.scope.actor.host() && valid_path(&r.path))
-            && self.repositories.iter().map(|r| &r.id).collect::<std::collections::BTreeSet<_>>().len()
+            && self.repositories.iter().all(|r| {
+                valid_id(&r.id) && r.id.host() == self.scope.actor.host() && valid_path(&r.path)
+            })
+            && self
+                .repositories
+                .iter()
+                .map(|r| &r.id)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
                 == self.repositories.len()
     }
 }
@@ -79,9 +85,16 @@ impl SnapshotStore {
         let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         match (version, app) {
             (0, 0) => {
-                let objects: i64 = tx.query_row("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'", [], |r| r.get(0))?;
-                if objects != 0 { return Err(StoreError::UnknownSchema); }
-                tx.execute_batch("
+                let objects: i64 = tx.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if objects != 0 {
+                    return Err(StoreError::UnknownSchema);
+                }
+                tx.execute_batch(
+                    "
                     CREATE TABLE snapshot (
                         host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
                         observed_at INTEGER NOT NULL, payload TEXT NOT NULL,
@@ -89,7 +102,8 @@ impl SnapshotStore {
                     );
                     PRAGMA application_id=1381255507;
                     PRAGMA user_version=1;
-                ")?;
+                ",
+                )?;
             }
             (1, 1381255507) => {}
             (2.., 1381255507) => return Err(StoreError::FutureSchema),
@@ -104,13 +118,19 @@ impl SnapshotStore {
     /// Immutable observation history; repeated identical writes are idempotent.
     /// Conflicting writes at the same timestamp must be reconciled, not replaced.
     pub fn record(&mut self, snapshot: &Snapshot) -> Result<()> {
-        if !snapshot.validate() { return Err(StoreError::Invalid); }
+        if !snapshot.validate() {
+            return Err(StoreError::Invalid);
+        }
         let at = i64::try_from(snapshot.observed_at).map_err(|_| StoreError::Invalid)?;
         let actor = snapshot.scope.actor.provider_id().to_string();
         let selection = snapshot.scope.selection.to_string();
         let payload = serde_json::to_string(snapshot).map_err(|_| StoreError::Invalid)?;
-        if payload.len() > 32 * 1024 * 1024 { return Err(StoreError::Invalid); }
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if payload.len() > 32 * 1024 * 1024 {
+            return Err(StoreError::Invalid);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior: Option<String> = tx.query_row(
             "SELECT payload FROM snapshot WHERE host=?1 AND actor=?2 AND selection=?3 AND observed_at=?4",
             params![snapshot.scope.actor.host(),actor,selection,at], |r| r.get(0)
@@ -119,7 +139,10 @@ impl SnapshotStore {
             Some(value) if value == payload => {}
             Some(_) => return Err(StoreError::Conflict),
             None => {
-                tx.execute("INSERT INTO snapshot VALUES (?1,?2,?3,?4,?5)", params![snapshot.scope.actor.host(),actor,selection,at,payload])?;
+                tx.execute(
+                    "INSERT INTO snapshot VALUES (?1,?2,?3,?4,?5)",
+                    params![snapshot.scope.actor.host(), actor, selection, at, payload],
+                )?;
             }
         }
         tx.commit()?;
@@ -133,10 +156,17 @@ impl SnapshotStore {
             params![scope.actor.host(),scope.actor.provider_id().to_string(),scope.selection.to_string()],
             |r| Ok((r.get(0)?,r.get(1)?))
         ).optional()?;
-        let Some((at,raw)) = raw else { return Ok(None); };
-        if raw.len() > 32 * 1024 * 1024 { return Err(StoreError::Invalid); }
+        let Some((at, raw)) = raw else {
+            return Ok(None);
+        };
+        if raw.len() > 32 * 1024 * 1024 {
+            return Err(StoreError::Invalid);
+        }
         let data: Snapshot = serde_json::from_str(&raw).map_err(|_| StoreError::Invalid)?;
-        if !data.validate() || &data.scope != scope || i64::try_from(data.observed_at).ok() != Some(at) {
+        if !data.validate()
+            || &data.scope != scope
+            || i64::try_from(data.observed_at).ok() != Some(at)
+        {
             return Err(StoreError::Invalid);
         }
         Ok(Some(data))
@@ -148,62 +178,90 @@ mod tests {
     use super::*;
 
     fn scope(actor: u64, selection: u64) -> Scope {
-        Scope { actor: RepoId::new("github.com",actor).unwrap(), selection }
+        Scope {
+            actor: RepoId::new("github.com", actor).unwrap(),
+            selection,
+        }
     }
     fn fixture(scope: Scope, at: u64) -> Snapshot {
-        Snapshot { scope, observed_at: at, pages: 1, failure: None, repositories: vec![
-            Repository { id: RepoId::new("github.com",42).unwrap(), path: "fixture/repo".into(), fork: true, archived: false }
-        ]}
+        Snapshot {
+            scope,
+            observed_at: at,
+            pages: 1,
+            failure: None,
+            repositories: vec![Repository {
+                id: RepoId::new("github.com", 42).unwrap(),
+                path: "fixture/repo".into(),
+                fork: true,
+                archived: false,
+            }],
+        }
     }
 
     #[test]
     fn history_survives_reopen_without_scope_leakage() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("inventory.db");
-        let a = scope(1,1);
-        let b = scope(1,2);
-        let c = scope(2,1);
+        let a = scope(1, 1);
+        let b = scope(1, 2);
+        let c = scope(2, 1);
         {
             let mut store = SnapshotStore::open(&path).unwrap();
-            let first = fixture(a.clone(),10);
+            let first = fixture(a.clone(), 10);
             store.record(&first).unwrap();
             store.record(&first).unwrap();
-            store.record(&fixture(b.clone(),20)).unwrap();
-            let mut partial = fixture(a.clone(),30);
+            store.record(&fixture(b.clone(), 20)).unwrap();
+            let mut partial = fixture(a.clone(), 30);
             partial.failure = Some(Failure::Forbidden);
             partial.repositories.clear();
             store.record(&partial).unwrap();
         }
         let store = SnapshotStore::open(&path).unwrap();
-        assert_eq!(store.latest(&a).unwrap().unwrap().failure, Some(Failure::Forbidden));
-        assert_eq!(store.latest(&b).unwrap().unwrap().observed_at,20);
-        assert_eq!(store.latest(&c).unwrap(),None);
-        let count: i64 = store.conn.query_row("SELECT count(*) FROM snapshot",[],|r|r.get(0)).unwrap();
-        assert_eq!(count,3);
+        assert_eq!(
+            store.latest(&a).unwrap().unwrap().failure,
+            Some(Failure::Forbidden)
+        );
+        assert_eq!(store.latest(&b).unwrap().unwrap().observed_at, 20);
+        assert_eq!(store.latest(&c).unwrap(), None);
+        let count: i64 = store
+            .conn
+            .query_row("SELECT count(*) FROM snapshot", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 3);
     }
 
     #[test]
     fn conflicting_or_invalid_snapshots_fail_closed() {
         let mut store = SnapshotStore::in_memory().unwrap();
-        let mut snapshot = fixture(scope(1,1),10);
+        let mut snapshot = fixture(scope(1, 1), 10);
         store.record(&snapshot).unwrap();
         snapshot.repositories[0].path = "fixture/renamed".into();
-        assert_eq!(store.record(&snapshot),Err(StoreError::Conflict));
+        assert_eq!(store.record(&snapshot), Err(StoreError::Conflict));
         snapshot.observed_at = 20;
         snapshot.repositories[0].path = "../bad".into();
-        assert_eq!(store.record(&snapshot),Err(StoreError::Invalid));
-        assert_eq!(store.latest(&snapshot.scope).unwrap().unwrap().observed_at,10);
+        assert_eq!(store.record(&snapshot), Err(StoreError::Invalid));
+        assert_eq!(
+            store.latest(&snapshot.scope).unwrap().unwrap().observed_at,
+            10
+        );
     }
 
     #[test]
     fn foreign_database_and_corrupted_payload_are_refused() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE unrelated(id INT); PRAGMA user_version=1;").unwrap();
-        assert!(matches!(SnapshotStore::initialize(conn), Err(StoreError::UnknownSchema)));
+        conn.execute_batch("CREATE TABLE unrelated(id INT); PRAGMA user_version=1;")
+            .unwrap();
+        assert!(matches!(
+            SnapshotStore::initialize(conn),
+            Err(StoreError::UnknownSchema)
+        ));
         let mut store = SnapshotStore::in_memory().unwrap();
-        let snapshot = fixture(scope(1,1),10);
+        let snapshot = fixture(scope(1, 1), 10);
         store.record(&snapshot).unwrap();
-        store.conn.execute("UPDATE snapshot SET payload='{}'",[]).unwrap();
-        assert_eq!(store.latest(&snapshot.scope),Err(StoreError::Invalid));
+        store
+            .conn
+            .execute("UPDATE snapshot SET payload='{}'", [])
+            .unwrap();
+        assert_eq!(store.latest(&snapshot.scope), Err(StoreError::Invalid));
     }
 }

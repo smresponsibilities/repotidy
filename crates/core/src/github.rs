@@ -106,8 +106,14 @@ impl Github {
         Self::decode(response)
     }
 
-    fn request(&self, url: Url, etag: Option<&HeaderValue>) -> Result<reqwest::blocking::Response, Failure> {
-        let mut request = self.client.get(url)
+    fn request(
+        &self,
+        url: Url,
+        etag: Option<&HeaderValue>,
+    ) -> Result<reqwest::blocking::Response, Failure> {
+        let mut request = self
+            .client
+            .get(url)
             .header(AUTHORIZATION, self.authorization.clone())
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
@@ -118,7 +124,9 @@ impl Github {
         request.send().map_err(|_| Failure::Unavailable)
     }
 
-    fn decode<T: DeserializeOwned>(response: reqwest::blocking::Response) -> Result<(T, HeaderMap), Failure> {
+    fn decode<T: DeserializeOwned>(
+        response: reqwest::blocking::Response,
+    ) -> Result<(T, HeaderMap), Failure> {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         match status {
@@ -221,9 +229,13 @@ impl ReadPages for Github {
             return Err(Failure::MissingCursor);
         }
         let previous = self.pages.get(&page).cloned();
-        let response = match self.request(self.page_url(page)?, previous.as_ref().map(|p| &p.etag)) {
+        let response = match self.request(self.page_url(page)?, previous.as_ref().map(|p| &p.etag))
+        {
             Ok(response) => response,
-            Err(error) => { self.pages.clear(); return Err(error); }
+            Err(error) => {
+                self.pages.clear();
+                return Err(error);
+            }
         };
         if response.status().as_u16() == 304 {
             if response.headers().contains_key(LINK) {
@@ -236,7 +248,10 @@ impl ReadPages for Github {
         self.pages.remove(&page);
         let (rows, headers): (Vec<WireRepo>, _) = match Self::decode(response) {
             Ok(value) => value,
-            Err(error) => { self.pages.clear(); return Err(error); }
+            Err(error) => {
+                self.pages.clear();
+                return Err(error);
+            }
         };
         if rows.len() > PAGE_SIZE {
             return Err(Failure::Malformed);
@@ -255,25 +270,52 @@ impl ReadPages for Github {
                 })
             })
             .collect::<Result<Vec<_>, Failure>>()?;
-        let result = Page { repositories, continuation };
-        let eligible = matches!(result.continuation, Continuation::End | Continuation::Next(_))
-            && result.repositories.iter().all(|r| crate::inventory::valid_path(&r.path))
-            && result.repositories.iter().map(|r| &r.id).collect::<std::collections::BTreeSet<_>>().len() == result.repositories.len();
+        let result = Page {
+            repositories,
+            continuation,
+        };
+        let eligible = matches!(
+            result.continuation,
+            Continuation::End | Continuation::Next(_)
+        ) && result
+            .repositories
+            .iter()
+            .all(|r| crate::inventory::valid_path(&r.path))
+            && result
+                .repositories
+                .iter()
+                .map(|r| &r.id)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == result.repositories.len();
         if let (true, Some(etag)) = (eligible, headers.get(ETAG).filter(|v| valid_etag(v))) {
             if self.pages.len() >= 128 {
                 self.pages.clear();
             }
-            self.pages.insert(page, CachedPage { etag: etag.clone(), page: result.clone() });
+            self.pages.insert(
+                page,
+                CachedPage {
+                    etag: etag.clone(),
+                    page: result.clone(),
+                },
+            );
         }
         Ok(result)
     }
 }
 
 fn valid_etag(value: &HeaderValue) -> bool {
-    let Ok(raw) = value.to_str() else { return false; };
+    let Ok(raw) = value.to_str() else {
+        return false;
+    };
     let tag = raw.strip_prefix("W/").unwrap_or(raw);
-    tag.len() >= 2 && tag.len() <= 512 && tag.starts_with('"') && tag.ends_with('"')
-        && tag[1..tag.len()-1].bytes().all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))
+    tag.len() >= 2
+        && tag.len() <= 512
+        && tag.starts_with('"')
+        && tag.ends_with('"')
+        && tag[1..tag.len() - 1]
+            .bytes()
+            .all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))
 }
 
 #[cfg(test)]
@@ -326,7 +368,9 @@ mod tests {
                 // Record method/path only, never authorization headers.
                 let request_line = text.lines().next().unwrap().to_owned();
                 if headers.contains("X-Fixture-Expect-Conditional: yes") {
-                    assert!(text.to_ascii_lowercase().contains("if-none-match: \"fixture-v1\""));
+                    assert!(text
+                        .to_ascii_lowercase()
+                        .contains("if-none-match: \"fixture-v1\""));
                 } else {
                     assert!(!text.to_ascii_lowercase().contains("if-none-match:"));
                 }
@@ -344,9 +388,17 @@ mod tests {
     fn conditional_pages_are_session_local_and_304_requires_cache() {
         let m = mock(vec![
             actor(),
-            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(1,1)),
-            (304, "X-Fixture-Expect-Conditional: yes\r\n".into(), String::new()),
-            (403, "X-Fixture-Expect-Conditional: yes\r\n".into(), String::new()),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(1, 1)),
+            (
+                304,
+                "X-Fixture-Expect-Conditional: yes\r\n".into(),
+                String::new(),
+            ),
+            (
+                403,
+                "X-Fixture-Expect-Conditional: yes\r\n".into(),
+                String::new(),
+            ),
             (304, String::new(), String::new()),
         ]);
         let mut client = Github::connect_at("fixture-only", m.base).unwrap();
@@ -356,8 +408,14 @@ mod tests {
         let second = scan(&mut client, scope.clone(), 10);
         assert_eq!(first.repositories, second.repositories);
         assert!(second.complete());
-        assert_eq!(scan(&mut client, scope.clone(), 10).failure, Some(Failure::Forbidden));
-        assert_eq!(scan(&mut client, scope, 10).failure, Some(Failure::CacheMiss));
+        assert_eq!(
+            scan(&mut client, scope.clone(), 10).failure,
+            Some(Failure::Forbidden)
+        );
+        assert_eq!(
+            scan(&mut client, scope, 10).failure,
+            Some(Failure::CacheMiss)
+        );
         assert_eq!(m.handle.join().unwrap().len(), 5);
     }
 

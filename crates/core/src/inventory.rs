@@ -14,7 +14,10 @@ impl<'de> Deserialize<'de> for RepoId {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct WireId { host: String, provider_id: u64 }
+        struct WireId {
+            host: String,
+            provider_id: u64,
+        }
         let raw = WireId::deserialize(deserializer)?;
         let id = Self::new(&raw.host, raw.provider_id)
             .ok_or_else(|| serde::de::Error::custom("invalid provider identity"))?;
@@ -252,6 +255,9 @@ mod serialization_tests {
             assert!(serde_json::from_str::<RepoId>(invalid).is_err());
         }
         let id = RepoId::new("github.com", 1).unwrap();
-        assert_eq!(serde_json::from_str::<RepoId>(&serde_json::to_string(&id).unwrap()).unwrap(),id);
+        assert_eq!(
+            serde_json::from_str::<RepoId>(&serde_json::to_string(&id).unwrap()).unwrap(),
+            id
+        );
     }
 }
