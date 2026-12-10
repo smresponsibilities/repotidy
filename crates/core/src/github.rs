@@ -620,72 +620,110 @@ mod tests {
         assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
-
-    fn evidence_check(head:&str, conclusion:&str)->(u16,String,String) {
+    fn evidence_check(head: &str, conclusion: &str) -> (u16, String, String) {
         (200,String::new(),serde_json::json!({"total_count":1,"check_runs":[{"id":1,"head_sha":head,"status":"completed","conclusion":conclusion}]}).to_string())
     }
-    fn evidence_status()->(u16,String,String) {
-        (200,String::new(),serde_json::json!({"sha":"a".repeat(40),"total_count":0,"statuses":[]}).to_string())
+    fn evidence_status() -> (u16, String, String) {
+        (
+            200,
+            String::new(),
+            serde_json::json!({"sha":"a".repeat(40),"total_count":0,"statuses":[]}).to_string(),
+        )
     }
-    fn evidence_reviews(rows:Vec<serde_json::Value>)->(u16,String,String) {
-        (200,String::new(),serde_json::to_string(&rows).unwrap())
+    fn evidence_reviews(rows: Vec<serde_json::Value>) -> (u16, String, String) {
+        (200, String::new(), serde_json::to_string(&rows).unwrap())
     }
-    fn evidence_review(id:u64,state:&str,head:&str)->serde_json::Value {
+    fn evidence_review(id: u64, state: &str, head: &str) -> serde_json::Value {
         serde_json::json!({"id":id,"user":{"id":99},"state":state,"commit_id":head,"author_association":"MEMBER"})
     }
 
     #[test]
     fn evidence_exact_head_failure_and_request_are_not_guessed_ownership() {
-        use crate::attention::{Actor,Check,Review};
-        let head="a".repeat(40);
-        let m=mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,9),
-            evidence_check(&head,"failure"),evidence_status(),evidence_reviews(vec![evidence_review(1,"CHANGES_REQUESTED",&head)]),pr_detail(7,9)]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        let p=client.authored_pulls(1,10);
-        let e=client.exact_head_evidence(&p.pulls[0]).unwrap();
-        assert_eq!(e.check.value,Check::Failed(Actor::Unknown));
-        assert_eq!(e.review.value,Review::ChangesRequested);
+        use crate::attention::{Actor, Check, Review};
+        let head = "a".repeat(40);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 9),
+            evidence_check(&head, "failure"),
+            evidence_status(),
+            evidence_reviews(vec![evidence_review(1, "CHANGES_REQUESTED", &head)]),
+            pr_detail(7, 9),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let p = client.authored_pulls(1, 10);
+        let e = client.exact_head_evidence(&p.pulls[0]).unwrap();
+        assert_eq!(e.check.value, Check::Failed(Actor::Unknown));
+        assert_eq!(e.review.value, Review::ChangesRequested);
         assert!(e.head_revalidated);
         assert!(!e.required_checks_known && !e.resolved_threads_known);
-        assert_eq!(m.handle.join().unwrap().len(),7);
+        assert_eq!(m.handle.join().unwrap().len(), 7);
     }
 
     #[test]
     fn green_checks_and_dismissed_review_are_not_readiness_proof() {
-        use crate::attention::{Check,Review};
-        let head="a".repeat(40);
-        let m=mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,9),
-            evidence_check(&head,"success"),evidence_status(),evidence_reviews(vec![
-                evidence_review(1,"CHANGES_REQUESTED",&head),evidence_review(2,"DISMISSED",&head)]),pr_detail(7,9)]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        let p=client.authored_pulls(1,10);
-        let e=client.exact_head_evidence(&p.pulls[0]).unwrap();
-        assert_eq!(e.check.value,Check::Unknown);
-        assert_eq!(e.review.value,Review::Unknown);
-        assert_eq!(m.handle.join().unwrap().len(),7);
+        use crate::attention::{Check, Review};
+        let head = "a".repeat(40);
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 9),
+            evidence_check(&head, "success"),
+            evidence_status(),
+            evidence_reviews(vec![
+                evidence_review(1, "CHANGES_REQUESTED", &head),
+                evidence_review(2, "DISMISSED", &head),
+            ]),
+            pr_detail(7, 9),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let p = client.authored_pulls(1, 10);
+        let e = client.exact_head_evidence(&p.pulls[0]).unwrap();
+        assert_eq!(e.check.value, Check::Unknown);
+        assert_eq!(e.review.value, Review::Unknown);
+        assert_eq!(m.handle.join().unwrap().len(), 7);
     }
 
     #[test]
     fn evidence_rejects_changed_head_and_truncated_checks() {
-        let head="a".repeat(40);
-        let mut changed=pr_detail(7,9);
-        let mut body:serde_json::Value=serde_json::from_str(&changed.2).unwrap();
-        body["head"]["sha"]="b".repeat(40).into();
-        changed.2=body.to_string();
-        let m=mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,9),
-            evidence_check(&head,"success"),evidence_status(),evidence_reviews(vec![]),changed]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        let p=client.authored_pulls(1,10);
-        assert!(matches!(client.exact_head_evidence(&p.pulls[0]),Err(Failure::EvidenceChanged)));
-        assert_eq!(m.handle.join().unwrap().len(),7);
-        let mut truncated=evidence_check(&head,"success");
-        truncated.1="Link: <https://api.github.com/next>; rel=\"next\"\r\n".into();
-        let m=mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,9),
-            truncated,evidence_status(),evidence_reviews(vec![])]);
-        let client=Github::connect_at("fixture-only",m.base).unwrap();
-        let p=client.authored_pulls(1,10);
-        assert!(matches!(client.exact_head_evidence(&p.pulls[0]),Err(Failure::PageBudget)));
-        assert_eq!(m.handle.join().unwrap().len(),6);
+        let head = "a".repeat(40);
+        let mut changed = pr_detail(7, 9);
+        let mut body: serde_json::Value = serde_json::from_str(&changed.2).unwrap();
+        body["head"]["sha"] = "b".repeat(40).into();
+        changed.2 = body.to_string();
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 9),
+            evidence_check(&head, "success"),
+            evidence_status(),
+            evidence_reviews(vec![]),
+            changed,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let p = client.authored_pulls(1, 10);
+        assert!(matches!(
+            client.exact_head_evidence(&p.pulls[0]),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 7);
+        let mut truncated = evidence_check(&head, "success");
+        truncated.1 = "Link: <https://api.github.com/next>; rel=\"next\"\r\n".into();
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            pr_detail(7, 9),
+            truncated,
+            evidence_status(),
+            evidence_reviews(vec![]),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let p = client.authored_pulls(1, 10);
+        assert!(matches!(
+            client.exact_head_evidence(&p.pulls[0]),
+            Err(Failure::PageBudget)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 6);
     }
 
     fn actor() -> (u16, String, String) {

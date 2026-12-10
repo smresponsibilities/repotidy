@@ -93,3 +93,7 @@ Added typed 27-gate fail-closed retention policy, explicit hard/positive protect
 ## Local Git evidence parsers (#8)
 
 Added bounded byte-oriented parsers for Git status porcelain v2 -z and worktree list porcelain -z, preserving opaque paths, untracked/ignored records, staged/unstaged/conflicts, rename source, submodule change and lock/prune/detached flags. Malformed/truncated/duplicate evidence fails closed. Real existing Git fixture now feeds production parsers; three new synthetic parser tests. No arbitrary repository process execution or machine registry yet; clean observed status is not proof of comprehensive local safety. Candidate CI pending.
+
+## Candidate verification and native correction
+
+Linux candidate runs 48544154727 (63 distinct tests), 48544378871 (67), and 48544652142 (70) passed strict Clippy and all tests, no failed/ignored. Final run includes production porcelain parsers applied to actual disposable Git output, alongside exact-head and retention fixtures. Apply exact CI-exported Rustfmt source and rerun normal native validation. Previous 60-test native run 48543209945 passed Linux and Windows, failed ARM64 due fixture directory collision (fixed 94b5514), Intel still running when inspected. New native matrix must demonstrate the three repeated parallel Git fixture runs. Intermediate pending native runs may have been superseded under concurrency; do not count them as passes. No remote mutation, local user repository execution or deletion authority.
