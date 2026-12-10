@@ -44,6 +44,8 @@ try:
     }), encoding="utf-8")
     run("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
     run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--nocapture"])
+    for attempt in range(3):
+        run(f"git-fixture-stress-{attempt}", ["cargo", "test", "-p", "repotidy-core", "--test", "git_fixture", "--locked", "--", "--test-threads=8"])
     run("doc-tests", ["cargo", "test", "--workspace", "--doc", "--locked"])
     run("build", ["cargo", "build", "--workspace", "--release", "--locked"])
     name = "repotidy.exe" if os.name == "nt" else "repotidy"

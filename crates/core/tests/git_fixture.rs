@@ -3,9 +3,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Fixture {
+    _directory: tempfile::TempDir,
     root: PathBuf,
     repo: PathBuf,
 }
@@ -13,20 +13,20 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-        let root = std::env::temp_dir().join(format!(
-            "repotidy-git-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&root).unwrap();
+        let directory = tempfile::Builder::new()
+            .prefix("repotidy-git-")
+            .tempdir()
+            .unwrap();
+        let root = directory.path().to_path_buf();
         let repo = root.join("repo");
         fs::create_dir(&repo).unwrap();
         fs::write(root.join("empty-config"), "").unwrap();
         fs::create_dir(root.join("hooks")).unwrap();
-        let fixture = Self { root, repo };
+        let fixture = Self {
+            _directory: directory,
+            root,
+            repo,
+        };
         fixture.git(&fixture.repo, &["init", "-q", "-b", "main"]);
         fixture.git(&fixture.repo, &["config", "user.name", "Fixture"]);
         fixture.git(
@@ -118,12 +118,6 @@ impl Fixture {
                 "refs/tags",
             ],
         )
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
