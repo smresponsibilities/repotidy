@@ -18,3 +18,7 @@ Every stage is a release gate, not a claim of implementation. Detailed tickets: 
 | P11 | Packaging, native install, comparison | Windows/macOS/Linux native tests |
 
 P4 local discovery precedes deletion policy; P5 recovery precedes every destructive operation. P6 and P8 planning can proceed independently after P2. No automated external PR submission before P9. No automatic local deletion in any milestone.
+
+## Feasibility-informed release slices
+
+[Feature matrix](docs/FEATURE_FEASIBILITY_MATRIX.md) and [feasibility study](docs/FEASIBILITY_STUDY.md) divide 50 capability groups into 14 MVP, 10 safety, 11 next, 5 approval-gated mutations, 4 deferred and 6 excluded. Existing P0–P11 numbering remains stable. First usable read-only alpha: P1–P3 plus a thin manual release-obligation subset of RT-013; do not require all native adapters or TUI. P4–P5 safety beta follows; P6–P8/P10 planning and TUI are independent of P9 mutation release. Mutation can remain disabled indefinitely if coverage/recovery cannot satisfy gates. An isolated read-only implementation spike may be reviewed independently while P0 competitor runtime gaps remain open. No timeline or market-size estimate without data.
