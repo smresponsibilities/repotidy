@@ -59,3 +59,5 @@ For first additions, package-presence distinguishes an absent exact path at a pi
 Package-history now provides a bounded recent closed/open PR path/rename reconnaissance route, distinct from existing open-only destination checks. Reports partial evidence without inferring merged/rejected state or absence; historical first-add decision integration remains pending.
 
 First-add reconnaissance now joins pinned path and recent historical PR evidence, with a second pinned presence check. Ancestor path collisions are handled. All outcomes require review; no candidate is emitted and no duplicate absence or submission authority is asserted.
+
+Scoop first-add candidate generation now reuses release verification and destination first-add review. Candidate is withheld when known conflicts or incomplete history are observed; no release, license, archive or native install certification beyond the explicitly reported asset evidence.

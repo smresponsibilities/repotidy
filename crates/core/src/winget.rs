@@ -772,6 +772,92 @@ fn portable_name(value: &str) -> bool {
         && !value.ends_with('.')
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScoopFirstAdd {
+    schema_version: u32,
+    product: crate::inventory::RepoId,
+    repository: String,
+    package: String,
+    version: String,
+    asset_name: String,
+    artifact: crate::backup::ArtifactDigest,
+    description: String,
+    license: String,
+    executables: Vec<String>,
+}
+
+/// Create inert single-x64 portable Scoop candidate metadata, never execute
+/// package scripts or infer a license, ZIP layout, or repository identity.
+fn scoop_first_add_preview(
+    bytes: &[u8],
+    artifact: &std::path::Path,
+) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 64 * 1024 || !artifact.is_absolute() {
+        return Err(Failure::InvalidPath);
+    }
+    let input: ScoopFirstAdd = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let file = format!("bucket/{}.json", input.package);
+    if input.schema_version != 1
+        || input.product.host() != "github.com"
+        || !crate::inventory::valid_path(&input.repository)
+        || !crate::forge_capture::valid_package_target("main", &file)
+        || stable_version(&input.version).is_none()
+        || !portable_name(&input.asset_name)
+        || !input.asset_name.ends_with(".zip")
+        || input.artifact.bytes == 0
+        || manifest_text(&input.description).is_none()
+        || manifest_text(&input.license).is_none()
+        || input.executables.is_empty()
+        || input.executables.len() > 16
+    {
+        return Err(Failure::Malformed);
+    }
+    let mut seen = BTreeSet::new();
+    for executable in &input.executables {
+        if !portable_name(executable)
+            || !executable.ends_with(".exe")
+            || !seen.insert(executable.to_ascii_lowercase())
+        {
+            return Err(Failure::Malformed);
+        }
+    }
+    crate::backup::verify_artifact(artifact, &input.artifact, 1024 * 1024 * 1024)
+        .map_err(|_| Failure::EvidenceChanged)?;
+    let candidate = serde_json::json!({
+        "version":input.version,
+        "description":input.description,
+        "homepage":format!("https://github.com/{}",input.repository),
+        "license":input.license,
+        "architecture":{"64bit":{
+            "url":format!("https://github.com/{}/releases/download/v{}/{}",input.repository,input.version,input.asset_name),
+            "hash":input.artifact.sha256
+        }},
+        "bin":input.executables
+    });
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "state":"manual_candidate_review",
+        "product":input.product,
+        "repository":input.repository,
+        "version":input.version,
+        "package":input.package,
+        "file":file,
+        "local_artifact":input.artifact,
+        "candidate":candidate,
+        "local_artifact_bytes_verified":true,
+        "license_verified":false,
+        "archive_layout_verified":false,
+        "release_source_authenticated":false,
+        "destination_revalidated":false,
+        "duplicate_absence_proven":false,
+        "installation_verified":false,
+        "submission_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 fn manifest_text(value: &str) -> Option<String> {
     if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
         return None;
@@ -914,6 +1000,7 @@ impl Github {
         let (artifact, sums) = files;
         let preview = match kind {
             "scoop" => scoop_update_preview(bytes, artifact),
+            "scoop-new" => scoop_first_add_preview(bytes, artifact),
             "brew" => brew_update_preview(bytes, artifact),
             "winget" => winget_preview(bytes, artifact),
             _ => return Err(Failure::InvalidPath),
@@ -975,6 +1062,59 @@ struct PackagePlan {
 }
 
 impl Github {
+    /// First-add Scoop candidate review, gated by fresh release and destination
+    /// evidence. Never return a candidate for a known collision or overlap.
+    pub fn scoop_first_add_plan(
+        &self,
+        release_id: u64,
+        asset_id: u64,
+        files: (&std::path::Path, &std::path::Path),
+        bytes: &[u8],
+    ) -> Result<serde_json::Value, Failure> {
+        if bytes.len() > 128 * 1024 {
+            return Err(Failure::Malformed);
+        }
+        let plan: PackagePlan = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        let destination = &plan.destination;
+        if plan.schema_version != 1
+            || !crate::inventory::valid_path(&destination.path)
+            || destination.repository.host() != "github.com"
+            || !crate::forge_capture::valid_package_target(&destination.branch, &destination.file)
+            || !destination.file.starts_with("bucket/")
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let config = serde_json::to_vec(&plan.preview).map_err(|_| Failure::Malformed)?;
+        let mut result =
+            self.verified_package_preview("scoop-new", release_id, asset_id, files, &config)?;
+        if result["preview"]["file"].as_str() != Some(destination.file.as_str()) {
+            return Err(Failure::EvidenceChanged);
+        }
+        let review = self.package_first_add_report(
+            &destination.repository,
+            &destination.path,
+            &destination.branch,
+            &destination.file,
+        )?;
+        let state = review["state"].as_str().ok_or(Failure::Malformed)?;
+        let candidate_retained = state == "manual_first_add_review_required";
+        if !candidate_retained {
+            result["preview"]["candidate"] = serde_json::Value::Null;
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "state":state,
+            "verified_preview":result,
+            "first_add_review":review,
+            "candidate_retained":candidate_retained,
+            "duplicate_absence_proven":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+
     /// Existing custom tap/bucket update review only. Both provider observations
     /// are made within this call; no imported verification flags are trusted.
     pub fn package_plan_report(
@@ -1360,6 +1500,30 @@ mod tests {
         assert_eq!(
             destination_review_state(&preview, &evidence, &destination),
             Err(Failure::EvidenceChanged)
+        );
+    }
+
+    #[test]
+    fn scoop_first_add_candidate_refuses_duplicate_executables() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.zip");
+        std::fs::write(&artifact, b"fixture").unwrap();
+        let digest = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","package":"fixture","version":"1.0.0",
+            "asset_name":"fixture.zip","artifact":digest,"description":"Fixture",
+            "license":"MIT","executables":["fixture.exe"]
+        });
+        let report = scoop_first_add_preview(input.to_string().as_bytes(), &artifact).unwrap();
+        assert_eq!(report["file"], "bucket/fixture.json");
+        assert_eq!(report["candidate"]["bin"], serde_json::json!(["fixture.exe"]));
+        assert_eq!(report["submission_authorized"], false);
+        assert_eq!(report["license_verified"], false);
+        input["executables"] = serde_json::json!(["fixture.exe", "FIXTURE.exe"]);
+        assert_eq!(
+            scoop_first_add_preview(input.to_string().as_bytes(), &artifact),
+            Err(Failure::Malformed)
         );
     }
 }

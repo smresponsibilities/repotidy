@@ -675,3 +675,18 @@ fn package_first_add_rejects_traversal_before_authentication() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn scoop_first_add_plan_refuses_relative_paths() {
+    let output = invoke(&[
+        "package-new-scoop",
+        "7",
+        "9",
+        "fixture.zip",
+        "SHA256SUMS.txt",
+        "config.json",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}
