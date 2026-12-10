@@ -7,6 +7,7 @@ pub mod github;
 pub mod inventory;
 pub mod ledger;
 pub mod obligations;
+pub mod pulls;
 pub mod snapshots;
 
 /// Evidence for an applicable safety condition.

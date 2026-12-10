@@ -106,6 +106,7 @@ pub enum Failure {
     InvalidPath,
     CacheMiss,
     Oversized,
+    SearchIncomplete,
 }
 
 pub trait ReadPages {

@@ -67,3 +67,7 @@ Added exclusive-destination online SQLite backup with bounded backup steps, inte
 ## Explicit historical inventory CLI (#3)
 
 Added opt-in snapshot persistence after a live scan and separate read-only historical retrieval scoped by explicit GitHub actor/selection. Historical JSON always reports historical completeness and live_authority=false; exit is partial rather than success. Missing database is never created by history. CI live scan is blocked before opening a snapshot path. Explicit caller-controlled database path only; no automatic credential store or private default directory. Candidate validation pending.
+
+## Authored external PR discovery (#5)
+
+Added real read-only GitHub search and PR detail adapter, including external upstreams whose fork/head repository is deleted. Stable upstream/PR/author IDs, canonical GitHub API path validation, fixed GET endpoints, search 1,000-result cap and incomplete/unstable count detection, independent detail budget, duplicate refusal, null mergeability, preservation of already observed PRs. Search-index traversal never proves absence. Official references https://docs.github.com/en/rest/search/search and https://docs.github.com/en/rest/pulls/pulls . Four loopback tests authored; candidate CI pending. No live account requests in CI, no checks/review/thread reconciliation or CLI wiring yet.

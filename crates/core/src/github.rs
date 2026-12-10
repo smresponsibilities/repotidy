@@ -19,6 +19,7 @@ const HOST: &str = "github.com";
 #[derive(Deserialize)]
 struct Actor {
     id: u64,
+    login: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +35,7 @@ pub struct Github {
     base: Url,
     authorization: HeaderValue,
     scope: Scope,
+    pub(crate) actor_login: Option<String>,
     pages: BTreeMap<u64, CachedPage>,
 }
 
@@ -75,10 +77,12 @@ impl Github {
                 actor: RepoId::new(HOST, 1).ok_or(Failure::Malformed)?,
                 selection: 1,
             },
+            actor_login: None,
             pages: BTreeMap::new(),
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
+        result.actor_login = actor.login;
         Ok(result)
     }
 
@@ -86,7 +90,7 @@ impl Github {
         self.scope.clone()
     }
 
-    fn endpoint(&self, path: &str) -> Result<Url, Failure> {
+    pub(crate) fn endpoint(&self, path: &str) -> Result<Url, Failure> {
         self.base.join(path).map_err(|_| Failure::Malformed)
     }
 
@@ -101,7 +105,7 @@ impl Github {
         Ok(url)
     }
 
-    fn get<T: DeserializeOwned>(&self, url: Url) -> Result<(T, HeaderMap), Failure> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, url: Url) -> Result<(T, HeaderMap), Failure> {
         let response = self.request(url, None)?;
         Self::decode(response)
     }
@@ -427,6 +431,90 @@ mod tests {
         for value in ["\"v1\"", "W/\"v1\""] {
             assert!(valid_etag(&HeaderValue::from_str(value).unwrap()));
         }
+    }
+
+
+    fn pr_actor() -> (u16,String,String) {
+        (200,String::new(),r#"{"id":9,"login":"fixture-user"}"#.into())
+    }
+    fn search_page(total: u64, incomplete: bool, items: Vec<serde_json::Value>) -> (u16,String,String) {
+        (200,String::new(),serde_json::json!({"total_count":total,"incomplete_results":incomplete,"items":items}).to_string())
+    }
+    fn search_item(number: u64) -> serde_json::Value {
+        serde_json::json!({"number":number,"repository_url":"https://api.github.com/repos/upstream/project",
+            "user":{"id":9},"pull_request":{}})
+    }
+    fn pr_detail(number: u64, author: u64) -> (u16,String,String) {
+        (200,String::new(),serde_json::json!({"id":500+number,"number":number,"user":{"id":author},
+            "state":"closed","merged":true,"draft":false,"mergeable":null,
+            "base":{"repo":{"id":41,"full_name":"upstream/project"}},
+            "head":{"sha":"a".repeat(40),"repo":null}}).to_string())
+    }
+
+    #[test]
+    fn authored_external_pr_survives_deleted_head_repository() {
+        let m = mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,9)]);
+        let client = Github::connect_at("fixture-only",m.base).unwrap();
+        let result = client.authored_pulls(2,100);
+        assert!(result.complete());
+        assert_eq!(result.pulls.len(),1);
+        let pr = &result.pulls[0];
+        assert_eq!(pr.upstream.provider_id(),41);
+        assert_eq!(pr.number,7);
+        assert_eq!(pr.state,crate::pulls::PrState::Merged);
+        assert!(pr.head_repository.is_none());
+        assert_eq!(pr.mergeable,None);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(),3);
+        assert!(trace[1].contains("author%3Afixture-user"));
+        assert_eq!(trace[2],"GET /repos/upstream/project/pulls/7 HTTP/1.1");
+    }
+
+    #[test]
+    fn search_incomplete_cap_and_identity_mismatch_are_partial() {
+        let m = mock(vec![pr_actor(),search_page(1001,true,vec![search_item(7)]),pr_detail(7,9)]);
+        let client = Github::connect_at("fixture-only",m.base).unwrap();
+        let result = client.authored_pulls(1,100);
+        assert!(!result.complete());
+        assert_eq!(result.pulls.len(),1);
+        assert_eq!(result.failure,Some(Failure::SearchIncomplete));
+        assert_eq!(m.handle.join().unwrap().len(),3);
+
+        let m = mock(vec![pr_actor(),search_page(1,false,vec![search_item(7)]),pr_detail(7,99)]);
+        let client = Github::connect_at("fixture-only",m.base).unwrap();
+        let result = client.authored_pulls(2,100);
+        assert!(!result.complete());
+        assert!(result.pulls.is_empty());
+        assert_eq!(result.failure,Some(Failure::Forbidden));
+        assert_eq!(m.handle.join().unwrap().len(),3);
+    }
+
+    #[test]
+    fn hostile_search_repository_url_is_never_requested() {
+        let mut item = search_item(7);
+        item["repository_url"] = "https://example.invalid/repos/upstream/project".into();
+        let m = mock(vec![pr_actor(),search_page(1,false,vec![item])]);
+        let client = Github::connect_at("fixture-only",m.base).unwrap();
+        let result = client.authored_pulls(2,100);
+        assert_eq!(result.failure,Some(Failure::WrongHost));
+        assert_eq!(m.handle.join().unwrap().len(),2);
+    }
+
+    #[test]
+    fn detail_budget_and_duplicate_search_hits_do_not_claim_completeness() {
+        let m = mock(vec![pr_actor(),search_page(2,false,vec![search_item(7),search_item(8)]),pr_detail(7,9)]);
+        let client = Github::connect_at("fixture-only",m.base).unwrap();
+        let result = client.authored_pulls(2,1);
+        assert_eq!(result.failure,Some(Failure::PageBudget));
+        assert_eq!(result.pulls.len(),1);
+        assert_eq!(m.handle.join().unwrap().len(),3);
+
+        let m = mock(vec![pr_actor(),search_page(2,false,vec![search_item(7),search_item(7)]),pr_detail(7,9)]);
+        let client = Github::connect_at("fixture-only",m.base).unwrap();
+        let result = client.authored_pulls(2,100);
+        assert_eq!(result.failure,Some(Failure::DuplicateIdentity));
+        assert_eq!(result.pulls.len(),1);
+        assert_eq!(m.handle.join().unwrap().len(),3);
     }
 
     fn actor() -> (u16, String, String) {
