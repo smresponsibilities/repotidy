@@ -139,7 +139,10 @@ fn squash_ancestry_tree_and_later_commit() {
     fixture.git(&fixture.repo, &["commit", "-qm", "squash"]);
     assert_eq!(
         fixture
-            .output(&fixture.repo, &["merge-base", "--is-ancestor", &head, "main"])
+            .output(
+                &fixture.repo,
+                &["merge-base", "--is-ancestor", &head, "main"]
+            )
             .status
             .code(),
         Some(1)
@@ -182,9 +185,7 @@ fn locked_worktree_and_untracked_bundle_exclusion() {
     );
     fs::write(linked.join("untracked file"), "local only").unwrap();
     let worktrees = fixture.git(&fixture.repo, &["worktree", "list", "--porcelain", "-z"]);
-    assert!(worktrees
-        .split(|b| *b == 0)
-        .any(|s| s == b"locked fixture"));
+    assert!(worktrees.split(|b| *b == 0).any(|s| s == b"locked fixture"));
     let status = fixture.git(&linked, &["status", "--porcelain=v2", "-z"]);
     assert!(status.split(|b| *b == 0).any(|s| s == b"? untracked file"));
     let bundle = fixture.root.join("all.bundle");
