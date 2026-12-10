@@ -7,3 +7,7 @@ Fixtures: A clean merged fork; B squash merge with unique SHA; C open PR on non-
 ## Expanded adversarial matrix
 
 RT-C01–RT-C21 in [deep audit](COMPETITOR_DEEP_DIVE.md) add other-author PR, renamed/missing head, partial GraphQL after first page, >10 associated PRs, post-merge unique commits, same-day backups, LFS/assets, forge identity loss, scan cap, stale head, auth scope, recurring obligation, stale DB, dry-run HTTP trace, revoked permissions, packaging, privacy egress, legacy credential migration and host IDs. Baselines: each direct tool and a composed workflow (gh-dash + fork cleaner + metadata backup + manual ledger). Capture cold/warm 10/100/1000 fixture performance, API count, incomplete-scope correctness, time-to-action and restore fidelity. No measurements yet.
+
+## Issue-derived regression coverage
+
+Map RT-U01–RT-U33 from [usage and user evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md) into existing cases, especially author filters never affecting protection, stacked PR dependencies, signed-log parsing, separate push/fetch URLs, auth status vs effective access, stale/missing archive metadata, partial-success exit codes, per-asset provenance and terminal focus. Real reports are not reproduced defects. Compare notification clients and multi-repo status tools as separate workflow baselines.
