@@ -181,3 +181,7 @@ All tickets proposed, not implemented. Each evidence requirement includes exact 
 - Regression: Native package install/upgrade and scorecard.
 - Security: Supply chain.
 - Evidence: attach exact command, commit, sanitized fixture and output demonstrating acceptance; mark untested cases explicitly.
+
+## GitHub epic mapping and dependency refinement
+
+[DELIVERY_EPICS.md](DELIVERY_EPICS.md) links actual issues E01–E12 (#2–#13), covering all RT-001–018 work packages with individual checklists. RT-001 competitor evidence remains required for P0 closure but does not block an isolated E01 read-only Rust spike. RT-002 read-only prerequisite blocks E02 implementation until tested. Split RT-013 into manual mappings + first WinGet observation (E05) and remaining adapters (E09); split RT-018 into read-only alpha native evidence (E01/E06/E12) and advanced/restricted release gates (E12, RT-016 only if shipping mutation). RT-014 reconstruction/RT-015 transfer planning retain safety prerequisites, independent observations can proceed. RT-017 CLI read-model work begins earlier, TUI/MCP parity later. Do not close issues until concrete acceptance evidence. See market pilot E06.
