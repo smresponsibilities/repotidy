@@ -48,6 +48,12 @@ pub struct RequestProgress {
     pub stopped:Option<Failure>,
 }
 
+#[derive(Clone,Copy,Debug,Default,Eq,PartialEq,serde::Serialize)]
+pub struct RateLimitHint {
+    pub retry_after_seconds:Option<u64>,
+    pub reset_unix:Option<u64>,
+}
+
 pub type ProgressJson = serde_json::Value;
 
 pub struct Github {
@@ -61,6 +67,7 @@ pub struct Github {
     deadline: Instant,
     attempted: Cell<usize>,
     stopped: Cell<Option<Failure>>,
+    rate_hint: Cell<Option<RateLimitHint>>,
 }
 
 #[derive(Clone)]
@@ -97,6 +104,7 @@ impl Github {
         authorization.set_sensitive(true);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .no_proxy()
             .referer(false)
             .timeout(Duration::from_secs(15))
@@ -117,6 +125,7 @@ impl Github {
             deadline,
             attempted:Cell::new(0),
             stopped:Cell::new(None),
+            rate_hint:Cell::new(None),
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
@@ -132,7 +141,11 @@ impl Github {
         RequestProgress{attempted:self.attempted.get(),max_requests:self.limits.max_requests,stopped}
     }
 
-    pub fn request_progress_json(&self)->ProgressJson {serde_json::json!(self.request_progress())}
+    pub fn request_progress_json(&self)->ProgressJson {
+        let mut output=serde_json::json!(self.request_progress());
+        output["rate_limit_hint"]=serde_json::json!(self.rate_hint.get());
+        output
+    }
 
     pub fn scope(&self) -> Scope {
         self.scope.clone()
@@ -168,7 +181,7 @@ impl Github {
 
     pub(crate) fn get<T: DeserializeOwned>(&self, url: Url) -> Result<(T, HeaderMap), Failure> {
         let response = self.request(url, None)?;
-        Self::decode(response)
+        self.decode(response)
     }
 
     fn request(
@@ -205,11 +218,16 @@ impl Github {
         if status==429 || response.headers().get("x-ratelimit-remaining").is_some_and(|v|v=="0")
             || (status==403 && response.headers().contains_key("retry-after")){
             self.stopped.set(Some(Failure::RateLimited));
+            self.rate_hint.set(Some(RateLimitHint{
+                retry_after_seconds: numeric_header(response.headers(),"retry-after"),
+                reset_unix:numeric_header(response.headers(),"x-ratelimit-reset"),
+            }));
         }
         Ok(response)
     }
 
     fn decode<T: DeserializeOwned>(
+        &self,
         response: reqwest::blocking::Response,
     ) -> Result<(T, HeaderMap), Failure> {
         let status = response.status().as_u16();
@@ -243,6 +261,7 @@ impl Github {
         if body.len() as u64 > LIMIT {
             return Err(Failure::Oversized);
         }
+        if Instant::now()>=self.deadline {self.stopped.set(Some(Failure::Deadline));return Err(Failure::Deadline);}
         let data = serde_json::from_slice(&body).map_err(|_| Failure::Malformed)?;
         Ok((data, headers))
     }
@@ -331,7 +350,7 @@ impl ReadPages for Github {
         }
         // Do not retain a stale cached page after any non-304 response.
         self.pages.remove(&page);
-        let (rows, headers): (Vec<WireRepo>, _) = match Self::decode(response) {
+        let (rows, headers): (Vec<WireRepo>, _) = match self.decode(response) {
             Ok(value) => value,
             Err(error) => {
                 self.pages.clear();
@@ -387,6 +406,13 @@ impl ReadPages for Github {
         }
         Ok(result)
     }
+}
+
+fn numeric_header(headers:&HeaderMap,name:&str)->Option<u64>{
+    let mut values=headers.get_all(name).iter();
+    let value=values.next()?.to_str().ok()?;
+    if values.next().is_some() || value.is_empty() || !value.bytes().all(|b|b.is_ascii_digit()) {return None;}
+    value.parse().ok()
 }
 
 fn valid_etag(value: &HeaderValue) -> bool {
@@ -1098,6 +1124,25 @@ mod tests {
         assert_eq!(scan(&mut client,scope,10).failure,Some(Failure::Deadline));
         assert_eq!(client.request_progress().attempted,1);
         assert_eq!(m.handle.join().unwrap().len(),1);
+    }
+
+
+    #[test]
+    fn quota_stop_exposes_only_valid_numeric_cooldown_hints(){
+        let m=mock(vec![actor(),(429,"Retry-After: 61\r\nX-RateLimit-Reset: 1900000000\r\n".into(),String::new())]);
+        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
+        let scope=client.scope();
+        assert_eq!(scan(&mut client,scope,10).failure,Some(Failure::RateLimited));
+        let output=client.request_progress_json();
+        assert_eq!(output["rate_limit_hint"]["retry_after_seconds"],61);
+        assert_eq!(output["rate_limit_hint"]["reset_unix"],1900000000u64);
+        assert_eq!(m.handle.join().unwrap().len(),2);
+        let mut headers=HeaderMap::new();
+        headers.insert("retry-after",HeaderValue::from_static("untrusted-text"));
+        assert_eq!(numeric_header(&headers,"retry-after"),None);
+        headers.insert("retry-after",HeaderValue::from_static("60"));
+        headers.append("retry-after",HeaderValue::from_static("61"));
+        assert_eq!(numeric_header(&headers,"retry-after"),None);
     }
 
     fn actor() -> (u16, String, String) {
