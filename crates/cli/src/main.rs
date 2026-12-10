@@ -318,7 +318,11 @@ fn discover_root(root: &str, depth: &str, limit: &str) -> Outcome {
         return Outcome::Invalid;
     };
     let root = Path::new(root);
-    if !root.is_absolute() || root.parent().is_none() || depth > 32 || !(1..=100000).contains(&limit) {
+    if !root.is_absolute()
+        || root.parent().is_none()
+        || depth > 32
+        || !(1..=100000).contains(&limit)
+    {
         return Outcome::Invalid;
     }
     let report = repotidy_core::discovery::discover(root, &[], depth, limit);
