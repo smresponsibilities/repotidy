@@ -123,3 +123,7 @@ Distribution plan: standalone binary, install tests on all platforms, optional g
 ## 8. Open research and evidence gaps
 
 Exact primary release asset downloads and unique usage unavailable for most competitors; finish per-version asset manifest and package download window with authorized public-network runner. Need pin source and LICENSE for git-tidy conflict, fork-janitor, caub, RepoReaper and gh-repo-manager; issue histories, maintainers and contributors per direct competitor; deeper independent community use cases including HN. No real competitor execution or mutation tests performed. Do not mistake source inspection, stars, package listing or vendor testimonials for runtime validation. Continue P0, not implementation readiness.
+
+## Fourth pass: time series and observed usage
+
+[COMPETITOR_USAGE_AND_USER_EVIDENCE.md](COMPETITOR_USAGE_AND_USER_EVIDENCE.md) adds gh-dash historical snapshots, seven primary Homebrew package/cask install windows, 17 new adjacent tools, and 33 issue-derived requirements. Direct evidence: a 2021 delete-github-forks user reported removing over 50 forks; no active-user totals or retention measurement. New adjacent benchmarks include DevHub, Gitify, Octobox, Git Town, gita, multi-gitter and myrepos. Do not add stars across lineages or infer unique installs.
