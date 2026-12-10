@@ -69,10 +69,7 @@ fn staging(destination: &Path) -> Result<tempfile::NamedTempFile, StreamError> {
     tempfile::NamedTempFile::new_in(parent).map_err(|_| StreamError::Io)
 }
 
-fn publish(
-    staged: tempfile::NamedTempFile,
-    destination: &Path,
-) -> Result<(), StreamError> {
+fn publish(staged: tempfile::NamedTempFile, destination: &Path) -> Result<(), StreamError> {
     staged.as_file().sync_all().map_err(|_| StreamError::Io)?;
     staged.persist_noclobber(destination).map_err(|e| {
         if e.error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -121,16 +118,16 @@ pub fn seal_file(
     let mut buf = Zeroizing::new(vec![0; CHUNK]);
     for index in 0..frames {
         let n = remaining.min(CHUNK as u64) as usize;
-        input.read_exact(&mut buf[..n]).map_err(|_| StreamError::Io)?;
+        input
+            .read_exact(&mut buf[..n])
+            .map_err(|_| StreamError::Io)?;
         let tag = cipher
-            .seal_in_place_separate_tag(
-                nonce(index),
-                Aad::from(aad(&header, index)),
-                &mut buf[..n],
-            )
+            .seal_in_place_separate_tag(nonce(index), Aad::from(aad(&header, index)), &mut buf[..n])
             .map_err(|_| StreamError::Authentication)?;
         staged.write_all(&buf[..n]).map_err(|_| StreamError::Io)?;
-        staged.write_all(tag.as_ref()).map_err(|_| StreamError::Io)?;
+        staged
+            .write_all(tag.as_ref())
+            .map_err(|_| StreamError::Io)?;
         remaining -= n as u64;
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
@@ -175,7 +172,9 @@ pub fn restore_file(
     let mut remaining = size;
     for index in 0..frames {
         let n = remaining.min(CHUNK as u64) as usize;
-        input.read_exact(&mut buf[..n + TAG]).map_err(|_| StreamError::Io)?;
+        input
+            .read_exact(&mut buf[..n + TAG])
+            .map_err(|_| StreamError::Io)?;
         let plaintext = cipher
             .open_in_place(
                 nonce(index),
@@ -250,7 +249,9 @@ mod tests {
         swapped.extend_from_slice(&original[HEADER..HEADER + frame]);
         for damaged in [&swapped[..], &original[..original.len() - 1]] {
             fs::write(&sealed, damaged).unwrap();
-            assert!(restore_file(&sealed, &restored, Purpose::GitBundle, &context, &recovery).is_err());
+            assert!(
+                restore_file(&sealed, &restored, Purpose::GitBundle, &context, &recovery).is_err()
+            );
             assert!(!restored.exists());
         }
         fs::write(&sealed, original).unwrap();

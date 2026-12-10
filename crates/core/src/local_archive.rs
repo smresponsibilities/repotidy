@@ -52,15 +52,19 @@ fn portable(name: &str) -> bool {
         || name == ".."
         || name.ends_with(['.', ' '])
         || name.eq_ignore_ascii_case(".git")
-        || name.bytes().any(|b| !(32..=126).contains(&b) || b"<>:\"/\\|?*".contains(&b))
+        || name
+            .bytes()
+            .any(|b| !(32..=126).contains(&b) || b"<>:\"/\\|?*".contains(&b))
     {
         return false;
     }
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-    !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        && !(stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && matches!(stem.as_bytes()[3], b'0'..=b'9'))
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !(stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(stem.as_bytes()[3], b'0'..=b'9'))
 }
 
 fn ordinary(meta: &Metadata) -> bool {
@@ -99,11 +103,15 @@ fn executable(meta: &Metadata) -> bool {
 
 fn inspect(root: &Path, scope: TreeScope) -> Result<Manifest, TreeError> {
     let mut entries = Vec::new();
+    let mut total = 0u64;
     let mut pending = vec![(String::new(), root.to_path_buf())];
     while let Some((prefix, directory)) = pending.pop() {
         for entry in fs::read_dir(directory).map_err(|_| TreeError::Io)? {
             let entry = entry.map_err(|_| TreeError::Io)?;
-            let name = entry.file_name().into_string().map_err(|_| TreeError::Invalid)?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| TreeError::Invalid)?;
             let path = entry.path();
             let meta = fs::symlink_metadata(&path).map_err(|_| TreeError::Io)?;
             if prefix.is_empty() && scope == TreeScope::WorkingTree && name == ".git" {
@@ -124,6 +132,10 @@ fn inspect(root: &Path, scope: TreeScope) -> Result<Manifest, TreeError> {
                 return Err(TreeError::Limit);
             }
             let artifact = if meta.is_file() {
+                total = total.checked_add(meta.len()).ok_or(TreeError::Limit)?;
+                if total > MAX_ARCHIVE - MAX_MANIFEST as u64 - 12 {
+                    return Err(TreeError::Limit);
+                }
                 Some(hash_artifact(&path, MAX_ARCHIVE).map_err(|_| TreeError::Io)?)
             } else {
                 pending.push((relative.clone(), path));
@@ -167,7 +179,10 @@ fn validate(manifest: &Manifest) -> Result<(), TreeError> {
         }
         if let Some(artifact) = &row.artifact {
             if artifact.sha256.len() != 64
-                || !artifact.sha256.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                || !artifact
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
             {
                 return Err(TreeError::Invalid);
             }
@@ -200,7 +215,12 @@ fn copy_exact(
         output.write_all(&buf[..n]).map_err(|_| TreeError::Io)?;
         remaining -= n as u64;
     }
-    let actual: String = ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let actual: String = ctx
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if actual != expected.sha256 {
         return Err(TreeError::Changed);
     }
@@ -208,7 +228,12 @@ fn copy_exact(
 }
 
 fn reject_external_git(root: &Path) -> Result<(), TreeError> {
-    for name in ["commondir", "worktrees", "objects/info/alternates", "objects/info/http-alternates"] {
+    for name in [
+        "commondir",
+        "worktrees",
+        "objects/info/alternates",
+        "objects/info/http-alternates",
+    ] {
         match fs::symlink_metadata(root.join(name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(TreeError::Invalid),
@@ -253,7 +278,9 @@ pub fn pack_tree(
     }
     let mut output = tempfile::NamedTempFile::new_in(scratch).map_err(|_| TreeError::Io)?;
     output.write_all(MAGIC).map_err(|_| TreeError::Io)?;
-    output.write_all(&(bytes.len() as u32).to_be_bytes()).map_err(|_| TreeError::Io)?;
+    output
+        .write_all(&(bytes.len() as u32).to_be_bytes())
+        .map_err(|_| TreeError::Io)?;
     output.write_all(&bytes).map_err(|_| TreeError::Io)?;
     for row in &manifest.entries {
         if let Some(artifact) = &row.artifact {
@@ -350,25 +377,53 @@ mod tests {
         let git = pack_tree(&repo.join(".git"), root.path(), TreeScope::GitDirectory).unwrap();
         fs::rename(&repo, root.path().join("offline")).unwrap();
         let restored = rehearse_tree(tree.path(), root.path(), TreeScope::WorkingTree).unwrap();
-        assert_eq!(fs::read(restored.path().join("tracked")).unwrap(), b"changed file");
-        assert_eq!(fs::read(restored.path().join("ignored")).unwrap(), b"ignored file");
+        assert_eq!(
+            fs::read(restored.path().join("tracked")).unwrap(),
+            b"changed file"
+        );
+        assert_eq!(
+            fs::read(restored.path().join("ignored")).unwrap(),
+            b"ignored file"
+        );
         assert!(restored.path().join("empty-directory").is_dir());
-        assert_eq!(fs::metadata(restored.path().join("empty")).unwrap().len(), 0);
+        assert_eq!(
+            fs::metadata(restored.path().join("empty")).unwrap().len(),
+            0
+        );
         assert!(!restored.path().join(".git").exists());
         let restored = rehearse_tree(git.path(), root.path(), TreeScope::GitDirectory).unwrap();
-        assert_eq!(fs::read(restored.path().join("config")).unwrap(), b"fixture config");
+        assert_eq!(
+            fs::read(restored.path().join("config")).unwrap(),
+            b"fixture config"
+        );
     }
 
     #[test]
     fn malformed_paths_and_case_collisions_refused() {
-        for name in ["..", "CON.txt", "a/b", "x\\y", "trailing.", ".git", "a:stream"] {
+        for name in [
+            "..",
+            "CON.txt",
+            "a/b",
+            "x\\y",
+            "trailing.",
+            ".git",
+            "a:stream",
+        ] {
             assert!(!portable(name));
         }
         let manifest = Manifest {
             scope: TreeScope::WorkingTree,
             entries: vec![
-                Row { path: "A".into(), artifact: None, executable: false },
-                Row { path: "a".into(), artifact: None, executable: false },
+                Row {
+                    path: "A".into(),
+                    artifact: None,
+                    executable: false,
+                },
+                Row {
+                    path: "a".into(),
+                    artifact: None,
+                    executable: false,
+                },
             ],
         };
         assert_eq!(validate(&manifest), Err(TreeError::Invalid));

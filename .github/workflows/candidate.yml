@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; bounded local tree capture and aggregate rehearsal
+# Candidate source validation; consolidated formatted final regression
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

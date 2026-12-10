@@ -241,3 +241,7 @@ Candidate 48566362075 passed 108 tests including doc tests and strict Clippy aft
 ## Windows capture diagnostic and compatibility candidate
 
 SQLite candidate 48567317608 passed 110 tests including doctest and strict Clippy. Native Windows 48567119266 passed lint then failed two trusted capture fixtures with generic GitFailed; exact subprocess unknown. Git-for-Windows extended canonical path incompatibility is a documented hypothesis (https://github.com/block/buzz/issues/3707). Keep canonical filesystem checks but convert ordinary local drive paths at Git argument/env boundary; reject UNC/device, ambiguous trailing space/dot and long paths rather than changing meaning. Added fixed operation enum/exit code without stderr or private path logging, and Windows-only path conversion fixture. CI needed to confirm actual cause; no success claim. No broader Windows ACL/race guarantee.
+
+## Consolidated pass validation correction
+
+Candidate 48570099409 identified two recovery key dereference/type-coercion compile errors. Applied exact CI rustfmt export from 48570763715 to five files, corrected both errors by binding recovered zeroizing key before borrowing, and added early aggregate byte budget enforcement during tree inspection. New candidate and native CI triggered; no success claim for these latest features until results. Prior 119-test candidate, native Git baseline and Linux signed provenance succeeded on e74b7f8. No main changes or release.

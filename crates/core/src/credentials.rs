@@ -165,7 +165,9 @@ mod native {
 
         /// Explicit only. Removing the sole recovery key can make backups unreadable.
         pub fn remove_recovery_key(&self, id: &[u8; 32]) -> Result<(), CredentialError> {
-            self.recovery_entry(id)?.delete_credential().map_err(map_error)
+            self.recovery_entry(id)?
+                .delete_credential()
+                .map_err(map_error)
         }
 
         fn entry(&self, slot: &CredentialSlot) -> Result<Entry, CredentialError> {

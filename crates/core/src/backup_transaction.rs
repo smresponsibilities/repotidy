@@ -84,7 +84,9 @@ pub fn capture_selected(
             .ok_or(StreamError::Invalid)?;
         row.coverage = Coverage::Declared { artifact };
     }
-    manifest.validate(&snapshot).map_err(|_| StreamError::Invalid)?;
+    manifest
+        .validate(&snapshot)
+        .map_err(|_| StreamError::Invalid)?;
     let bytes = serde_json::to_vec(&manifest).map_err(|_| StreamError::Invalid)?;
     let mut temp = tempfile::NamedTempFile::new_in(destination).map_err(|_| StreamError::Io)?;
     use std::io::Write;
@@ -123,14 +125,19 @@ pub fn rehearse_selected(
     {
         return Err(StreamError::Oversized);
     }
+    let recovery = load(&id)?;
     restore_file(
         &capture.join("manifest.sealed"),
         &manifest_path,
         Purpose::Manifest,
         &id,
-        &load(&id)?,
+        &recovery,
     )?;
-    if fs::metadata(&manifest_path).map_err(|_| StreamError::Io)?.len() > 64 * 1024 {
+    if fs::metadata(&manifest_path)
+        .map_err(|_| StreamError::Io)?
+        .len()
+        > 64 * 1024
+    {
         return Err(StreamError::Oversized);
     }
     let bytes = fs::read(&manifest_path).map_err(|_| StreamError::Io)?;
@@ -144,10 +151,11 @@ pub fn rehearse_selected(
                     .map_err(|_| StreamError::Authentication)?;
                 let id = context(&snapshot, label);
                 let restored = scratch.path().join(label);
-                restore_file(&source, &restored, purpose, &id, &load(&id)?)?;
+                let recovery = load(&id)?;
+                restore_file(&source, &restored, purpose, &id, &recovery)?;
                 if row.component == Component::Ledger {
-                    let digest = hash_artifact(&restored, MAX_ARTIFACT)
-                        .map_err(|_| StreamError::Io)?;
+                    let digest =
+                        hash_artifact(&restored, MAX_ARTIFACT).map_err(|_| StreamError::Io)?;
                     crate::ledger::Ledger::verify_backup(&restored, &digest, MAX_ARTIFACT)
                         .map_err(|_| StreamError::Authentication)?;
                 }

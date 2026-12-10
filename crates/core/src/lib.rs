@@ -22,8 +22,8 @@ pub mod obligations;
 pub mod pull_evidence;
 pub mod pulls;
 pub mod report;
-pub mod retention;
 pub mod required_checks;
+pub mod retention;
 pub mod snapshots;
 pub mod winget;
 
