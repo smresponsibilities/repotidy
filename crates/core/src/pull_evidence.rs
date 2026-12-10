@@ -462,7 +462,7 @@ impl Github {
     /// Bounded authored-PR queue; never treats absent threads or stacks as clear.
     pub fn attention_queue(&self, detail_budget: usize) -> serde_json::Value {
         use crate::pulls::PrState;
-        let discovery = self.authored_pulls(10, detail_budget.min(20));
+        let discovery = self.authored_open_pulls(detail_budget.min(20));
         let mut rows = Vec::new();
         for pr in &discovery.pulls {
             let mut action = "insufficient_evidence";
@@ -477,26 +477,25 @@ impl Github {
                 PrState::ClosedUnmerged => action = "closed_unmerged",
                 PrState::Open if pr.draft => action = "draft",
                 PrState::Open => {
-                    match self.exact_head_evidence(pr) {
-                        Ok(evidence) => {
-                            match self.required_head_evidence(pr) {
-                                Ok(policy) => {
-                                    required = match policy.required_head_checks {
-                                        Evidence::Pass => "pass",
-                                        Evidence::Fail => "fail",
-                                        Evidence::Unknown => "unknown",
-                                    };
-                                    if evidence.review.value == Review::ChangesRequested {
-                                        action = "review_requested";
-                                        actor = "contributor";
-                                    } else if policy.required_head_checks == Evidence::Fail {
-                                        action = "required_head_check_failed";
-                                    } else if evidence.check.value == Check::Running {
-                                        action = "observed_head_check_running";
-                                        actor = "automation";
-                                    }
-                                }
-                                Err(failure) => warnings.push(failure),
+                    let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
+                        self.required_head_evidence(pr)
+                            .map(|policy| (evidence, policy))
+                    });
+                    match evidence {
+                        Ok((evidence, policy)) => {
+                            required = match policy.required_head_checks {
+                                Evidence::Pass => "pass",
+                                Evidence::Fail => "fail",
+                                Evidence::Unknown => "unknown",
+                            };
+                            if evidence.review.value == Review::ChangesRequested {
+                                action = "review_requested";
+                                actor = "contributor";
+                            } else if policy.required_head_checks == Evidence::Fail {
+                                action = "required_head_check_failed";
+                            } else if evidence.check.value == Check::Running {
+                                action = "observed_head_check_running";
+                                actor = "automation";
                             }
                         }
                         Err(failure) => warnings.push(failure),
@@ -519,6 +518,7 @@ impl Github {
             "schema_version": 1,
             "scope": discovery.scope,
             "completeness": "partial",
+            "search_filter": "open_authored",
             "search_pages": discovery.search_pages,
             "detail_requests": discovery.detail_requests,
             "search_failure": discovery.failure,

@@ -146,6 +146,19 @@ impl Github {
     /// The API caps each query at 1,000 results; cap and unstable counts are partial.
     /// Detail requests are bounded independently, and only canonical GET paths are used.
     pub fn authored_pulls(&self, page_budget: usize, detail_budget: usize) -> PrDiscovery {
+        self.authored_pulls_filtered(page_budget, detail_budget, false)
+    }
+
+    pub(crate) fn authored_open_pulls(&self, detail_budget: usize) -> PrDiscovery {
+        self.authored_pulls_filtered(10, detail_budget, true)
+    }
+
+    fn authored_pulls_filtered(
+        &self,
+        page_budget: usize,
+        detail_budget: usize,
+        open_only: bool,
+    ) -> PrDiscovery {
         let mut result = PrDiscovery {
             scope: self.scope(),
             pulls: Vec::new(),
@@ -173,8 +186,13 @@ impl Github {
                     return result;
                 }
             };
+            let query = if open_only {
+                format!("is:pr is:open author:{login}")
+            } else {
+                format!("is:pr author:{login}")
+            };
             url.query_pairs_mut()
-                .append_pair("q", &format!("is:pr author:{login}"))
+                .append_pair("q", &query)
                 .append_pair("sort", "created")
                 .append_pair("order", "asc")
                 .append_pair("per_page", "100")
@@ -230,6 +248,9 @@ impl Github {
                         return result;
                     }
                 };
+                if open_only && detail.state != PrState::Open {
+                    result.failure = Some(Failure::EvidenceChanged);
+                }
                 if !seen_prs.insert((detail.upstream.clone(), detail.number)) {
                     result.failure = Some(Failure::DuplicateIdentity);
                     return result;
