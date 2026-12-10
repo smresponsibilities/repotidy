@@ -23,3 +23,7 @@ Read [FEATURE_FEASIBILITY_MATRIX.md](FEATURE_FEASIBILITY_MATRIX.md) and [FEASIBI
 ## Sixth research pass
 
 Read [DEPENDENCY_AND_OFFLINE_RESEARCH.md](DEPENDENCY_AND_OFFLINE_RESEARCH.md). Actual offline Git/SQLite probe passed 14/14 twice, identical output, remote blobs matched local. RT-002 partially evidenced, not closed; no Rust/Cargo/gh available and DNS fails. Next use native network-enabled isolated runner for Rust build comparisons, mock provider coverage, native credential and platform tests, exact competitor downloads and controlled competitor runs. Do not repeat identical dependency survey or claim production readiness.
+
+## Eighth pass: executable delivery roadmap
+
+[DELIVERY_EPICS.md](DELIVERY_EPICS.md) is the current issue tracker map: 12 real open epics #2–#13 cover all 18 RT work packages, including read-only alpha, market pilot, native CI, safety/recovery and optional mutation. Start #2 with isolated Rust workspace/native CI; no production credentials. Then #3, #4, parallel #5/#6, #7 alpha and #13 read-only distribution subset. No code or CI implemented in this pass. Competitor and native proof gaps remain; no issue closure or publishing without evidence/authorization.
