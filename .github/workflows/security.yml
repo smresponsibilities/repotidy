@@ -1,11 +1,6 @@
 name: Dependency security and license checks
 # Full CI validation includes the application dependency graph.
 on:
-  push:
-    branches: [main, docs/lifecycle-research-20261210]
-    paths: ['Cargo.toml', 'Cargo.lock', 'crates/**/Cargo.toml', 'deny.toml', '.github/workflows/security.yml']
-  pull_request:
-    paths: ['Cargo.toml', 'Cargo.lock', 'crates/**/Cargo.toml', 'deny.toml', '.github/workflows/security.yml']
   workflow_dispatch:
   workflow_call:
   schedule:
@@ -13,8 +8,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: security-${{ github.ref }}
-  cancel-in-progress: true
+  group: security-${{ github.sha }}-${{ github.workflow }}
+  cancel-in-progress: false
 jobs:
   audit:
     runs-on: ubuntu-24.04

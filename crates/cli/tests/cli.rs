@@ -194,15 +194,35 @@ fn report_creates_new_file_without_overwriting() {
 }
 
 #[test]
-fn native_credential_cli_is_explicit_and_blocks_real_slots_in_ci(){
-    let exe=env!("CARGO_BIN_EXE_repotidy");
+fn native_credential_cli_is_explicit_and_blocks_real_slots_in_ci() {
+    let exe = env!("CARGO_BIN_EXE_repotidy");
     for args in [
-        vec!["credential-save","--actor","1","--selection","1","--token-stdin"],
-        vec!["credential-remove","--actor","1","--selection","1"],
-        vec!["scan","--credential","1","1","--json"],
-    ]{
-        let output=Command::new(exe).args(args).env("GITHUB_ACTIONS","true").output().unwrap();
-        assert_eq!(output.status.code(),Some(3));
+        vec![
+            "credential-save",
+            "--actor",
+            "1",
+            "--selection",
+            "1",
+            "--token-stdin",
+        ],
+        vec!["credential-remove", "--actor", "1", "--selection", "1"],
+        vec!["scan", "--credential", "1", "1", "--json"],
+    ] {
+        let output = Command::new(exe)
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
     }
-    assert_eq!(Command::new(exe).args(["scan","--credential","0","1","--json"]).env("GITHUB_ACTIONS","true").output().unwrap().status.code(),Some(4));
+    assert_eq!(
+        Command::new(exe)
+            .args(["scan", "--credential", "0", "1", "--json"])
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(4)
+    );
 }

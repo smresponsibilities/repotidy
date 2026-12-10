@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: root native credential dependency candidate
+# Candidate source validation; locked graph required
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
@@ -16,17 +16,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
-      - name: Resolve intentional root dependency change
-        env:
-          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
-        run: cargo metadata --format-version 1 > /tmp/repotidy-metadata.json
       - name: Format candidate and export exact diff
         run: |
           mkdir -p evidence
           git rev-parse HEAD > evidence/base.txt
           cargo fmt --all
           git diff --binary > evidence/format.patch
-          python ci/export-ci-files.py --source-only --root-lock
+          python ci/export-ci-files.py --source-only
       - name: Lint candidate without suppressing warnings
         run: |
           set -o pipefail

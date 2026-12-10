@@ -39,9 +39,9 @@ impl SessionToken {
         bytes.truncate(trimmed);
         Ok(Self(bytes))
     }
-    fn from_stored(bytes:Vec<u8>)->Result<Self,CredentialError>{
-        let bytes=Zeroizing::new(bytes);
-        if bytes.is_empty() || bytes.len()>MAX || !bytes.iter().all(|b|b.is_ascii_graphic()){
+    fn from_stored(bytes: Vec<u8>) -> Result<Self, CredentialError> {
+        let bytes = Zeroizing::new(bytes);
+        if bytes.is_empty() || bytes.len() > MAX || !bytes.iter().all(|b| b.is_ascii_graphic()) {
             return Err(CredentialError::Invalid);
         }
         Ok(Self(bytes))
@@ -83,55 +83,70 @@ pub trait CredentialSource {
     fn load(&self, slot: &CredentialSlot) -> Result<SessionToken, CredentialError>;
 }
 
-
 mod native {
     use super::*;
-    use keyring_core::{CredentialStore,Entry,Error};
+    use keyring_core::{CredentialStore, Entry, Error};
     use std::sync::Arc;
 
     /// Directly bound OS store. No global default, mock, sample or plaintext fallback.
-    pub struct NativeStore { store:Arc<CredentialStore> }
+    pub struct NativeStore {
+        store: Arc<CredentialStore>,
+    }
 
-    fn map_error(error:Error)->CredentialError{
-        match error{
-            Error::NoEntry=>CredentialError::Missing,
-            Error::NoStorageAccess(_)=>CredentialError::Locked,
-            _=>CredentialError::Unavailable,
+    fn map_error(error: Error) -> CredentialError {
+        match error {
+            Error::NoEntry => CredentialError::Missing,
+            Error::NoStorageAccess(_) => CredentialError::Locked,
+            _ => CredentialError::Unavailable,
         }
     }
-    impl NativeStore{
-        pub fn open()->Result<Self,CredentialError>{
-            #[cfg(target_os="linux")]
-            let store:Arc<CredentialStore>=dbus_secret_service_keyring_store::Store::new().map_err(map_error)?;
-            #[cfg(target_os="windows")]
-            let store:Arc<CredentialStore>=windows_native_keyring_store::Store::new().map_err(map_error)?;
-            #[cfg(target_os="macos")]
-            let store:Arc<CredentialStore>=apple_native_keyring_store::keychain::Store::new().map_err(map_error)?;
-            #[cfg(not(any(target_os="linux",target_os="windows",target_os="macos")))]
+    impl NativeStore {
+        pub fn open() -> Result<Self, CredentialError> {
+            #[cfg(target_os = "linux")]
+            let store: Arc<CredentialStore> =
+                dbus_secret_service_keyring_store::Store::new().map_err(map_error)?;
+            #[cfg(target_os = "windows")]
+            let store: Arc<CredentialStore> =
+                windows_native_keyring_store::Store::new().map_err(map_error)?;
+            #[cfg(target_os = "macos")]
+            let store: Arc<CredentialStore> =
+                apple_native_keyring_store::keychain::Store::new().map_err(map_error)?;
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
             return Err(CredentialError::Unavailable);
-            #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
-            Ok(Self{store})
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            Ok(Self { store })
         }
-        fn entry(&self,slot:&CredentialSlot)->Result<Entry,CredentialError>{
-            self.store.build(slot.service(),&slot.account(),None).map_err(map_error)
+        fn entry(&self, slot: &CredentialSlot) -> Result<Entry, CredentialError> {
+            self.store
+                .build(slot.service(), &slot.account(), None)
+                .map_err(map_error)
         }
         /// Refuse existing credential; caller must explicitly remove/rotate it.
         /// Not an atomic compare-and-set across processes. Caller must serialize writes.
-        pub fn save_new(&self,slot:&CredentialSlot,token:&SessionToken)->Result<(),CredentialError>{
-            let entry=self.entry(slot)?;
-            match entry.get_secret(){
-                Ok(bytes)=>{drop(Zeroizing::new(bytes));return Err(CredentialError::Exists);}
-                Err(Error::NoEntry)=>{},
-                Err(error)=>return Err(map_error(error)),
+        pub fn save_new(
+            &self,
+            slot: &CredentialSlot,
+            token: &SessionToken,
+        ) -> Result<(), CredentialError> {
+            let entry = self.entry(slot)?;
+            match entry.get_secret() {
+                Ok(bytes) => {
+                    drop(Zeroizing::new(bytes));
+                    return Err(CredentialError::Exists);
+                }
+                Err(Error::NoEntry) => {}
+                Err(error) => return Err(map_error(error)),
             }
-            entry.set_secret(token.expose().as_bytes()).map_err(map_error)
+            entry
+                .set_secret(token.expose().as_bytes())
+                .map_err(map_error)
         }
-        pub fn remove(&self,slot:&CredentialSlot)->Result<(),CredentialError>{
+        pub fn remove(&self, slot: &CredentialSlot) -> Result<(), CredentialError> {
             self.entry(slot)?.delete_credential().map_err(map_error)
         }
     }
-    impl CredentialSource for NativeStore{
-        fn load(&self,slot:&CredentialSlot)->Result<SessionToken,CredentialError>{
+    impl CredentialSource for NativeStore {
+        fn load(&self, slot: &CredentialSlot) -> Result<SessionToken, CredentialError> {
             SessionToken::from_stored(self.entry(slot)?.get_secret().map_err(map_error)?)
         }
     }

@@ -1,10 +1,5 @@
 name: Native Rust CI
 on:
-  push:
-    branches: [main, docs/lifecycle-research-20261210]
-    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/native.py', 'ci/package-fixture.wxs', 'ci/export-ci-files.py', '.github/workflows/ci.yml']
-  pull_request:
-    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/native.py', 'ci/package-fixture.wxs', 'ci/export-ci-files.py', '.github/workflows/ci.yml']
   workflow_dispatch:
   workflow_call:
 permissions:

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use repotidy_core::credentials::{CredentialSlot,NativeStore,SessionToken};
+use repotidy_core::credentials::{CredentialSlot, NativeStore, SessionToken};
 use repotidy_core::github::Github;
 use repotidy_core::inventory::{failed_scan_json, scan, valid_path, Failure, RepoId, Scope};
 use repotidy_core::snapshots::{Snapshot, SnapshotStore};
@@ -36,9 +36,13 @@ fn main() -> ExitCode {
             Outcome::Partial
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),
-        ["credential-save","--actor",actor,"--selection",selection,"--token-stdin"]=>save_credential(actor,selection),
-        ["credential-remove","--actor",actor,"--selection",selection]=>remove_credential(actor,selection),
-        ["scan","--credential",actor,selection,"--json"]=>stored_scan(actor,selection),
+        ["credential-save", "--actor", actor, "--selection", selection, "--token-stdin"] => {
+            save_credential(actor, selection)
+        }
+        ["credential-remove", "--actor", actor, "--selection", selection] => {
+            remove_credential(actor, selection)
+        }
+        ["scan", "--credential", actor, selection, "--json"] => stored_scan(actor, selection),
         ["pulls", "--token-stdin", "--json"] => pull_session(),
         ["inspect", path, id, "--token-stdin", "--json"] => dependency_session(path, id, None),
         ["network", path, id, members, "--token-stdin", "--json"] => {
@@ -154,10 +158,10 @@ fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
         Ok(provider) => provider,
         Err(outcome) => return outcome,
     };
-    scan_provider(provider,snapshot_db)
+    scan_provider(provider, snapshot_db)
 }
 
-fn scan_provider(mut provider:Github,snapshot_db:Option<&Path>)->Outcome{
+fn scan_provider(mut provider: Github, snapshot_db: Option<&Path>) -> Outcome {
     let scope = provider.scope();
     let result = scan(&mut provider, scope, 100);
     let mut output = result.json();
@@ -287,37 +291,70 @@ fn write_report(path: &Path, snapshot: &Snapshot, synthetic: bool) -> Outcome {
     Outcome::Partial
 }
 
-fn slot(actor:&str,selection:&str)->Option<CredentialSlot>{
-    CredentialSlot::new(RepoId::new("github.com",actor.parse().ok()?)?,selection.parse().ok()?)
+fn slot(actor: &str, selection: &str) -> Option<CredentialSlot> {
+    CredentialSlot::new(
+        RepoId::new("github.com", actor.parse().ok()?)?,
+        selection.parse().ok()?,
+    )
 }
-fn save_credential(actor:&str,selection:&str)->Outcome{
-    let Some(slot)=slot(actor,selection) else{return Outcome::Invalid;};
-    let stdin=std::io::stdin();
-    if std::env::var_os("GITHUB_ACTIONS").is_some() || stdin.is_terminal(){return Outcome::Blocked;}
-    let Ok(token)=SessionToken::from_reader(stdin.lock()) else{return Outcome::Blocked;};
-    let Ok(provider)=Github::connect_token(&token) else{return Outcome::Blocked;};
-    if &provider.scope().actor!=slot.actor(){return Outcome::Blocked;}
-    match NativeStore::open().and_then(|store|store.save_new(&slot,&token)){
-        Ok(())=>{println!("Stored credential in explicitly selected native account slot.");Outcome::Complete},
-        Err(_)=>{eprintln!("Native store unavailable or slot already exists; no fallback.");Outcome::Blocked},
+fn save_credential(actor: &str, selection: &str) -> Outcome {
+    let Some(slot) = slot(actor, selection) else {
+        return Outcome::Invalid;
+    };
+    let stdin = std::io::stdin();
+    if std::env::var_os("GITHUB_ACTIONS").is_some() || stdin.is_terminal() {
+        return Outcome::Blocked;
+    }
+    let Ok(token) = SessionToken::from_reader(stdin.lock()) else {
+        return Outcome::Blocked;
+    };
+    let Ok(provider) = Github::connect_token(&token) else {
+        return Outcome::Blocked;
+    };
+    if &provider.scope().actor != slot.actor() {
+        return Outcome::Blocked;
+    }
+    match NativeStore::open().and_then(|store| store.save_new(&slot, &token)) {
+        Ok(()) => {
+            println!("Stored credential in explicitly selected native account slot.");
+            Outcome::Complete
+        }
+        Err(_) => {
+            eprintln!("Native store unavailable or slot already exists; no fallback.");
+            Outcome::Blocked
+        }
     }
 }
-fn remove_credential(actor:&str,selection:&str)->Outcome{
-    let Some(slot)=slot(actor,selection) else{return Outcome::Invalid;};
-    if std::env::var_os("GITHUB_ACTIONS").is_some(){return Outcome::Blocked;}
-    match NativeStore::open().and_then(|store|store.remove(&slot)){
-        Ok(())=>{println!("Removed selected native credential.");Outcome::Complete},
-        Err(_)=>{eprintln!("Selected native credential could not be removed.");Outcome::Blocked},
+fn remove_credential(actor: &str, selection: &str) -> Outcome {
+    let Some(slot) = slot(actor, selection) else {
+        return Outcome::Invalid;
+    };
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return Outcome::Blocked;
+    }
+    match NativeStore::open().and_then(|store| store.remove(&slot)) {
+        Ok(()) => {
+            println!("Removed selected native credential.");
+            Outcome::Complete
+        }
+        Err(_) => {
+            eprintln!("Selected native credential could not be removed.");
+            Outcome::Blocked
+        }
     }
 }
-fn stored_scan(actor:&str,selection:&str)->Outcome{
-    let Some(slot)=slot(actor,selection) else{return Outcome::Invalid;};
-    if std::env::var_os("GITHUB_ACTIONS").is_some(){return Outcome::Blocked;}
-    match NativeStore::open(){
-        Ok(store)=>match Github::connect_from(&store,&slot){
-            Ok(provider)=>scan_provider(provider,None),
-            Err(_)=>Outcome::Blocked,
+fn stored_scan(actor: &str, selection: &str) -> Outcome {
+    let Some(slot) = slot(actor, selection) else {
+        return Outcome::Invalid;
+    };
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return Outcome::Blocked;
+    }
+    match NativeStore::open() {
+        Ok(store) => match Github::connect_from(&store, &slot) {
+            Ok(provider) => scan_provider(provider, None),
+            Err(_) => Outcome::Blocked,
         },
-        Err(_)=>Outcome::Blocked,
+        Err(_) => Outcome::Blocked,
     }
 }

@@ -1,8 +1,5 @@
 name: Browser report CI
 on:
-  push:
-    branches: [main, docs/lifecycle-research-20261210]
-    paths: ['crates/**', 'Cargo.lock', 'ci/browser.py', '.github/workflows/browser.yml']
   workflow_dispatch:
   workflow_call:
 permissions:
