@@ -59,7 +59,8 @@
       "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",
       "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup",
       "ledger::tests::knowledge_read_only_index_and_recipe_preserve_history",
-      "ledger::tests::portable_recipe_roundtrip_conflict_and_missing_target"
+      "ledger::tests::portable_recipe_roundtrip_conflict_and_missing_target",
+      "ledger::tests::rule_recheck_tracks_relevant_changes_and_never_authorizes_submission"
     ],
     "lib": [
       "tests::every_unknown_or_failure_blocks",
@@ -144,7 +145,8 @@
       "release_queue_missing_database_is_not_created",
       "preferences_reject_invalid_scope_before_storage",
       "portable_rehearsal_rejects_invalid_snapshot_before_reading_key",
-      "retention_preview_rejects_missing_input"
+      "retention_preview_rejects_missing_input",
+      "eligibility_recheck_validates_identity_before_opening_ledger"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

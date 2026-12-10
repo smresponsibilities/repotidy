@@ -500,3 +500,21 @@ fn retention_preview_rejects_missing_input() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn eligibility_recheck_validates_identity_before_opening_ledger() {
+    let output = invoke(&[
+        "knowledge",
+        "recheck",
+        "--db",
+        "missing.db",
+        "github.com",
+        "0",
+        "eligibility",
+        "1",
+        "--stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+}

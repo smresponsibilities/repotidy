@@ -686,6 +686,189 @@ impl Ledger {
     }
 }
 
+/// Structured predicates are explicitly selected by a human; no upstream
+/// Markdown, URL, command or expression is interpreted as executable logic.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Predicate {
+    LicenseCompatible,
+    ProjectCategoryAllowed,
+    VersionEligible,
+    ArtifactAvailable,
+    MaintainerPermission,
+    NoDuplicateSubmission,
+    RequiredTestsPassed,
+    ContributionFormatAccepted,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FactValue {
+    Pass,
+    Fail,
+    Unknown,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    schema_version: u32,
+    upstream: RepoId,
+    commit_sha: String,
+    document_sha256: String,
+    human_confirmed: bool,
+    requirements: std::collections::BTreeSet<Predicate>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Fact {
+    value: FactValue,
+    observed_at: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rejection {
+    product: RepoId,
+    package: String,
+    basis_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recheck {
+    schema_version: u32,
+    product: RepoId,
+    package: String,
+    observed_commit_sha: String,
+    observed_document_sha256: String,
+    facts: std::collections::BTreeMap<Predicate, Fact>,
+    previous_rejection: Option<Rejection>,
+}
+
+fn lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+impl Ledger {
+    /// Read an immutable recipe revision and compare only its relevant predicates.
+    /// All rule and fact observations are manual claims, not provider evidence.
+    pub fn eligibility_recheck(
+        &self,
+        upstream: &RepoId,
+        name: &str,
+        revision: u32,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<serde_json::Value> {
+        if name.is_empty() || name.len() > 128 || revision == 0 || now == 0 {
+            return Err(LedgerError::Invalid);
+        }
+        if bytes.len() > 64 * 1024 {
+            return Err(LedgerError::Invalid);
+        }
+        let body = self
+            .recipe(upstream, name, revision)?
+            .ok_or(LedgerError::Invalid)?;
+        if body.len() > 65536 {
+            return Err(LedgerError::Integrity);
+        }
+        let rule: Rule = serde_json::from_str(&body).map_err(|_| LedgerError::Invalid)?;
+        let input: Recheck = serde_json::from_slice(bytes).map_err(|_| LedgerError::Invalid)?;
+        if rule.schema_version != 1
+            || input.schema_version != 1
+            || &rule.upstream != upstream
+            || input.product.host() != upstream.host()
+            || input.package.trim().is_empty()
+            || input.package.len() > 128
+            || input.package.chars().any(char::is_control)
+            || !lower_hex(&rule.commit_sha, 40)
+            || !lower_hex(&rule.document_sha256, 64)
+            || !lower_hex(&input.observed_commit_sha, 40)
+            || !lower_hex(&input.observed_document_sha256, 64)
+            || rule.requirements.is_empty()
+            || input.previous_rejection.as_ref().is_some_and(|prior| {
+                prior.product != input.product
+                    || prior.package != input.package
+                    || !lower_hex(&prior.basis_sha256, 64)
+            })
+        {
+            return Err(LedgerError::Invalid);
+        }
+        let same_document = rule.document_sha256 == input.observed_document_sha256;
+        let same_commit = rule.commit_sha == input.observed_commit_sha;
+        let mut relevant = std::collections::BTreeMap::new();
+        for predicate in &rule.requirements {
+            let value = input
+                .facts
+                .get(predicate)
+                .filter(|fact| {
+                    fact.observed_at > 0
+                        && fact.observed_at <= now
+                        && now - fact.observed_at <= 604800
+                })
+                .map_or(FactValue::Unknown, |fact| fact.value);
+            relevant.insert(*predicate, value);
+        }
+        let bytes = serde_json::to_vec(&(
+            "repotidy/manual-eligibility/v1",
+            upstream,
+            name,
+            revision,
+            &rule.document_sha256,
+            &rule.requirements,
+            &input.product,
+            &input.package,
+            &relevant,
+        ))
+        .map_err(|_| LedgerError::Invalid)?;
+        let basis: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let unchanged = input
+            .previous_rejection
+            .as_ref()
+            .is_some_and(|prior| prior.basis_sha256 == basis);
+        let state = if !same_document || !same_commit {
+            "recipe_revalidation_required"
+        } else if !rule.human_confirmed {
+            "unknown_rule"
+        } else if unchanged {
+            "prior_rejection_unchanged"
+        } else if relevant.values().any(|value| *value == FactValue::Fail) {
+            "predicate_failed"
+        } else if relevant.values().any(|value| *value == FactValue::Unknown) {
+            "predicate_unknown"
+        } else {
+            "manual_review_required"
+        };
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "provenance":"manual_unverified_rule_and_facts",
+            "upstream":upstream,
+            "product":input.product,
+            "package":input.package,
+            "recipe_revision":revision,
+            "same_commit":same_commit,
+            "same_document":same_document,
+            "relevant_facts":relevant,
+            "basis_sha256":basis,
+            "state":state,
+            "prior_rejection_unchanged":unchanged,
+            "live_authority":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1059,5 +1242,52 @@ mod tests {
         );
         assert!(PortableRecipe::parse(b"{}").is_err());
         assert!(PortableRecipe::parse(&vec![0; 512 * 1024 + 1]).is_err());
+    }
+
+    #[test]
+    fn rule_recheck_tracks_relevant_changes_and_never_authorizes_submission() {
+        let upstream = RepoId::new("github.com", 10).unwrap();
+        let product = RepoId::new("github.com", 20).unwrap();
+        let mut ledger = Ledger::in_memory().unwrap();
+        ledger
+            .observe_upstream(&upstream, "fixture/upstream")
+            .unwrap();
+        let rule = serde_json::json!({
+            "schema_version":1,"upstream":upstream,"commit_sha":"a".repeat(40),
+            "document_sha256":"b".repeat(64),"human_confirmed":true,
+            "requirements":["license_compatible"]
+        });
+        ledger
+            .record_recipe(&upstream, "eligibility", 1, &rule.to_string())
+            .unwrap();
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":product,"package":"fixture",
+            "observed_commit_sha":"a".repeat(40),"observed_document_sha256":"b".repeat(64),
+            "facts":{"license_compatible":{"value":"fail","observed_at":10}},
+            "previous_rejection":null
+        });
+        let run = |input: &serde_json::Value, now| {
+            ledger
+                .eligibility_recheck(&upstream, "eligibility", 1, input.to_string().as_bytes(), now)
+                .unwrap()
+        };
+        let first = run(&input, 20);
+        assert_eq!(first["state"], "predicate_failed");
+        input["previous_rejection"] = serde_json::json!({
+            "product":product,"package":"fixture","basis_sha256":first["basis_sha256"]
+        });
+        input["facts"]["artifact_available"] = serde_json::json!({"value":"pass","observed_at":20});
+        assert_eq!(run(&input, 21)["state"], "prior_rejection_unchanged");
+        input["facts"]["license_compatible"]["value"] = "pass".into();
+        assert_eq!(run(&input, 21)["state"], "manual_review_required");
+        assert_eq!(run(&input, 700000)["state"], "predicate_unknown");
+        input["observed_document_sha256"] = "c".repeat(64).into();
+        let changed = run(&input, 21);
+        assert_eq!(changed["state"], "recipe_revalidation_required");
+        assert_eq!(changed["submission_authorized"], false);
+        input["previous_rejection"]["product"]["provider_id"] = 21.into();
+        assert!(ledger
+            .eligibility_recheck(&upstream, "eligibility", 1, input.to_string().as_bytes(), 21)
+            .is_err());
     }
 }

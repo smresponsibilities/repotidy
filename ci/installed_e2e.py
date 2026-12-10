@@ -132,6 +132,8 @@ def installed_cli(binary, name, out):
         assert report["hypothetical_classification"] == "Protected"
         assert report["plan_issued"] is False and report["retention_authorized"] is False
         run("invalid_preview",["retention","preview","--stdin","--json"],4,"{}")
+        run("invalid_eligibility_identity",["knowledge","recheck","--db",root/"missing-ledger.db","github.com","0","eligibility","1","--stdin","--json"],4,"{}")
+        assert not (root/"missing-ledger.db").exists()
         blocked = [
             ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
