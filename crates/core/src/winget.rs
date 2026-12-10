@@ -957,6 +957,127 @@ impl Github {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Destination {
+    repository: crate::inventory::RepoId,
+    path: String,
+    branch: String,
+    file: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackagePlan {
+    schema_version: u32,
+    destination: Destination,
+    preview: serde_json::Value,
+}
+
+impl Github {
+    /// Existing custom tap/bucket update review only. Both provider observations
+    /// are made within this call; no imported verification flags are trusted.
+    pub fn package_plan_report(
+        &self,
+        kind: &str,
+        release_id: u64,
+        asset_id: u64,
+        files: (&std::path::Path, &std::path::Path),
+        bytes: &[u8],
+    ) -> Result<serde_json::Value, Failure> {
+        if bytes.len() > 512 * 1024 || !matches!(kind, "scoop" | "brew") {
+            return Err(Failure::Malformed);
+        }
+        let plan: PackagePlan = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        if plan.schema_version != 1 {
+            return Err(Failure::Malformed);
+        }
+        let destination = &plan.destination;
+        if !crate::inventory::valid_path(&destination.path)
+            || destination.repository.host() != "github.com"
+            || !crate::forge_capture::valid_package_target(&destination.branch, &destination.file)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let config = serde_json::to_vec(&plan.preview).map_err(|_| Failure::Malformed)?;
+        let result = self.verified_package_preview(kind, release_id, asset_id, files, &config)?;
+        let before = self.package_target_report(
+            &destination.repository,
+            &destination.path,
+            &destination.branch,
+            &destination.file,
+        )?;
+        let state = destination_review_state(&result["preview"], &before, destination)?;
+        let after = self.package_target_report(
+            &destination.repository,
+            &destination.path,
+            &destination.branch,
+            &destination.file,
+        )?;
+        // Observation timestamps are not stable identity fields.
+        let keys = [
+            "repository",
+            "path",
+            "branch",
+            "base_commit",
+            "file",
+            "git_blob_sha",
+            "file_sha256",
+            "overlapping_open_pull_numbers",
+            "open_pull_count_observed",
+        ];
+        if keys.iter().any(|key| before[*key] != after[*key]) {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "state":state,
+            "verified_preview":result,
+            "destination":after,
+            "existing_definition_binding_verified":true,
+            "destination_observations_agree":true,
+            "duplicate_absence_proven":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+fn destination_review_state(
+    preview: &serde_json::Value,
+    evidence: &serde_json::Value,
+    destination: &Destination,
+) -> Result<&'static str, Failure> {
+    let expected = serde_json::to_value(&destination.repository).map_err(|_| Failure::Malformed)?;
+    let digest = preview["existing_sha256"]
+        .as_str()
+        .ok_or(Failure::Malformed)?;
+    if evidence["repository"] != expected
+        || evidence["path"] != destination.path
+        || evidence["branch"] != destination.branch
+        || evidence["file"] != destination.file
+        || evidence["file_sha256"].as_str() != Some(digest)
+        || evidence["open_pull_bindings_rechecked"] != true
+    {
+        return Err(Failure::EvidenceChanged);
+    }
+    let overlaps = evidence["overlapping_open_pull_numbers"]
+        .as_array()
+        .ok_or(Failure::Malformed)?;
+    if !overlaps.is_empty() {
+        return Ok("overlapping_pull_review_required");
+    }
+    match preview["state"].as_str() {
+        Some("manual_candidate_review") => Ok("manual_candidate_review"),
+        Some("unchanged") => Ok("unchanged"),
+        Some("downgrade_refused") => Ok("downgrade_refused"),
+        Some("same_version_checksum_conflict") => Ok("same_version_checksum_conflict"),
+        _ => Err(Failure::Malformed),
+    }
+}
+
 fn validate_preview_binding(
     preview: &serde_json::Value,
     evidence: &serde_json::Value,
@@ -1176,5 +1297,37 @@ mod tests {
                 Err(Failure::EvidenceChanged)
             );
         }
+    }
+
+    #[test]
+    fn destination_review_refuses_stale_definition_and_flags_overlap() {
+        let destination: Destination = serde_json::from_value(serde_json::json!({
+            "repository":{"host":"github.com","provider_id":51},
+            "path":"fixture/tap","branch":"main","file":"Formula/fixture.rb"
+        }))
+        .unwrap();
+        let preview = serde_json::json!({
+            "existing_sha256":"a".repeat(64),"state":"manual_candidate_review"
+        });
+        let mut evidence = serde_json::json!({
+            "repository":destination.repository,"path":destination.path,
+            "branch":destination.branch,"file":destination.file,
+            "file_sha256":"a".repeat(64),"open_pull_bindings_rechecked":true,
+            "overlapping_open_pull_numbers":[7]
+        });
+        assert_eq!(
+            destination_review_state(&preview, &evidence, &destination),
+            Ok("overlapping_pull_review_required")
+        );
+        evidence["overlapping_open_pull_numbers"] = serde_json::json!([]);
+        assert_eq!(
+            destination_review_state(&preview, &evidence, &destination),
+            Ok("manual_candidate_review")
+        );
+        evidence["file_sha256"] = "b".repeat(64).into();
+        assert_eq!(
+            destination_review_state(&preview, &evidence, &destination),
+            Err(Failure::EvidenceChanged)
+        );
     }
 }

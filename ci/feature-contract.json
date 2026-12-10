@@ -117,7 +117,8 @@
       "winget::tests::scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering",
       "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references",
       "winget::tests::winget_preview_binds_three_files_and_refuses_duplicate_aliases",
-      "winget::tests::verified_preview_binding_rejects_release_and_asset_drift"
+      "winget::tests::verified_preview_binding_rejects_release_and_asset_drift",
+      "winget::tests::destination_review_refuses_stale_definition_and_flags_overlap"
     ],
     "mcp": [
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override"
@@ -160,7 +161,8 @@
       "brew_preview_refuses_relative_artifact",
       "winget_preview_refuses_relative_artifact",
       "release_asset_rejects_relative_paths_before_authentication",
-      "verified_preview_rejects_invalid_paths_before_authentication"
+      "verified_preview_rejects_invalid_paths_before_authentication",
+      "package_plan_refuses_unsupported_kind_before_authentication"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

@@ -49,3 +49,5 @@ WinGet preview reuses [DIYPets packaging/winget](https://github.com/smresponsibi
 The release verify-asset command now independently compares local asset and checksum-list bytes to authenticated provider metadata before and after verification. This closes part of the evidence gap common to Clickless's exact release workflow, while keeping provenance signatures, archive layout, and native installation separate. It does not automatically feed the manual candidate generators or publish.
 
 Combined package-verify-preview now binds each of the three existing manual candidate generators to fresh same-session release verification, exact stable release tag and actual local digest. No imported report can authorize a candidate. Native install and destination checks remain independent.
+
+Existing Scoop/Homebrew update plans now require fresh exact original-definition hash reconciliation against a selected live destination and repeat base/file/overlap observations. A known overlap blocks candidate review pending existing PR review. First additions, full historical duplicate search, WinGet target plans, native validation and actual submission remain separate.
