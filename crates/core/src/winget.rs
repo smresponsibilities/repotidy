@@ -996,6 +996,7 @@ impl Github {
         if !crate::inventory::valid_path(&destination.path)
             || destination.repository.host() != "github.com"
             || !crate::forge_capture::valid_package_target(&destination.branch, &destination.file)
+            || !destination_kind_matches(kind, &destination.file, &plan.preview)
         {
             return Err(Failure::InvalidPath);
         }
@@ -1025,6 +1026,7 @@ impl Github {
             "file_sha256",
             "overlapping_open_pull_numbers",
             "open_pull_count_observed",
+            "open_pull_bindings_sha256",
         ];
         if keys.iter().any(|key| before[*key] != after[*key]) {
             return Err(Failure::EvidenceChanged);
@@ -1042,6 +1044,20 @@ impl Github {
             "submission_authorized":false,
             "remote_mutation":false
         }))
+    }
+}
+
+fn destination_kind_matches(kind: &str, file: &str, preview: &serde_json::Value) -> bool {
+    match kind {
+        "scoop" => file.starts_with("bucket/") && file.ends_with(".json"),
+        "brew" => match preview["kind"].as_str() {
+            Some("cask") => preview["identity"]
+                .as_str()
+                .is_some_and(|identity| file == format!("Casks/{identity}.rb")),
+            Some("formula") => file.starts_with("Formula/") || !file.contains('/'),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -1307,8 +1323,20 @@ mod tests {
         }))
         .unwrap();
         let preview = serde_json::json!({
-            "existing_sha256":"a".repeat(64),"state":"manual_candidate_review"
+            "existing_sha256":"a".repeat(64),"state":"manual_candidate_review",
+            "kind":"formula","identity":"Fixture"
         });
+        assert!(destination_kind_matches(
+            "brew",
+            &destination.file,
+            &preview
+        ));
+        assert!(!destination_kind_matches(
+            "scoop",
+            &destination.file,
+            &preview
+        ));
+        assert!(!destination_kind_matches("brew", "Casks/fixture.rb", &preview));
         let mut evidence = serde_json::json!({
             "repository":destination.repository,"path":destination.path,
             "branch":destination.branch,"file":destination.file,

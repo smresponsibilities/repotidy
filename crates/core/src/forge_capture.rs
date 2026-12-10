@@ -142,7 +142,7 @@ struct PackageRefObject {
     sha: String,
 }
 
-#[derive(Deserialize, Eq, PartialEq)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 struct PackagePull {
     id: u64,
     number: u64,
@@ -151,7 +151,7 @@ struct PackagePull {
     base: PackagePullRef,
 }
 
-#[derive(Deserialize, Eq, PartialEq)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 struct PackagePullRef {
     sha: String,
     #[serde(rename = "ref")]
@@ -287,6 +287,12 @@ impl Github {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        let bindings = serde_json::to_vec(&pulls).map_err(|_| Failure::Malformed)?;
+        let bindings_sha256: String = ring::digest::digest(&ring::digest::SHA256, &bindings)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         Ok(serde_json::json!({
             "schema_version":1,
             "completeness":"partial",
@@ -301,6 +307,7 @@ impl Github {
             "overlapping_open_pull_numbers":overlapping,
             "open_pull_count_observed":pulls.len(),
             "open_pull_bindings_rechecked":true,
+            "open_pull_bindings_sha256":bindings_sha256,
             "observed_at_unix":std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),

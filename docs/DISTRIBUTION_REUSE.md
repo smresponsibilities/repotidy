@@ -51,3 +51,5 @@ The release verify-asset command now independently compares local asset and chec
 Combined package-verify-preview now binds each of the three existing manual candidate generators to fresh same-session release verification, exact stable release tag and actual local digest. No imported report can authorize a candidate. Native install and destination checks remain independent.
 
 Existing Scoop/Homebrew update plans now require fresh exact original-definition hash reconciliation against a selected live destination and repeat base/file/overlap observations. A known overlap blocks candidate review pending existing PR review. First additions, full historical duplicate search, WinGet target plans, native validation and actual submission remain separate.
+
+Repeated destination plan probes now compare the digest of complete bounded open-PR binding snapshots, not just the number of open/overlapping PRs. Channel/destination path mismatches are refused before provider observation. No complete historical duplicate claim.
