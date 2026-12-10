@@ -34,7 +34,8 @@
       "discovery::tests::opt_in_marker_discovery_never_reads_git_file"
     ],
     "forge_capture": [
-      "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes"
+      "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
+      "github::tests::forge_observation_get_only_and_asset_identity_revalidated"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
@@ -83,7 +84,8 @@
     ],
     "required_checks": [
       "required_checks::policy_tests::classic_and_effective_rules_preserve_integration_binding",
-      "required_checks::tests::required_app_exact_head_and_complete_policy_are_conjunctive"
+      "required_checks::tests::required_app_exact_head_and_complete_policy_are_conjunctive",
+      "github::tests::policy_get_only_preserves_app_binding_and_permission_failure"
     ],
     "retention": [
       "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale"

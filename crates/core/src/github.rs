@@ -1437,4 +1437,48 @@ mod tests {
         assert_eq!(inventory.repositories.len(), 100);
         assert_eq!(m.handle.join().unwrap().len(), 3);
     }
+
+
+    #[test]
+    fn forge_observation_get_only_and_asset_identity_revalidated() {
+        let identity = (200, String::new(), r#"{"id":42,"full_name":"fixture/repo","has_wiki":true}"#.into());
+        let releases = (200, String::new(), r#"[{"id":7,"tag_name":"v1","name":"Fixture","body":null,"draft":false,"prerelease":false,"assets":[]}]"#.into());
+        let assets = (200, String::new(), r#"[{"id":9,"name":"fixture.zip","size":12,"digest":null,"state":"uploaded"}]"#.into());
+        let issues = (200, String::new(), r#"[{"id":11,"number":1,"title":"Fixture","body":null,"state":"open"}]"#.into());
+        let m = mock(vec![actor(), identity.clone(), releases, assets, issues, identity]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let result = client.forge_observation(&repo, "fixture/repo").unwrap();
+        assert_eq!(result.releases[0].assets[0].id, 9);
+        assert_eq!(result.issues_and_pulls[0].number, 1);
+        assert!(result.has_wiki);
+        assert!(!result.complete_backup);
+        assert!(result.omitted.contains(&"release asset bytes"));
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 6);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        assert!(trace[3].starts_with("GET /repos/fixture/repo/releases/7/assets?"));
+    }
+
+    #[test]
+    fn policy_get_only_preserves_app_binding_and_permission_failure() {
+        let m = mock(vec![
+            actor(),
+            (200, String::new(), r#"{"required_status_checks":{"contexts":["native"],"checks":[{"context":"native","app_id":7}]}}"#.into()),
+            (200, String::new(), r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"security","integration_id":8}]}}]"#.into()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let policy = client.required_policy("fixture/repo", "release/main").unwrap();
+        assert_eq!(policy.requirements.len(), 2);
+        assert_eq!(policy.requirements[0].app_id, Some(7));
+        assert_eq!(policy.requirements[1].app_id, Some(8));
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 3);
+        assert!(trace[1].contains("release%2Fmain/protection"));
+        assert!(trace[2].contains("release%2Fmain"));
+        let m = mock(vec![actor(), (403, String::new(), String::new())]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(client.required_policy("fixture/repo", "main"), Err(Failure::Forbidden)));
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
 }
