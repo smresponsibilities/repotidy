@@ -1942,7 +1942,10 @@ mod tests {
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         assert_eq!(
             client.package_target_report(
-                &repo, "fixture/homebrew-tap", "main", "Formula/fixture.rb"
+                &repo,
+                "fixture/homebrew-tap",
+                "main",
+                "Formula/fixture.rb"
             ),
             Err(Failure::EvidenceChanged)
         );

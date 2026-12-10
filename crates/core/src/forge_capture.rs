@@ -235,19 +235,16 @@ impl Github {
             }
             pulls.sort_by_key(|pull| pull.number);
             let mut ids = BTreeSet::new();
-            if pulls
-                .iter()
-                .any(|pull| {
-                    pull.id == 0
-                        || !ids.insert(pull.id)
-                        || pull.number == 0
-                        || pull.state != "open"
-                        || !valid_package_pull_ref(&pull.head)
-                        || !valid_package_pull_ref(&pull.base)
-                })
-                || pulls
-                    .windows(2)
-                    .any(|pair| pair[0].number == pair[1].number)
+            if pulls.iter().any(|pull| {
+                pull.id == 0
+                    || !ids.insert(pull.id)
+                    || pull.number == 0
+                    || pull.state != "open"
+                    || !valid_package_pull_ref(&pull.head)
+                    || !valid_package_pull_ref(&pull.base)
+            }) || pulls
+                .windows(2)
+                .any(|pair| pair[0].number == pair[1].number)
             {
                 return Err(Failure::Malformed);
             }
