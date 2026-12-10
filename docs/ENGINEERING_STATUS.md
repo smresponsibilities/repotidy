@@ -43,3 +43,5 @@ Pure typed release/channel/asset state evaluator separates observed publication,
 Native run 48535586484 passed all four targets at fbba3b7e3a4e40248879d08397958e45770e9df0: 26 distinct tests each, zero failed or ignored, release binary and smoke artifacts. Artifacts Windows 16401595651, Linux 16400773551, Intel macOS 16400309712, ARM64 16400059471. Subsequent feature commits failed only preflight rustfmt (48536343885 and 48536855018); full native matrix intentionally skipped at those commits. Apply exact formatted source exports from latest CI preflight, rerun locked checks. Security gate succeeded independently at same dependency lock. No test pass claimed for later feature code until rerun.
 
 Run 48537088477 passed locked preflight, then Linux Clippy failed at attention.rs:207 (nonminimal_bool). Apply equivalent is_none_or predicate, retain strict lint. No runtime test failure was observed; tests did not execute on that Linux job. Subsequent native rerun required.
+
+Run 48537420019 failed rustfmt only after the Clippy predicate fix: brace placement at attention.rs:207. Applied exact CI diff; rerun required. No tests executed in the skipped matrix.
