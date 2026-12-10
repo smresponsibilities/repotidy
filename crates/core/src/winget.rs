@@ -608,9 +608,10 @@ pub fn brew_update_preview(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         || input.asset_name.len() > 128
-        || !input.asset_name.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
-        })
+        || !input
+            .asset_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         || input.asset_name.starts_with('.')
         || input.asset_name.contains("..")
         || input.artifact.bytes == 0
