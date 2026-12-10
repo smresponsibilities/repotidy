@@ -125,3 +125,17 @@ Retention policy v2 binds each observation to stable target ID, exact head, scop
 ## Synthetic scale regression (#8)
 
 Added CI-only measured 10/100/1000 synthetic inventory + retention workloads, exact page request counts, per-workload microsecond measurements, plan digest generation and protection assertions. Fourth-request rate-limit fixture retains 300 of 1000 rows and marks partial. Synthetic only, no real GitHub request latency or competitor performance claim; no arbitrary timing threshold. Two tests authored. Candidate CI pending.
+
+## Verified native and candidate evidence
+
+Native 48546372037 passed all four platforms at 07383df (78 distinct tests on Linux/macOS, 77 on Windows because Unix-only symlink fixture; zero failed/ignored); artifacts Linux 16406530021, Windows 16407120202, ARM64 16405579569, Intel 16406265572. Earlier native 48544998097 passed 70 tests on all four and stress runs. New Linux candidates 48548295224 (81), 48548465806 (83), 48548815233 (85) passed strict Clippy and tests, zero failed/ignored. Exact CI-formatted files applied; native rerun required.
+
+Measured Linux candidate workload (debug synthetic only; no provider latency):
+```json
+RT_SCALE_PARTIAL {"requested":1000,"retained":300,"requests":4,"complete":false}
+RT_SCALE {"size":10,"requests":1,"scan_us":38,"retention_us":3607,"preliminary":9,"protected":1,"scope":"synthetic"}
+RT_SCALE {"size":100,"requests":1,"scan_us":434,"retention_us":32944,"preliminary":90,"protected":10,"scope":"synthetic"}
+RT_SCALE {"size":1000,"requests":10,"scan_us":3868,"retention_us":329055,"preliminary":900,"protected":100,"scope":"synthetic"}
+```
+
+Remote observation only first page per family, full page/Link partial; no global coverage, no proof of deletion safety. Retention digest is not approval. No real account scans or mutation.

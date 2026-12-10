@@ -1,6 +1,10 @@
 //! Measured deterministic scale workloads; no live network or user repos.
-use repotidy_core::inventory::{scan, Continuation, Failure, Page, ReadPages, RepoId, Repository, Scope};
-use repotidy_core::retention::{evaluate, Classification, Evidence, Input, Protection, Verdict, GATES};
+use repotidy_core::inventory::{
+    scan, Continuation, Failure, Page, ReadPages, RepoId, Repository, Scope,
+};
+use repotidy_core::retention::{
+    evaluate, Classification, Evidence, Input, Protection, Verdict, GATES,
+};
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -25,19 +29,28 @@ impl ReadPages for Fixture {
         }
         let end = (start + 100).min(self.size);
         Ok(Page {
-            repositories: (start..end).map(|i| Repository {
-                id: RepoId::new(scope.actor.host(), i as u64 + 10).unwrap(),
-                path: format!("fixture/repo-{i}"),
-                fork: true,
-                archived: false,
-            }).collect(),
-            continuation: if end == self.size { Continuation::End } else { Continuation::Next(end.to_string()) },
+            repositories: (start..end)
+                .map(|i| Repository {
+                    id: RepoId::new(scope.actor.host(), i as u64 + 10).unwrap(),
+                    path: format!("fixture/repo-{i}"),
+                    fork: true,
+                    archived: false,
+                })
+                .collect(),
+            continuation: if end == self.size {
+                Continuation::End
+            } else {
+                Continuation::Next(end.to_string())
+            },
         })
     }
 }
 
 fn scope() -> Scope {
-    Scope { actor: RepoId::new("github.com", 1).unwrap(), selection: 1 }
+    Scope {
+        actor: RepoId::new("github.com", 1).unwrap(),
+        selection: 1,
+    }
 }
 
 fn input(id: &RepoId) -> Input {
@@ -50,18 +63,32 @@ fn input(id: &RepoId) -> Input {
         scope: scope.into(),
         revision: revision.into(),
         protections: BTreeSet::new(),
-        evidence: GATES.iter().map(|&gate| Evidence {
-            gate, target: id.clone(), head: head.clone(), revision: revision.into(),
-            verdict: Verdict::Pass, id: format!("fixture-{gate:?}"), scope: scope.into(),
-            observed_at: 10, expires_at: 100, justification: None,
-        }).collect(),
+        evidence: GATES
+            .iter()
+            .map(|&gate| Evidence {
+                gate,
+                target: id.clone(),
+                head: head.clone(),
+                revision: revision.into(),
+                verdict: Verdict::Pass,
+                id: format!("fixture-{gate:?}"),
+                scope: scope.into(),
+                observed_at: 10,
+                expires_at: 100,
+                justification: None,
+            })
+            .collect(),
     }
 }
 
 #[test]
 fn synthetic_inventory_and_retention_at_three_scales() {
     for size in [10usize, 100, 1000] {
-        let mut fixture = Fixture { size, requests: 0, fail_at: None };
+        let mut fixture = Fixture {
+            size,
+            requests: 0,
+            fail_at: None,
+        };
         let start = Instant::now();
         let inventory = scan(&mut fixture, scope(), 20);
         let scan_us = start.elapsed().as_micros();
@@ -98,7 +125,11 @@ fn synthetic_inventory_and_retention_at_three_scales() {
 
 #[test]
 fn large_partial_scan_preserves_positive_rows_and_never_completes() {
-    let mut fixture = Fixture { size: 1000, requests: 0, fail_at: Some(4) };
+    let mut fixture = Fixture {
+        size: 1000,
+        requests: 0,
+        fail_at: Some(4),
+    };
     let inventory = scan(&mut fixture, scope(), 20);
     assert_eq!(inventory.failure, Some(Failure::RateLimited));
     assert!(!inventory.complete());

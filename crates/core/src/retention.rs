@@ -223,7 +223,10 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
             if item.verdict == Verdict::Fail {
                 reasons.insert(Reason::Failed(gate));
             }
-            if item.target != input.target || item.head != input.head || item.revision != input.revision {
+            if item.target != input.target
+                || item.head != input.head
+                || item.revision != input.revision
+            {
                 reasons.insert(Reason::WrongBinding(gate));
                 continue;
             }
@@ -272,7 +275,9 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
     };
     let plan_sha256 = if classification == Classification::PreliminaryCandidate {
         binding_digest(&binding)
-    } else { None };
+    } else {
+        None
+    };
     Decision {
         target: input.target.clone(),
         classification,
@@ -292,8 +297,14 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
 fn binding_digest(input: &Input) -> Option<String> {
     // Domain separation and canonicalized structural serialization. This is
     // an integrity identifier only, not a signature or authorization.
-    let bytes = serde_json::to_vec(&( "repotidy-retention", POLICY_VERSION, input)).ok()?;
-    Some(digest(&SHA256,&bytes).as_ref().iter().map(|b|format!("{b:02x}")).collect())
+    let bytes = serde_json::to_vec(&("repotidy-retention", POLICY_VERSION, input)).ok()?;
+    Some(
+        digest(&SHA256, &bytes)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
 }
 
 /// Positive observations protect a target even when some families failed.
@@ -305,8 +316,10 @@ pub fn remote_protections(input: &mut Input, observation: &crate::deep_scan::Dee
     if !observation.open_pulls.is_empty() {
         input.protections.insert(Protection::ActivePull);
     }
-    if observation.pages_enabled == Some(true) || !observation.release_ids.is_empty()
-        || !observation.child_fork_ids.is_empty() || !observation.deployment_ids.is_empty()
+    if observation.pages_enabled == Some(true)
+        || !observation.release_ids.is_empty()
+        || !observation.child_fork_ids.is_empty()
+        || !observation.deployment_ids.is_empty()
         || !observation.workflow_ids.is_empty()
     {
         input.protections.insert(Protection::Dependency);
@@ -323,8 +336,10 @@ pub fn still_matches(prior: &Decision, current: &Input, now: u64) -> bool {
         return false;
     }
     let latest = evaluate(current, now);
-    latest.classification == Classification::PreliminaryCandidate && latest.binding == prior.binding
-        && prior.plan_sha256.is_some() && latest.plan_sha256 == prior.plan_sha256
+    latest.classification == Classification::PreliminaryCandidate
+        && latest.binding == prior.binding
+        && prior.plan_sha256.is_some()
+        && latest.plan_sha256 == prior.plan_sha256
 }
 
 #[cfg(test)]
@@ -420,29 +435,31 @@ mod tests {
     }
     #[test]
     fn wrong_target_head_or_revision_evidence_cannot_be_reused() {
-        let mut f=fixture();
-        f.evidence[0].target=RepoId::new("github.com",8).unwrap();
-        assert!(evaluate(&f,20).reasons.contains(&Reason::WrongBinding(Gate::GenuineFork)));
-        let mut f=fixture();
-        f.evidence[0].head="b".repeat(40);
-        assert_eq!(evaluate(&f,20).classification,Classification::Incomplete);
-        let mut f=fixture();
-        f.evidence[0].revision="other".into();
-        assert_eq!(evaluate(&f,20).classification,Classification::Incomplete);
+        let mut f = fixture();
+        f.evidence[0].target = RepoId::new("github.com", 8).unwrap();
+        assert!(evaluate(&f, 20)
+            .reasons
+            .contains(&Reason::WrongBinding(Gate::GenuineFork)));
+        let mut f = fixture();
+        f.evidence[0].head = "b".repeat(40);
+        assert_eq!(evaluate(&f, 20).classification, Classification::Incomplete);
+        let mut f = fixture();
+        f.evidence[0].revision = "other".into();
+        assert_eq!(evaluate(&f, 20).classification, Classification::Incomplete);
     }
 
     #[test]
     fn digest_is_order_independent_and_changes_with_bound_observations() {
-        let mut f=fixture();
-        let prior=evaluate(&f,20);
-        let hash=prior.plan_sha256.as_ref().unwrap();
-        assert_eq!(hash.len(),64);
+        let mut f = fixture();
+        let prior = evaluate(&f, 20);
+        let hash = prior.plan_sha256.as_ref().unwrap();
+        assert_eq!(hash.len(), 64);
         f.evidence.reverse();
-        assert_eq!(evaluate(&f,20).plan_sha256,prior.plan_sha256);
-        f.evidence[0].id="replacement".into();
-        assert_ne!(evaluate(&f,20).plan_sha256,prior.plan_sha256);
-        f.evidence[0].verdict=Verdict::Unknown;
-        assert!(evaluate(&f,20).plan_sha256.is_none());
+        assert_eq!(evaluate(&f, 20).plan_sha256, prior.plan_sha256);
+        f.evidence[0].id = "replacement".into();
+        assert_ne!(evaluate(&f, 20).plan_sha256, prior.plan_sha256);
+        f.evidence[0].verdict = Verdict::Unknown;
+        assert!(evaluate(&f, 20).plan_sha256.is_none());
     }
 
     #[test]
