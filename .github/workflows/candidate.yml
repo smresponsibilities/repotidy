@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: repository backup evidence
+# Batch: repository backup evidence and registered-root discovery
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
