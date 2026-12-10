@@ -19,3 +19,7 @@ Read [COMPETITOR_USAGE_AND_USER_EVIDENCE.md](COMPETITOR_USAGE_AND_USER_EVIDENCE.
 ## Fifth research pass
 
 Read [FEATURE_FEASIBILITY_MATRIX.md](FEATURE_FEASIBILITY_MATRIX.md) and [FEASIBILITY_STUDY.md](FEASIBILITY_STUDY.md). 50 capability groups mapped to competitor clusters, provider primitives, limiting conditions, existing RT tickets and release slices. 14 directly feasible, 30 conditional, 6 excluded from initial/product promises. First read-only alpha prioritizes P1–P3 and manual obligations. No live execution, native build, or disposable transfer/deletion proof; P0 stays open. Next do read-only technical spikes and remaining benchmark evidence, not another generic feature audit.
+
+## Sixth research pass
+
+Read [DEPENDENCY_AND_OFFLINE_RESEARCH.md](DEPENDENCY_AND_OFFLINE_RESEARCH.md). Actual offline Git/SQLite probe passed 14/14 twice, identical output, remote blobs matched local. RT-002 partially evidenced, not closed; no Rust/Cargo/gh available and DNS fails. Next use native network-enabled isolated runner for Rust build comparisons, mock provider coverage, native credential and platform tests, exact competitor downloads and controlled competitor runs. Do not repeat identical dependency survey or claim production readiness.
