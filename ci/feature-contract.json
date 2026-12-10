@@ -112,6 +112,9 @@
     ],
     "mutation_rehearsal": [
       "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry"
+    ],
+    "registry": [
+      "registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata"
     ]
   },
   "journeys": {
@@ -132,7 +135,8 @@
       "scoped_interfaces_reject_zero_selection",
       "thread_cli_rejects_invalid_target",
       "bundle_rehearsal_requires_explicit_trusted_absolute_paths",
-      "package_content_rejects_untrusted_paths_before_authentication"
+      "package_content_rejects_untrusted_paths_before_authentication",
+      "public_registry_cli_blocks_network_in_ci_and_invalid_paths"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

@@ -408,3 +408,24 @@ fn package_content_rejects_untrusted_paths_before_authentication() {
         assert_eq!(invoke(&args).status.code(), Some(4));
     }
 }
+
+#[test]
+fn public_registry_cli_blocks_network_in_ci_and_invalid_paths() {
+    for args in [
+        ["crate-index", "fixture", "1.0.0", "--json"],
+        ["brew-info", "formula", "fixture", "--json"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+            .args(args)
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+    }
+    assert_eq!(
+        invoke(&["brew-info", "formula", "../bad", "--json"])
+            .status
+            .code(),
+        Some(4)
+    );
+}

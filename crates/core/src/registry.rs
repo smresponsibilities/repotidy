@@ -1,0 +1,248 @@
+//! Public package registry metadata; no credentials, downloads, installs or scripts.
+use crate::inventory::Failure;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::time::Duration;
+
+const LIMIT: u64 = 4 * 1024 * 1024;
+
+fn sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn valid_crate(name: &str, version: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.as_bytes()[0].is_ascii_alphabetic()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && !version.is_empty()
+        && version.len() <= 128
+        && version.as_bytes()[0].is_ascii_digit()
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
+fn index_path(name: &str) -> String {
+    let name = name.to_ascii_lowercase();
+    match name.len() {
+        1 => format!("1/{name}"),
+        2 => format!("2/{name}"),
+        3 => format!("3/{}/{name}", &name[..1]),
+        _ => format!("{}/{}/{name}", &name[..2], &name[2..4]),
+    }
+}
+
+pub fn valid_brew(kind: &str, name: &str) -> bool {
+    matches!(kind, "formula" | "cask")
+        && !name.is_empty()
+        && name.len() <= 128
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'@' | b'.' | b'+')
+        })
+        && !name.contains("..")
+        && !name.ends_with('.')
+}
+
+fn public_get(url: String) -> Result<Vec<u8>, Failure> {
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .no_proxy()
+        .referer(false)
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(5))
+        .user_agent("RepoTidy/0.1 (read-only package observation)")
+        .build()
+        .map_err(|_| Failure::Unavailable)?;
+    let response = client.get(url).send().map_err(|_| Failure::Unavailable)?;
+    match response.status().as_u16() {
+        200 => {}
+        401 => return Err(Failure::Unauthorized),
+        403 => return Err(Failure::Forbidden),
+        404 => return Err(Failure::NotFound),
+        429 => return Err(Failure::RateLimited),
+        300..=399 => return Err(Failure::WrongHost),
+        _ => return Err(Failure::Unavailable),
+    }
+    if response.content_length().is_some_and(|n| n > LIMIT) {
+        return Err(Failure::Oversized);
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Unavailable)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(Failure::Oversized);
+    }
+    Ok(bytes)
+}
+
+#[derive(Deserialize)]
+struct IndexRow {
+    name: String,
+    vers: String,
+    cksum: String,
+    yanked: bool,
+}
+
+fn crate_summary(bytes: &[u8], name: &str, version: &str) -> Result<Value, Failure> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Failure::Malformed)?;
+    let mut versions = BTreeSet::new();
+    let mut selected = None;
+    for line in text.lines() {
+        let row: IndexRow = serde_json::from_str(line).map_err(|_| Failure::Malformed)?;
+        if row.name != name || !valid_crate(&row.name, &row.vers) || !sha256(&row.cksum) {
+            return Err(Failure::Malformed);
+        }
+        if !versions.insert(row.vers.clone()) {
+            return Err(Failure::DuplicateIdentity);
+        }
+        if row.vers == version {
+            selected = Some(row);
+        }
+    }
+    let row = selected.ok_or(Failure::NotFound)?;
+    Ok(json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "source":"crates.io_sparse_index",
+        "package":row.name,
+        "version":row.vers,
+        "yanked":row.yanked,
+        "declared_archive_sha256":row.cksum,
+        "version_record_observed":true,
+        "archive_bytes_verified":false,
+        "installation_verified":false,
+        "remote_mutation":false
+    }))
+}
+
+pub fn crate_report(name: &str, version: &str) -> Result<Value, Failure> {
+    if !valid_crate(name, version) {
+        return Err(Failure::InvalidPath);
+    }
+    let bytes = public_get(format!("https://index.crates.io/{}", index_path(name)))?;
+    crate_summary(&bytes, name, version)
+}
+
+fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> {
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let (identity, version, tap) = match kind {
+        "formula" => (&data["name"], &data["versions"]["stable"], "homebrew/core"),
+        "cask" => (&data["token"], &data["version"], "homebrew/cask"),
+        _ => return Err(Failure::InvalidPath),
+    };
+    if identity.as_str() != Some(name) || data["tap"].as_str() != Some(tap) {
+        return Err(Failure::EvidenceChanged);
+    }
+    let version = version
+        .as_str()
+        .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))
+        .ok_or(Failure::Malformed)?;
+    let mut bottles = Vec::new();
+    if let Some(files) = data["bottle"]["stable"]["files"].as_object() {
+        if files.len() > 128 {
+            return Err(Failure::Oversized);
+        }
+        for (platform, file) in files {
+            if platform.is_empty()
+                || platform.len() > 64
+                || !platform
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err(Failure::Malformed);
+            }
+            let hash = file["sha256"]
+                .as_str()
+                .filter(|hash| sha256(hash))
+                .ok_or(Failure::Malformed)?;
+            bottles.push(json!({"platform":platform,"declared_sha256":hash}));
+        }
+    }
+    let checksum = if kind == "formula" {
+        &data["urls"]["stable"]["checksum"]
+    } else {
+        &data["sha256"]
+    };
+    Ok(json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "source":"homebrew_public_json",
+        "kind":kind,
+        "package":name,
+        "version":version,
+        "revision":data["revision"].as_u64(),
+        "bottle_rebuild":data["bottle"]["stable"]["rebuild"].as_u64(),
+        "disabled":data["disabled"].as_bool(),
+        "deprecated":data["deprecated"].as_bool(),
+        "declared_source_sha256":checksum.as_str().filter(|hash| sha256(hash)),
+        "bottles":bottles,
+        "platform_variations_resolved":false,
+        "artifact_bytes_verified":false,
+        "installation_verified":false,
+        "remote_mutation":false
+    }))
+}
+
+pub fn brew_report(kind: &str, name: &str) -> Result<Value, Failure> {
+    if !valid_brew(kind, name) {
+        return Err(Failure::InvalidPath);
+    }
+    let bytes = public_get(format!("https://formulae.brew.sh/api/{kind}/{name}.json"))?;
+    brew_summary(&bytes, kind, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_exact_identity_yank_revision_and_checksum_metadata() {
+        assert_eq!(index_path("A"), "1/a");
+        assert_eq!(index_path("ab"), "2/ab");
+        assert_eq!(index_path("abc"), "3/a/abc");
+        assert_eq!(index_path("Cargo"), "ca/rg/cargo");
+        assert!(!valid_crate("../bad", "1.0.0"));
+        assert!(!valid_brew("formula", "../bad"));
+        let row = json!({"name":"fixture","vers":"1.0.0","cksum":"a".repeat(64),"yanked":true});
+        let report = crate_summary(row.to_string().as_bytes(), "fixture", "1.0.0").unwrap();
+        assert_eq!(report["yanked"], true);
+        assert_eq!(report["installation_verified"], false);
+        assert_eq!(
+            crate_summary(row.to_string().as_bytes(), "fixture", "2.0.0"),
+            Err(Failure::NotFound)
+        );
+        let duplicate = format!("{row}\n{row}");
+        assert_eq!(
+            crate_summary(duplicate.as_bytes(), "fixture", "1.0.0"),
+            Err(Failure::DuplicateIdentity)
+        );
+        let formula = json!({
+            "name":"fixture","tap":"homebrew/core","versions":{"stable":"2.0.0"},
+            "revision":2,"bottle":{"stable":{"rebuild":3,"files":{
+                "arm64_linux":{"sha256":"b".repeat(64)}
+            }}}
+        });
+        let report = brew_summary(formula.to_string().as_bytes(), "formula", "fixture").unwrap();
+        assert_eq!(report["revision"], 2);
+        assert_eq!(report["bottle_rebuild"], 3);
+        assert_eq!(report["bottles"][0]["platform"], "arm64_linux");
+        assert_eq!(report["artifact_bytes_verified"], false);
+        assert_eq!(
+            brew_summary(formula.to_string().as_bytes(), "formula", "other"),
+            Err(Failure::EvidenceChanged)
+        );
+        let cask = json!({"token":"fixture","tap":"homebrew/cask","version":"latest","sha256":"no_check"});
+        let report = brew_summary(cask.to_string().as_bytes(), "cask", "fixture").unwrap();
+        assert_eq!(report["declared_source_sha256"], Value::Null);
+        assert_eq!(report["platform_variations_resolved"], false);
+    }
+}
