@@ -256,13 +256,14 @@ impl ReadPages for Github {
             })
             .collect::<Result<Vec<_>, Failure>>()?;
         let result = Page { repositories, continuation };
-        if matches!(result.continuation, Continuation::End | Continuation::Next(_))
+        let eligible = matches!(result.continuation, Continuation::End | Continuation::Next(_))
             && result.repositories.iter().all(|r| crate::inventory::valid_path(&r.path))
-            && result.repositories.iter().map(|r| &r.id).collect::<std::collections::BTreeSet<_>>().len() == result.repositories.len()
-        {
-            if let Some(etag) = headers.get(ETAG).filter(|v| valid_etag(v)) {
-                self.pages.insert(page, CachedPage { etag: etag.clone(), page: result.clone() });
+            && result.repositories.iter().map(|r| &r.id).collect::<std::collections::BTreeSet<_>>().len() == result.repositories.len();
+        if let (true, Some(etag)) = (eligible, headers.get(ETAG).filter(|v| valid_etag(v))) {
+            if self.pages.len() >= 128 {
+                self.pages.clear();
             }
+            self.pages.insert(page, CachedPage { etag: etag.clone(), page: result.clone() });
         }
         Ok(result)
     }

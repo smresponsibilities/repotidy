@@ -4,10 +4,25 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Deserialize, Serialize, Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Serialize, Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct RepoId {
     host: String,
     provider_id: u64,
+}
+
+impl<'de> Deserialize<'de> for RepoId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct WireId { host: String, provider_id: u64 }
+        let raw = WireId::deserialize(deserializer)?;
+        let id = Self::new(&raw.host, raw.provider_id)
+            .ok_or_else(|| serde::de::Error::custom("invalid provider identity"))?;
+        if id.host() != raw.host {
+            return Err(serde::de::Error::custom("noncanonical provider identity"));
+        }
+        Ok(id)
+    }
 }
 
 impl RepoId {
@@ -220,4 +235,23 @@ pub fn failed_scan_json(failure: Failure) -> String {
         "remote_mutation": false,
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+
+    #[test]
+    fn deserialization_preserves_identity_invariants() {
+        for invalid in [
+            r#"{"host":"github.com","provider_id":0}"#,
+            r#"{"host":"GITHUB.COM","provider_id":1}"#,
+            r#"{"host":"https://github.com","provider_id":1}"#,
+            r#"{"host":"github.com","provider_id":1,"extra":true}"#,
+        ] {
+            assert!(serde_json::from_str::<RepoId>(invalid).is_err());
+        }
+        let id = RepoId::new("github.com", 1).unwrap();
+        assert_eq!(serde_json::from_str::<RepoId>(&serde_json::to_string(&id).unwrap()).unwrap(),id);
+    }
 }
