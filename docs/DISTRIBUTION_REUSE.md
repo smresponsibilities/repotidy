@@ -61,3 +61,5 @@ Package-history now provides a bounded recent closed/open PR path/rename reconna
 First-add reconnaissance now joins pinned path and recent historical PR evidence, with a second pinned presence check. Ancestor path collisions are handled. All outcomes require review; no candidate is emitted and no duplicate absence or submission authority is asserted.
 
 Scoop first-add candidate generation now reuses release verification and destination first-add review. Candidate is withheld when known conflicts or incomplete history are observed; no release, license, archive or native install certification beyond the explicitly reported asset evidence.
+
+Homebrew first-add app-bundle cask preview shares Scoop's first-add gating and rejects unsafe Ruby literals. No generated formula or multi-platform artifact, native install or submission claim.

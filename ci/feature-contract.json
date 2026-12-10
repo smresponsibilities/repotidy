@@ -122,7 +122,8 @@
       "winget::tests::winget_preview_binds_three_files_and_refuses_duplicate_aliases",
       "winget::tests::verified_preview_binding_rejects_release_and_asset_drift",
       "winget::tests::destination_review_refuses_stale_definition_and_flags_overlap",
-      "winget::tests::scoop_first_add_candidate_refuses_duplicate_executables"
+      "winget::tests::scoop_first_add_candidate_refuses_duplicate_executables",
+      "winget::tests::brew_first_add_refuses_ruby_interpolation_and_unsafe_app_paths"
     ],
     "mcp": [
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override"
@@ -170,7 +171,8 @@
       "package_presence_rejects_traversal_before_authentication",
       "package_history_rejects_traversal_before_authentication",
       "package_first_add_rejects_traversal_before_authentication",
-      "scoop_first_add_plan_refuses_relative_paths"
+      "scoop_first_add_plan_refuses_relative_paths",
+      "brew_first_add_plan_refuses_relative_paths"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

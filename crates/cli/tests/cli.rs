@@ -690,3 +690,18 @@ fn scoop_first_add_plan_refuses_relative_paths() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn brew_first_add_plan_refuses_relative_paths() {
+    let output = invoke(&[
+        "package-new-brew",
+        "7",
+        "9",
+        "fixture.zip",
+        "SHA256SUMS.txt",
+        "config.json",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

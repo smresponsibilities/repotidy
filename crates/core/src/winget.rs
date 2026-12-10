@@ -858,6 +858,102 @@ fn scoop_first_add_preview(
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrewFirstAdd {
+    schema_version: u32,
+    product: crate::inventory::RepoId,
+    repository: String,
+    package: String,
+    version: String,
+    asset_name: String,
+    artifact: crate::backup::ArtifactDigest,
+    name: String,
+    description: String,
+    app: String,
+}
+
+fn ruby_literal(value: &str) -> Option<String> {
+    if value.trim().is_empty()
+        || value.len() > 128
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b" -_.,()/&+".contains(&byte))
+    {
+        return None;
+    }
+    Some(format!("\"{value}\""))
+}
+
+/// Narrow first-add app-bundle cask. No Ruby evaluation or inferred binary
+/// paths, architecture, dependencies, signatures, or uninstall behavior.
+fn brew_first_add_preview(
+    bytes: &[u8],
+    artifact: &std::path::Path,
+) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 64 * 1024 || !artifact.is_absolute() {
+        return Err(Failure::InvalidPath);
+    }
+    let input: BrewFirstAdd = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let file = format!("Casks/{}.rb", input.package);
+    if input.schema_version != 1
+        || input.product.host() != "github.com"
+        || !crate::inventory::valid_path(&input.repository)
+        || !crate::forge_capture::valid_package_target("main", &file)
+        || !input
+            .package
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || stable_version(&input.version).is_none()
+        || !portable_name(&input.asset_name)
+        || !input.asset_name.ends_with(".zip")
+        || !portable_name(&input.app)
+        || !input.app.ends_with(".app")
+        || input.artifact.bytes == 0
+    {
+        return Err(Failure::Malformed);
+    }
+    let name = ruby_literal(&input.name).ok_or(Failure::Malformed)?;
+    let desc = ruby_literal(&input.description).ok_or(Failure::Malformed)?;
+    crate::backup::verify_artifact(artifact, &input.artifact, 1024 * 1024 * 1024)
+        .map_err(|_| Failure::EvidenceChanged)?;
+    let candidate = format!(
+        "cask \"{}\" do\n  version \"{}\"\n  sha256 \"{}\"\n\n  url \"https://github.com/{}/releases/download/v{}/{}\"\n  name {name}\n  desc {desc}\n  homepage \"https://github.com/{}\"\n\n  app \"{}\"\nend\n",
+        input.package,
+        input.version,
+        input.artifact.sha256,
+        input.repository,
+        input.version,
+        input.asset_name,
+        input.repository,
+        input.app
+    );
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "state":"manual_candidate_review",
+        "product":input.product,
+        "repository":input.repository,
+        "version":input.version,
+        "package":input.package,
+        "file":file,
+        "local_artifact":input.artifact,
+        "candidate":candidate,
+        "local_artifact_bytes_verified":true,
+        "ruby_executed":false,
+        "ruby_syntax_verified":false,
+        "archive_layout_verified":false,
+        "signature_verified":false,
+        "architecture_verified":false,
+        "release_source_authenticated":false,
+        "destination_revalidated":false,
+        "duplicate_absence_proven":false,
+        "installation_verified":false,
+        "submission_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 fn manifest_text(value: &str) -> Option<String> {
     if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
         return None;
@@ -1001,6 +1097,7 @@ impl Github {
         let preview = match kind {
             "scoop" => scoop_update_preview(bytes, artifact),
             "scoop-new" => scoop_first_add_preview(bytes, artifact),
+            "brew-new" => brew_first_add_preview(bytes, artifact),
             "brew" => brew_update_preview(bytes, artifact),
             "winget" => winget_preview(bytes, artifact),
             _ => return Err(Failure::InvalidPath),
@@ -1064,14 +1161,15 @@ struct PackagePlan {
 impl Github {
     /// First-add Scoop candidate review, gated by fresh release and destination
     /// evidence. Never return a candidate for a known collision or overlap.
-    pub fn scoop_first_add_plan(
+    pub fn first_add_plan(
         &self,
+        kind: &str,
         release_id: u64,
         asset_id: u64,
         files: (&std::path::Path, &std::path::Path),
         bytes: &[u8],
     ) -> Result<serde_json::Value, Failure> {
-        if bytes.len() > 128 * 1024 {
+        if bytes.len() > 128 * 1024 || !matches!(kind, "scoop-new" | "brew-new") {
             return Err(Failure::Malformed);
         }
         let plan: PackagePlan = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
@@ -1080,13 +1178,14 @@ impl Github {
             || !crate::inventory::valid_path(&destination.path)
             || destination.repository.host() != "github.com"
             || !crate::forge_capture::valid_package_target(&destination.branch, &destination.file)
-            || !destination.file.starts_with("bucket/")
+            || (kind == "scoop-new" && !destination.file.starts_with("bucket/"))
+            || (kind == "brew-new" && !destination.file.starts_with("Casks/"))
         {
             return Err(Failure::InvalidPath);
         }
         let config = serde_json::to_vec(&plan.preview).map_err(|_| Failure::Malformed)?;
         let mut result =
-            self.verified_package_preview("scoop-new", release_id, asset_id, files, &config)?;
+            self.verified_package_preview(kind, release_id, asset_id, files, &config)?;
         if result["preview"]["file"].as_str() != Some(destination.file.as_str()) {
             return Err(Failure::EvidenceChanged);
         }
@@ -1526,6 +1625,39 @@ mod tests {
         input["executables"] = serde_json::json!(["fixture.exe", "FIXTURE.exe"]);
         assert_eq!(
             scoop_first_add_preview(input.to_string().as_bytes(), &artifact),
+            Err(Failure::Malformed)
+        );
+    }
+
+    #[test]
+    fn brew_first_add_refuses_ruby_interpolation_and_unsafe_app_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.zip");
+        std::fs::write(&artifact, b"fixture").unwrap();
+        let digest = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","package":"fixture","version":"1.0.0",
+            "asset_name":"fixture.zip","artifact":digest,"name":"Fixture",
+            "description":"Desktop fixture","app":"Fixture.app"
+        });
+        let report = brew_first_add_preview(input.to_string().as_bytes(), &artifact).unwrap();
+        assert_eq!(report["file"], "Casks/fixture.rb");
+        assert_eq!(report["submission_authorized"], false);
+        assert_eq!(report["ruby_executed"], false);
+        assert!(report["candidate"]
+            .as_str()
+            .unwrap()
+            .contains("app \"Fixture.app\""));
+        input["description"] = "#{system('id')}".into();
+        assert_eq!(
+            brew_first_add_preview(input.to_string().as_bytes(), &artifact),
+            Err(Failure::Malformed)
+        );
+        input["description"] = "Fixture".into();
+        input["app"] = "../Fixture.app".into();
+        assert_eq!(
+            brew_first_add_preview(input.to_string().as_bytes(), &artifact),
             Err(Failure::Malformed)
         );
     }
