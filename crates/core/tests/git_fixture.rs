@@ -216,28 +216,48 @@ fn locked_worktree_and_untracked_bundle_exclusion() {
 }
 
 #[test]
-fn production_capture_restores_exact_refs_without_claiming_local_file_backup(){
-    let fixture=Fixture::new();
-    fixture.commit("base","x=0\n");
-    fixture.git(&fixture.repo,&["tag","-am","unique tag","unique"]);
-    fs::write(fixture.repo.join("untracked"),"not in bundle").unwrap();
-    let git=std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|p|p.join(if cfg!(windows){"git.exe"}else{"git"}))
-        .find(|p|p.is_file()).unwrap();
-    let git=fs::canonicalize(git).unwrap();
-    let source=fs::canonicalize(&fixture.repo).unwrap();
-    let dest=fs::canonicalize(&fixture.root).unwrap().join("backup");
-    let evidence=repotidy_core::git_capture::capture_trusted_bundle(&git,&source,&dest,64*1024*1024,std::time::Duration::from_secs(60)).unwrap();
+fn production_capture_restores_exact_refs_without_claiming_local_file_backup() {
+    let fixture = Fixture::new();
+    fixture.commit("base", "x=0\n");
+    fixture.git(&fixture.repo, &["tag", "-am", "unique tag", "unique"]);
+    fs::write(fixture.repo.join("untracked"), "not in bundle").unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let dest = fs::canonicalize(&fixture.root).unwrap().join("backup");
+    let evidence = repotidy_core::git_capture::capture_trusted_bundle(
+        &git,
+        &source,
+        &dest,
+        64 * 1024 * 1024,
+        std::time::Duration::from_secs(60),
+    )
+    .unwrap();
     assert!(evidence.git_objects_verified);
-    assert_eq!(evidence.exact_refs,2);
+    assert_eq!(evidence.exact_refs, 2);
     assert!(!evidence.complete_backup);
     assert!(!evidence.local_files_verified);
     assert!(dest.join("repository.bundle").is_file());
-    let manifest=repotidy_core::backup::CaptureManifest::read(&dest.join("capture.json")).unwrap();
-    assert_eq!(manifest.evidence,evidence);
-    manifest.verify_file(&dest.join("repository.bundle"),64*1024*1024).unwrap();
-    let mut changed=manifest.clone();
-    changed.evidence.complete_backup=true;
-    assert!(changed.verify_file(&dest.join("repository.bundle"),64*1024*1024).is_err());
-    assert!(repotidy_core::git_capture::capture_trusted_bundle(&git,&source,&dest,64*1024*1024,std::time::Duration::from_secs(60)).is_err());
+    let manifest =
+        repotidy_core::backup::CaptureManifest::read(&dest.join("capture.json")).unwrap();
+    assert_eq!(manifest.evidence, evidence);
+    manifest
+        .verify_file(&dest.join("repository.bundle"), 64 * 1024 * 1024)
+        .unwrap();
+    let mut changed = manifest.clone();
+    changed.evidence.complete_backup = true;
+    assert!(changed
+        .verify_file(&dest.join("repository.bundle"), 64 * 1024 * 1024)
+        .is_err());
+    assert!(repotidy_core::git_capture::capture_trusted_bundle(
+        &git,
+        &source,
+        &dest,
+        64 * 1024 * 1024,
+        std::time::Duration::from_secs(60)
+    )
+    .is_err());
 }
