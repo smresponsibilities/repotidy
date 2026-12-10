@@ -11,3 +11,7 @@ Policy output: action, reason codes, evidence IDs, missing checks, scope, plan d
 ## Competitor-derived mandatory regressions
 
 Authored-PR query alone cannot prove no dependent PR; inspect all known fork refs and base relations, including other authors. Every cursor chain requires terminal page, no unresolved GraphQL errors, no duplicate/missing cursor; a successful first page is not completeness. Positive open-PR evidence protects even if rest is partial. Compare all refs and later commits, not just default branch. See RT-C01–C07 and C11–C15 in [deep audit](COMPETITOR_DEEP_DIVE.md).
+
+## Offline evidence strengthens merge and backup rules
+
+The [executed probe](../research/offline_probe.py) confirms squash-merged head is not ancestor despite equal trees; later commits change the tree; stable patch ID can match distinct whitespace contents. Patch ID is supporting evidence only, not sufficient for disposal. Bundle restoration matched fixture branch refs and fsck passed while untracked files were not restored. Verify exact manifest plus all separate local-state obligations; unknown blocks. See [research](DEPENDENCY_AND_OFFLINE_RESEARCH.md).
