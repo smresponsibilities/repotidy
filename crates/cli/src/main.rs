@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy preferences record --db PATH --actor ID --selection ID --stdin --json\n       repotidy inventory-view --db PATH --preferences PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT --token-stdin --json\n       repotidy pull-threads OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy winget-content PACKAGE VERSION --token-stdin --json\n       repotidy scoop-manifest BUCKET PACKAGE --token-stdin --json\n       repotidy crate-index PACKAGE VERSION --json\n       repotidy brew-info KIND PACKAGE --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy backup rehearse-bundle GIT CAPTURE SCRATCH --trusted --json\n       repotidy local status --stdin --json\n       repotidy local worktrees --stdin --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release record --db PATH --actor ID --selection ID --stdin --json\n       repotidy release queue --db PATH --actor ID --selection ID --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy preferences record --db PATH --actor ID --selection ID --stdin --json\n       repotidy inventory-view --db PATH --preferences PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT --token-stdin --json\n       repotidy pull-threads OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy winget-content PACKAGE VERSION --token-stdin --json\n       repotidy scoop-manifest BUCKET PACKAGE --token-stdin --json\n       repotidy crate-index PACKAGE VERSION --json\n       repotidy brew-info KIND PACKAGE --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy backup rehearse-bundle GIT CAPTURE SCRATCH --trusted --json\n       repotidy backup rehearse-portable SNAPSHOT CAPTURE SCRATCH GIT PACKAGE --key-stdin --trusted --json\n       repotidy local status --stdin --json\n       repotidy local worktrees --stdin --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release record --db PATH --actor ID --selection ID --stdin --json\n       repotidy release queue --db PATH --actor ID --selection ID --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -113,6 +113,9 @@ fn main() -> ExitCode {
         }
         ["backup", "verify-ledger", path, bytes, sha, "--json"] if !path.is_empty() => {
             verify_ledger(Path::new(path), bytes, sha)
+        }
+        ["backup", "rehearse-portable", snapshot, capture, scratch, git, package, "--key-stdin", "--trusted", "--json"] => {
+            portable_rehearsal(snapshot, capture, scratch, git, package)
         }
         ["backup", "rehearse-bundle", git, capture, scratch, "--trusted", "--json"] => {
             rehearse_bundle(Path::new(git), Path::new(capture), Path::new(scratch))
@@ -647,6 +650,44 @@ fn imported_git_report(worktrees: bool) -> Outcome {
             Outcome::Partial
         }
         Err(_) => Outcome::Invalid,
+    }
+}
+
+fn portable_rehearsal(
+    snapshot: &str,
+    capture: &str,
+    scratch: &str,
+    git: &str,
+    package: &str,
+) -> Outcome {
+    use repotidy_core::recovery_export::{portable_rehearsal_report, snapshot_id};
+    let Some(snapshot) = snapshot_id(snapshot) else {
+        return Outcome::Invalid;
+    };
+    let stdin = std::io::stdin();
+    if stdin.is_terminal()
+        || [capture, scratch, git, package]
+            .iter()
+            .any(|path| !Path::new(path).is_absolute())
+    {
+        return Outcome::Invalid;
+    }
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return Outcome::Blocked;
+    }
+    match portable_rehearsal_report(
+        snapshot,
+        Path::new(capture),
+        Path::new(scratch),
+        Path::new(git),
+        Path::new(package),
+        stdin.lock(),
+    ) {
+        Ok(report) => {
+            println!("{report}");
+            Outcome::Partial
+        }
+        Err(_) => Outcome::Operational,
     }
 }
 

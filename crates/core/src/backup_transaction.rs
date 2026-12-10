@@ -138,6 +138,26 @@ fn rehearse_impl(
     if snapshot == [0; 32] || !capture.is_absolute() || !private_scratch.is_absolute() {
         return Err(StreamError::Invalid);
     }
+    // The scratch must not be the capture itself or a descendant. Caller
+    // controls the private parent; canonicalization is not race-proof.
+    for path in [capture, private_scratch] {
+        let meta = fs::symlink_metadata(path).map_err(|_| StreamError::Io)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(StreamError::Invalid);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(StreamError::Invalid);
+            }
+        }
+    }
+    let capture = fs::canonicalize(capture).map_err(|_| StreamError::Io)?;
+    let private_scratch = fs::canonicalize(private_scratch).map_err(|_| StreamError::Io)?;
+    if private_scratch.starts_with(&capture) {
+        return Err(StreamError::Invalid);
+    }
     let scratch = tempfile::tempdir_in(private_scratch).map_err(|_| StreamError::Io)?;
     let manifest_path = scratch.path().join("manifest.json");
     let id = context(&snapshot, "manifest");
@@ -221,7 +241,7 @@ fn rehearse_impl(
         .filter(|row| matches!(&row.coverage, Coverage::Declared { .. }))
         .count()
         + 1;
-    let actual = fs::read_dir(capture)
+    let actual = fs::read_dir(&capture)
         .map_err(|_| StreamError::Io)?
         .take(10)
         .collect::<Result<Vec<_>, _>>()

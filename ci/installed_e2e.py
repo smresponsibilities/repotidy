@@ -127,6 +127,7 @@ def installed_cli(binary, name, out):
         pref_input["scope"]["selection"] = 3
         run("preferences_wrong_scope",pref_args,4,json.dumps(pref_input))
         blocked = [
+            ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),
             ("winget_content",["winget-content","Fixture.Package","1.0","--token-stdin","--json"]),

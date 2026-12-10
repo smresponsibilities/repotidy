@@ -90,7 +90,8 @@
       "report::tests::report_escapes_untrusted_text_and_discloses_partial_authority"
     ],
     "recovery_export": [
-      "recovery_export::tests::recover_backup_without_original_key_store"
+      "recovery_export::tests::recover_backup_without_original_key_store",
+      "recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys"
     ],
     "required_checks": [
       "required_checks::policy_tests::classic_and_effective_rules_preserve_integration_binding",
@@ -140,7 +141,8 @@
       "package_content_rejects_untrusted_paths_before_authentication",
       "public_registry_cli_blocks_network_in_ci_and_invalid_paths",
       "release_queue_missing_database_is_not_created",
-      "preferences_reject_invalid_scope_before_storage"
+      "preferences_reject_invalid_scope_before_storage",
+      "portable_rehearsal_rejects_invalid_snapshot_before_reading_key"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"
