@@ -126,6 +126,12 @@ def installed_cli(binary, name, out):
         run("preferences_retry",pref_args,2,json.dumps(pref_input))
         pref_input["scope"]["selection"] = 3
         run("preferences_wrong_scope",pref_args,4,json.dumps(pref_input))
+        preview = {"schema_version":1,"policy_version":2,"input":{"target":{"host":"github.com","provider_id":42},"scope":"fixture","head":"a"*40,"revision":"v1","protections":["ControlRepo"],"evidence":[]}}
+        report = json.loads(run("retention_preview",["retention","preview","--stdin","--json"],2,json.dumps(preview)))
+        assert len(report["gates"]) == 27
+        assert report["hypothetical_classification"] == "Protected"
+        assert report["plan_issued"] is False and report["retention_authorized"] is False
+        run("invalid_preview",["retention","preview","--stdin","--json"],4,"{}")
         blocked = [
             ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),

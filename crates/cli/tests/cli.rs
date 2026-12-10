@@ -493,3 +493,10 @@ fn portable_rehearsal_rejects_invalid_snapshot_before_reading_key() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn retention_preview_rejects_missing_input() {
+    let output = invoke(&["retention", "preview", "--stdin", "--json"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+}
