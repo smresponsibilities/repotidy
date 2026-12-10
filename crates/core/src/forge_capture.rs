@@ -144,8 +144,26 @@ struct PackageRefObject {
 
 #[derive(Deserialize, Eq, PartialEq)]
 struct PackagePull {
+    id: u64,
     number: u64,
     state: String,
+    head: PackagePullRef,
+    base: PackagePullRef,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct PackagePullRef {
+    sha: String,
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+fn valid_package_pull_ref(value: &PackagePullRef) -> bool {
+    value.sha.len() == 40
+        && value.sha.bytes().all(|b| b.is_ascii_hexdigit())
+        && !value.reference.is_empty()
+        && value.reference.len() <= 1024
+        && !value.reference.chars().any(char::is_control)
 }
 
 #[derive(Deserialize)]
@@ -216,9 +234,17 @@ impl Github {
                 return Err(Failure::PageBudget);
             }
             pulls.sort_by_key(|pull| pull.number);
+            let mut ids = BTreeSet::new();
             if pulls
                 .iter()
-                .any(|pull| pull.number == 0 || pull.state != "open")
+                .any(|pull| {
+                    pull.id == 0
+                        || !ids.insert(pull.id)
+                        || pull.number == 0
+                        || pull.state != "open"
+                        || !valid_package_pull_ref(&pull.head)
+                        || !valid_package_pull_ref(&pull.base)
+                })
                 || pulls
                     .windows(2)
                     .any(|pair| pair[0].number == pair[1].number)
@@ -277,6 +303,10 @@ impl Github {
             "file_bytes":bytes.len(),
             "overlapping_open_pull_numbers":overlapping,
             "open_pull_count_observed":pulls.len(),
+            "open_pull_bindings_rechecked":true,
+            "observed_at_unix":std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
             "duplicate_absence_proven":false,
             "definition_executed":false,
             "publication_verified":false,

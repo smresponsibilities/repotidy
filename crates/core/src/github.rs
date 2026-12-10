@@ -1879,7 +1879,12 @@ mod tests {
         let reference = deep_json(serde_json::json!({
             "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
         }));
-        let pulls = deep_json(serde_json::json!([{"number":7,"state":"open"}]));
+        let pull = serde_json::json!({
+            "id":71,"number":7,"state":"open",
+            "head":{"sha":"b".repeat(40),"ref":"fixture-update"},
+            "base":{"sha":commit,"ref":"main"}
+        });
+        let pulls = deep_json(serde_json::json!([pull.clone()]));
         let m = mock(vec![
             actor(),
             identity.clone(),
@@ -1912,5 +1917,35 @@ mod tests {
         let trace = m.handle.join().unwrap();
         assert_eq!(trace.len(), 10);
         assert!(trace[3].contains(&format!("?ref={commit}")));
+        assert_eq!(report["open_pull_bindings_rechecked"], true);
+        let mut changed = pull.clone();
+        changed["head"]["sha"] = "c".repeat(40).into();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/homebrew-tap","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            identity,
+            deep_json(serde_json::json!({
+                "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+            })),
+            deep_json(serde_json::json!({
+                "path":"Formula/fixture.rb","sha":blob,"type":"file"
+            })),
+            deep_json(serde_json::json!({
+                "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+            })),
+            deep_json(serde_json::json!([pull])),
+            deep_json(serde_json::json!([])),
+            deep_json(serde_json::json!([changed])),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert_eq!(
+            client.package_target_report(
+                &repo, "fixture/homebrew-tap", "main", "Formula/fixture.rb"
+            ),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 8);
     }
 }

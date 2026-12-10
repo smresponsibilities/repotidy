@@ -37,3 +37,5 @@ Reuse Clickless's existing architecture: select exact stable release, verify SHA
 | MCP catalogs | Hold until actual protocol/client interoperability and published installable MCP surface |
 
 No directory research count is equivalent to actionable channels, published listings, or backlinks. Recheck release and license gates before any new RepoTidy submission. Never mass resubmit or infer store approval from a merged PR.
+
+Package-target now rechecks each listed open PR's stable provider ID, head/base SHA and refs as well as the repository and target branch. A same-number head update is explicitly evidence drift. This still does not establish an atomic observation or search closed PRs.
