@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: exact-head PR evidence and native fixture isolation
+# Batch: exact-head PR evidence, fixture isolation and retention policy
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

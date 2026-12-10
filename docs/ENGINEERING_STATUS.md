@@ -85,3 +85,7 @@ Native run 48543209945: Linux passed; ARM64 failed one Git fixture before execut
 ## Exact-head PR evidence candidate (#5)
 
 Added bounded REST check runs, combined commit status and review observations, canonical paths, stable identity and final PR-head revalidation. Failure ownership stays unknown; all-green observed checks cannot establish required checks. Latest decisive per-reviewer state considered; current-head collaborator/member/owner change requests retained; dismissals and stale reviews cannot produce readiness. Truncated responses fail closed; resolved thread and branch protection/required check coverage deliberately remain unknown. Three loopback tests. Candidate CI pending. No GraphQL or remote mutation.
+
+## Preliminary retention decision candidate (#8)
+
+Added typed 27-gate fail-closed retention policy, explicit hard/positive protection precedence, four-state verdicts, strict optional N/A justification, scope/freshness/duplicate checks and order-independent structural evidence binding. Any changed head, revision, evidence or expired decision invalidates matching; no cryptographic plan digest or mutation approval yet. Four tests cover every gate independently, protection precedence, invalid scope/duplicates/N/A and invalidation. Actual local/remote deep-scan producers, machine registry, signed plan and backup artifacts remain open. No deletion or local pruning code.

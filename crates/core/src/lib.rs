@@ -10,6 +10,7 @@ pub mod obligations;
 pub mod pulls;
 pub mod pull_evidence;
 pub mod snapshots;
+pub mod retention;
 pub mod winget;
 
 /// Evidence for an applicable safety condition.
