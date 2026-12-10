@@ -266,8 +266,7 @@ impl Github {
         }
         let mut rows = Vec::new();
         for file in &manifest.files {
-            let bytes =
-                self.verified_manifest_blob("microsoft/winget-pkgs", &file.git_blob_sha)?;
+            let bytes = self.verified_manifest_blob("microsoft/winget-pkgs", &file.git_blob_sha)?;
             rows.push(serde_json::json!({
                 "name":file.name,
                 "git_blob_sha":file.git_blob_sha,
@@ -303,8 +302,7 @@ pub fn valid_scoop_target(bucket: &str, package: &str) -> bool {
 
 /// Metadata only. Script, URL and autoupdate expressions remain inert.
 fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
-    let data: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
     let version = data["version"]
         .as_str()
         .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))
@@ -312,6 +310,9 @@ fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
     let mut rows = Vec::new();
     for arch in ["64bit", "32bit", "arm64"] {
         let specific = data["architecture"].get(arch);
+        if data.get("architecture").is_some() && specific.is_none() {
+            continue;
+        }
         let hash = specific
             .and_then(|value| value.get("hash"))
             .or_else(|| data.get("hash"));
@@ -343,11 +344,7 @@ fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
 }
 
 impl Github {
-    pub fn scoop_report(
-        &self,
-        bucket: &str,
-        package: &str,
-    ) -> Result<serde_json::Value, Failure> {
+    pub fn scoop_report(&self, bucket: &str, package: &str) -> Result<serde_json::Value, Failure> {
         if !valid_scoop_target(bucket, package) {
             return Err(Failure::InvalidPath);
         }

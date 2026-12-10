@@ -1782,4 +1782,55 @@ mod tests {
         assert!(!report.to_string().contains("private details"));
         assert_eq!(m.handle.join().unwrap().len(), 5);
     }
+
+    #[test]
+    fn scoop_pinned_blob_rejects_mismatched_bytes() {
+        let bytes = b"{\"version\":\"1\"}";
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+        hash.update(format!("blob {}\0", bytes.len()).as_bytes());
+        hash.update(bytes);
+        let sha: String = hash
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let entry = deep_json(serde_json::json!({
+            "name":"fixture.json","path":"bucket/fixture.json","type":"file","sha":sha
+        }));
+        let blob = |content: &str| {
+            deep_json(serde_json::json!({
+                "sha":sha,"size":bytes.len(),"encoding":"base64","content":content
+            }))
+        };
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            entry.clone(),
+            blob("eyJ2ZXJzaW9uIjoiMSJ9"),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client.scoop_report("main", "fixture").unwrap();
+        assert_eq!(report["manifest"]["version"], "1");
+        assert_eq!(report["blob_identity_verified"], true);
+        assert_eq!(report["manifest"]["installation_verified"], false);
+        let trace = m.handle.join().unwrap();
+        assert!(trace[2].contains(&format!("?ref={}", "a".repeat(40))));
+        assert_eq!(
+            trace[3],
+            format!("GET /repos/ScoopInstaller/Main/git/blobs/{sha} HTTP/1.1")
+        );
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            entry,
+            blob("eyJ2ZXJzaW9uIjoiMiJ9"),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(
+            client.scoop_report("main", "fixture"),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 4);
+    }
 }
