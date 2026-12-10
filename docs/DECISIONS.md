@@ -10,3 +10,5 @@ ADR-007: package adapter orchestration, not package manager implementation.
 ADR-008: optional MCP read-only, no arbitrary execution; TUI after CLI model stable.
 ADR-009: license, MSRV, encryption format and final dependency versions deferred to explicit choice/spikes. No invented benchmarks.
 ADR-010: separate speculative capsule exchange from committed roadmap. Wonder-Pill exploration not evidence of feasibility.
+
+ADR-011: prioritize usable read-only alpha (inventory, attention, upstream ledger, manual obligations) over breadth. See FEATURE_FEASIBILITY_MATRIX and FEASIBILITY_STUDY. Fast and deep scan have separate completeness and request budgets. Do not weaken unknown gates to enable deletion; if safe scope is unattainable ship planning only. No universal recovery or offline real-time claim. GitHub external-write capabilities checked separately from read authorization. P0 still open; read-only spike may be reviewed independently.
