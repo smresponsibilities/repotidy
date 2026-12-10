@@ -19,6 +19,8 @@ def run(name, argv, expected=0):
     (out / f"{name}.log").write_text(p.stdout + p.stderr, encoding="utf-8")
     records.append({"name": name, "argv": [str(a) for a in argv],
                     "exit": p.returncode, "expected": expected})
+    if name in {"tests", "doc-tests"} or p.returncode != expected:
+        print(f"{name}: {p.stdout}{p.stderr}", flush=True)
     if p.returncode != expected:
         raise RuntimeError(f"{name}: exit {p.returncode}, expected {expected}")
     return p.stdout
