@@ -342,9 +342,8 @@ pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
         return None;
     }
     let input: ManualInput = serde_json::from_slice(bytes).ok()?;
-    let valid_text = |text: &str| {
-        !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control)
-    };
+    let valid_text =
+        |text: &str| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control);
     if input.schema_version != 1
         || input.observed_now == 0
         || !(1..=604800).contains(&input.max_age)

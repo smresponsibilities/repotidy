@@ -302,3 +302,16 @@ fn release_demo_distinguishes_repeat_submission_and_install() {
     assert!(report.contains(r#""installation_verified":false"#));
     assert!(report.contains(r#""submission_authorized":false"#));
 }
+
+#[test]
+fn portable_import_and_backup_cli_reject_missing_or_malformed_input() {
+    let output = invoke(&["knowledge", "import", "--db", "", "--stdin"]);
+    assert_eq!(output.status.code(), Some(4));
+    let output = invoke(&["backup", "verify-ledger", "missing", "1", "bad", "--json"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    let sha = "a".repeat(64);
+    let output = invoke(&["backup", "verify-ledger", "missing", "1", &sha, "--json"]);
+    assert_eq!(output.status.code(), Some(5));
+    assert!(output.stdout.is_empty());
+}

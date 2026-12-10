@@ -4,6 +4,7 @@ use crate::db_guard;
 use crate::inventory::RepoId;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::time::Duration;
@@ -181,6 +182,39 @@ fn backup_to(source: &Connection, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Explicit single-recipe exchange. No claim of complete ledger export.
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortableRecipe {
+    schema_version: u32,
+    upstream: RepoId,
+    name: String,
+    revision: u32,
+    body: String,
+}
+
+impl PortableRecipe {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > 512 * 1024 {
+            return Err(LedgerError::Invalid);
+        }
+        let recipe: Self = serde_json::from_slice(bytes).map_err(|_| LedgerError::Invalid)?;
+        if recipe.schema_version != 1
+            || recipe.name.is_empty()
+            || recipe.name.len() > 128
+            || recipe.revision == 0
+            || recipe.body.len() > 65536
+        {
+            return Err(LedgerError::Invalid);
+        }
+        Ok(recipe)
+    }
+
+    pub fn json(&self) -> Result<String> {
+        serde_json::to_string(self).map_err(|_| LedgerError::Invalid)
+    }
+}
+
 pub struct Ledger {
     conn: Connection,
 }
@@ -271,6 +305,38 @@ impl Ledger {
             "live_authority": false,
             "remote_mutation": false
         }))
+    }
+
+    /// Export one selected recipe, including its potentially private body.
+    pub fn export_recipe(
+        &self,
+        upstream: &RepoId,
+        name: &str,
+        revision: u32,
+    ) -> Result<PortableRecipe> {
+        let body = self
+            .recipe(upstream, name, revision)?
+            .ok_or(LedgerError::Invalid)?;
+        let recipe = PortableRecipe {
+            schema_version: 1,
+            upstream: upstream.clone(),
+            name: name.to_owned(),
+            revision,
+            body,
+        };
+        PortableRecipe::parse(recipe.json()?.as_bytes())
+    }
+
+    /// Import into an existing ledger and known stable upstream only.
+    /// Immutable revisions cannot be silently replaced; no workspace is created.
+    pub fn import_recipe(path: &Path, recipe: &PortableRecipe) -> Result<()> {
+        let mut ledger = Self::initialize(open_existing(path)?)?;
+        ledger.record_recipe(
+            &recipe.upstream,
+            &recipe.name,
+            recipe.revision,
+            &recipe.body,
+        )
     }
 
     /// Explicit v1 migration. Hold a writer reservation while a second connection
@@ -947,5 +1013,40 @@ mod tests {
         assert_eq!(recipe["body"], "inert text");
         assert_eq!(recipe["remote_mutation"], false);
         assert!(read.knowledge_recipe(&upstream, "package", 2).unwrap()["body"].is_null());
+    }
+
+    #[test]
+    fn portable_recipe_roundtrip_conflict_and_missing_target() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("target.db");
+        let upstream = id(42);
+        let mut source = Ledger::in_memory().unwrap();
+        source.observe_upstream(&upstream, "fixture/repo").unwrap();
+        source
+            .record_recipe(&upstream, "package", 1, "example")
+            .unwrap();
+        let exported = source.export_recipe(&upstream, "package", 1).unwrap();
+        let recipe = PortableRecipe::parse(exported.json().unwrap().as_bytes()).unwrap();
+        assert_eq!(recipe, exported);
+        assert!(Ledger::import_recipe(&path, &recipe).is_err());
+        assert!(!path.exists());
+        let mut target = Ledger::open(&path).unwrap();
+        target.observe_upstream(&upstream, "fixture/repo").unwrap();
+        drop(target);
+        Ledger::import_recipe(&path, &recipe).unwrap();
+        Ledger::import_recipe(&path, &recipe).unwrap();
+        let mut conflict = recipe;
+        conflict.body = "changed".into();
+        assert_eq!(
+            Ledger::import_recipe(&path, &conflict),
+            Err(LedgerError::Conflict)
+        );
+        let target = Ledger::open_read_only(&path).unwrap();
+        assert_eq!(
+            target.recipe(&upstream, "package", 1).unwrap().as_deref(),
+            Some("example")
+        );
+        assert!(PortableRecipe::parse(b"{}").is_err());
+        assert!(PortableRecipe::parse(&vec![0; 512 * 1024 + 1]).is_err());
     }
 }

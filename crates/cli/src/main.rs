@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -72,6 +72,17 @@ fn main() -> ExitCode {
             if !path.is_empty() =>
         {
             knowledge_show(Path::new(path), host, id, name, revision)
+        }
+        ["knowledge", "export", "--db", path, host, id, name, revision, "--json"]
+            if !path.is_empty() =>
+        {
+            knowledge_export(Path::new(path), host, id, name, revision)
+        }
+        ["knowledge", "import", "--db", path, "--stdin"] if !path.is_empty() => {
+            knowledge_import(Path::new(path))
+        }
+        ["backup", "verify-ledger", path, bytes, sha, "--json"] if !path.is_empty() => {
+            verify_ledger(Path::new(path), bytes, sha)
         }
         ["discover", root, depth, limit, "--json"] => discover_root(root, depth, limit),
         ["release", "status", "--stdin", "--json"] => release_status(),
@@ -311,6 +322,83 @@ fn knowledge_show(path: &Path, host: &str, id: &str, name: &str, revision: &str)
         }
         Err(_) => Outcome::Operational,
     }
+}
+
+fn knowledge_export(path: &Path, host: &str, id: &str, name: &str, revision: &str) -> Outcome {
+    use repotidy_core::ledger::Ledger;
+    let Some(id) = id.parse::<u64>().ok().and_then(|id| RepoId::new(host, id)) else {
+        return Outcome::Invalid;
+    };
+    let Ok(revision) = revision.parse::<u32>() else {
+        return Outcome::Invalid;
+    };
+    if id.host() != host || revision == 0 || name.is_empty() || name.len() > 128 {
+        return Outcome::Invalid;
+    }
+    match Ledger::open_read_only(path)
+        .and_then(|ledger| ledger.export_recipe(&id, name, revision))
+        .and_then(|recipe| recipe.json())
+    {
+        Ok(json) => {
+            println!("{json}");
+            Outcome::Complete
+        }
+        Err(_) => Outcome::Operational,
+    }
+}
+
+fn knowledge_import(path: &Path) -> Outcome {
+    use repotidy_core::ledger::{Ledger, PortableRecipe};
+    use std::io::Read;
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Outcome::Invalid;
+    }
+    let mut bytes = Vec::new();
+    if stdin
+        .lock()
+        .take(512 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Outcome::Operational;
+    }
+    let Ok(recipe) = PortableRecipe::parse(&bytes) else {
+        return Outcome::Invalid;
+    };
+    match Ledger::import_recipe(path, &recipe) {
+        Ok(()) => Outcome::Complete,
+        Err(_) => Outcome::Operational,
+    }
+}
+
+fn verify_ledger(path: &Path, bytes: &str, sha: &str) -> Outcome {
+    use repotidy_core::backup::ArtifactDigest;
+    use repotidy_core::ledger::Ledger;
+    let Ok(bytes) = bytes.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    const MAX: u64 = 1024 * 1024 * 1024;
+    if bytes == 0
+        || bytes > MAX
+        || sha.len() != 64
+        || !sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Outcome::Invalid;
+    }
+    let expected = ArtifactDigest {
+        bytes,
+        sha256: sha.to_owned(),
+    };
+    if Ledger::verify_backup(path, &expected, MAX).is_err() {
+        return Outcome::Operational;
+    }
+    println!(
+        r#"{{"schema_version":1,"ledger_verified":true,"complete_backup":false,"remote_mutation":false}}"#
+    );
+    Outcome::Partial
 }
 
 fn discover_root(root: &str, depth: &str, limit: &str) -> Outcome {

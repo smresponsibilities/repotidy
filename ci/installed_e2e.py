@@ -82,6 +82,9 @@ def installed_cli(binary, name, out):
         assert len(releases["rows"]) == 4 and releases["installation_verified"] is False
         assert [row["decision"]["state"] for row in releases["rows"]] == ["verified","awaiting_maintainer"]*2
         run("malformed_release", ["release","status","--stdin","--json"],4,"not json")
+        run("invalid_recipe", ["knowledge","import","--db",root/"missing-ledger.db","--stdin"],4,"{}")
+        assert not (root/"missing-ledger.db").exists()
+        run("missing_backup", ["backup","verify-ledger",root/"missing-ledger.db","1","a"*64,"--json"],5)
         blocked = [
             ("scan",["scan","--token-stdin","--json"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),
