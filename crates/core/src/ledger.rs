@@ -330,7 +330,11 @@ impl Ledger {
     /// Import into an existing ledger and known stable upstream only.
     /// Immutable revisions cannot be silently replaced; no workspace is created.
     pub fn import_recipe(path: &Path, recipe: &PortableRecipe) -> Result<()> {
-        let mut ledger = Self::initialize(open_existing(path)?)?;
+        let conn = open_existing(path)?;
+        if schema(&conn)? != (2, 1381256276) {
+            return Err(LedgerError::UnknownSchema);
+        }
+        let mut ledger = Self::initialize(conn)?;
         ledger.record_recipe(
             &recipe.upstream,
             &recipe.name,
@@ -1021,7 +1025,9 @@ mod tests {
         let path = root.path().join("target.db");
         let upstream = id(42);
         let mut source = Ledger::in_memory().unwrap();
-        source.observe_upstream(&upstream, "fixture/repo").unwrap();
+        source
+            .observe_upstream(&upstream, "fixture/repo")
+            .unwrap();
         source
             .record_recipe(&upstream, "package", 1, "example")
             .unwrap();
@@ -1030,8 +1036,17 @@ mod tests {
         assert_eq!(recipe, exported);
         assert!(Ledger::import_recipe(&path, &recipe).is_err());
         assert!(!path.exists());
+        let empty = root.path().join("empty.db");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            Ledger::import_recipe(&empty, &recipe),
+            Err(LedgerError::UnknownSchema)
+        );
+        assert_eq!(std::fs::metadata(&empty).unwrap().len(), 0);
         let mut target = Ledger::open(&path).unwrap();
-        target.observe_upstream(&upstream, "fixture/repo").unwrap();
+        target
+            .observe_upstream(&upstream, "fixture/repo")
+            .unwrap();
         drop(target);
         Ledger::import_recipe(&path, &recipe).unwrap();
         Ledger::import_recipe(&path, &recipe).unwrap();
