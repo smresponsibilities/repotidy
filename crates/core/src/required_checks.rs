@@ -91,11 +91,11 @@ mod tests {
             success: Evidence::Pass,
         };
         assert_eq!(
-            reconcile(&head, Some(&policy), &[row.clone()], true),
+            reconcile(&head, Some(&policy), std::slice::from_ref(&row), true),
             Evidence::Pass
         );
         assert_eq!(
-            reconcile(&head, None, &[row.clone()], true),
+            reconcile(&head, None, std::slice::from_ref(&row), true),
             Evidence::Unknown
         );
         assert_eq!(
@@ -104,13 +104,13 @@ mod tests {
         );
         row.app_id = Some(8);
         assert_eq!(
-            reconcile(&head, Some(&policy), &[row.clone()], true),
+            reconcile(&head, Some(&policy), std::slice::from_ref(&row), true),
             Evidence::Unknown
         );
         row.app_id = Some(7);
         row.head = "b".repeat(40);
         assert_eq!(
-            reconcile(&head, Some(&policy), &[row.clone()], true),
+            reconcile(&head, Some(&policy), std::slice::from_ref(&row), true),
             Evidence::Unknown
         );
         row.head = head.clone();

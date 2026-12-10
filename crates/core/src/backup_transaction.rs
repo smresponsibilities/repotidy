@@ -116,6 +116,13 @@ pub fn rehearse_selected(
     let scratch = tempfile::tempdir_in(private_scratch).map_err(|_| StreamError::Io)?;
     let manifest_path = scratch.path().join("manifest.json");
     let id = context(&snapshot, "manifest");
+    if fs::symlink_metadata(capture.join("manifest.sealed"))
+        .map_err(|_| StreamError::Io)?
+        .len()
+        > 64 * 1024 + 128
+    {
+        return Err(StreamError::Oversized);
+    }
     restore_file(
         &capture.join("manifest.sealed"),
         &manifest_path,
@@ -144,6 +151,15 @@ pub fn rehearse_selected(
                     crate::ledger::Ledger::verify_backup(&restored, &digest, MAX_ARTIFACT)
                         .map_err(|_| StreamError::Authentication)?;
                 }
+                let scope = match row.component {
+                    Component::WorkingTree => Some(crate::local_archive::TreeScope::WorkingTree),
+                    Component::GitLocalState => Some(crate::local_archive::TreeScope::GitDirectory),
+                    _ => None,
+                };
+                if let Some(scope) = scope {
+                    crate::local_archive::rehearse_tree(&restored, scratch.path(), scope)
+                        .map_err(|_| StreamError::Authentication)?;
+                }
                 fs::remove_file(restored).map_err(|_| StreamError::Io)?;
             }
             Coverage::Missing { .. } => match fs::symlink_metadata(&source) {
@@ -160,6 +176,7 @@ pub fn rehearse_selected(
         + 1;
     let actual = fs::read_dir(capture)
         .map_err(|_| StreamError::Io)?
+        .take(10)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| StreamError::Io)?
         .len();
@@ -180,7 +197,7 @@ mod tests {
         let source = root.path().join("local");
         let dest = root.path().join("capture");
         fs::write(&source, b"private fixture").unwrap();
-        let selected = [(Component::WorkingTree, source.as_path())];
+        let selected = [(Component::Lfs, source.as_path())];
         assert_eq!(
             capture_selected([1; 32], &dest, &selected, |_, _| Err(StreamError::Recovery)),
             Err(StreamError::Recovery)
@@ -205,7 +222,7 @@ mod tests {
         let snapshot = [4; 32];
         let selected = [
             (Component::Ledger, source.as_path()),
-            (Component::WorkingTree, empty.as_path()),
+            (Component::Lfs, empty.as_path()),
         ];
         let mut keys = BTreeMap::new();
         let manifest = capture_selected(snapshot, &dest, &selected, |id, key| {
@@ -228,7 +245,7 @@ mod tests {
             rehearse_selected(snapshot, &dest, root.path(), load).unwrap(),
             manifest
         );
-        let path = dest.join("working-tree.sealed");
+        let path = dest.join("lfs.sealed");
         let mut bytes = fs::read(&path).unwrap();
         bytes[0] ^= 1;
         fs::write(path, bytes).unwrap();

@@ -19,3 +19,7 @@ The existing native disposable Git bundle/restore tests are a correctness baseli
 ## Consolidated policy and distribution candidate
 
 Added conservative required-check matching of supplied complete exact-head evidence and explicit app identity, missing/ambiguous results remain unknown. Not wired to provider branch policy acquisition; 403 remains unresolved. Windows native CI now validates a synthetic singleton WinGet manifest tied to actual generated MSI SHA-256 using official CLI; placeholder URL, no published package or WinGet install claim. Independent native Git baseline runs 10/100/1000 synthetic refs x3, bundle create/restore vs mirror clone with exact refs and fsck. Not direct competitor product benchmarks. Separate public-repo Linux build provenance workflow pins attestation action and verifies through gh; no release, code-signing certificate or notarization. CI pending. References: https://learn.microsoft.com/windows/package-manager/winget/validate and https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations.
+
+## Executed Git baseline
+
+Run 48569608660 at e74b7f8: Git 2.56.1 Linux, 9/9 exact refs and fsck for bundle restore and independent mirror. Median capture/restore/mirror ms: 11 refs 2.3/5.8/7.1; 101 refs 3.3/9.8/7.9; 1001 refs 15.3/50.3/15.4. All refs point to one synthetic commit; no real-world throughput or direct-product comparison claim. Signed Linux binary provenance verified separately in same run.
