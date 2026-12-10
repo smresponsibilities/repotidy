@@ -2,7 +2,7 @@
 //! component; a valid bundle never proves local files, LFS or forge metadata.
 
 use ring::digest::{Context, SHA256};
-use serde::Serialize;
+use serde::{Deserialize,Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
@@ -20,7 +20,8 @@ pub enum BackupError {
     Oversized,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArtifactDigest {
     pub bytes: u64,
     pub sha256: String,
@@ -126,7 +127,8 @@ pub fn parse_refs(bytes: &[u8]) -> Result<BTreeMap<Vec<u8>, String>, BackupError
     Ok(result)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BundleEvidence {
     pub artifact: ArtifactDigest,
     pub exact_refs: usize,
@@ -166,6 +168,87 @@ pub fn verify_bundle_evidence(
         forge_metadata_verified: false,
         complete_backup: false,
     })
+}
+
+/// Persistable, bounded evidence of one verified capture. This is not signed,
+/// an authorization, or proof of a complete repository backup.
+#[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureManifest {
+    pub schema_version:u32,
+    pub evidence:BundleEvidence,
+    pub refs:Vec<ManifestRef>,
+    pub head_oid:String,
+    pub head_ref_hex:String,
+}
+#[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestRef {
+    pub name_hex:String,
+    pub oid:String,
+}
+
+fn hex(bytes:&[u8])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
+fn unhex(value:&str)->Result<Vec<u8>,BackupError>{
+    if value.len()%2!=0 || value.len()>8192{return Err(BackupError::InvalidRef);}
+    value.as_bytes().chunks_exact(2).map(|pair|{
+        let nibble=|b:u8|match b{b'0'..=b'9'=>Ok(b-b'0'),b'a'..=b'f'=>Ok(b-b'a'+10),_=>Err(BackupError::InvalidRef)};
+        Ok(nibble(pair[0])?*16+nibble(pair[1])?)
+    }).collect()
+}
+
+impl CaptureManifest{
+    pub fn new(evidence:BundleEvidence,refs:&[u8],head_ref:&[u8],head_oid:&str)->Result<Self,BackupError>{
+        let refs=parse_refs(refs)?;
+        if refs.len()!=evidence.exact_refs || refs.get(head_ref).map(String::as_str)!=Some(head_oid){
+            return Err(BackupError::RefMismatch);
+        }
+        if !head_ref.starts_with(b"refs/heads/"){return Err(BackupError::InvalidRef);}
+        let manifest=Self{schema_version:1,evidence,refs:refs.into_iter().map(|(name,oid)|ManifestRef{name_hex:hex(&name),oid}).collect(),
+            head_oid:head_oid.into(),head_ref_hex:hex(head_ref)};
+        manifest.validate()?;
+        Ok(manifest)
+    }
+
+    fn validate(&self)->Result<(),BackupError>{
+        if self.schema_version!=1 || !self.evidence.git_objects_verified || self.evidence.complete_backup
+            || self.evidence.local_files_verified || self.evidence.lfs_verified || self.evidence.forge_metadata_verified
+            || self.refs.is_empty() || self.refs.len()>100000 || self.refs.len()!=self.evidence.exact_refs{
+            return Err(BackupError::Incomplete);
+        }
+        let mut raw=Vec::new();
+        for row in &self.refs{
+            let name=unhex(&row.name_hex)?;
+            if name.iter().any(|b|*b==b'\n'||*b==b'\r'){return Err(BackupError::InvalidRef);}
+            raw.extend(name);
+            raw.push(b' ');
+            if !matches!(row.oid.len(),40|64)||!row.oid.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err(BackupError::InvalidRef);}
+            raw.extend(row.oid.as_bytes());raw.push(b'\n');
+            if raw.len()>16*1024*1024{return Err(BackupError::Oversized);}
+        }
+        let refs=parse_refs(&raw)?;
+        let head=unhex(&self.head_ref_hex)?;
+        if !head.starts_with(b"refs/heads/") || refs.get(&head).map(String::as_str)!=Some(self.head_oid.as_str()){return Err(BackupError::RefMismatch);}
+        Ok(())
+    }
+
+    /// Revalidate bytes and manifest structure only. Independent restore must
+    /// still be executed to establish object/ref completeness at a later time.
+    pub fn verify_file(&self,bundle:&Path,max_bytes:u64)->Result<(),BackupError>{
+        self.validate()?;
+        verify_artifact(bundle,&self.evidence.artifact,max_bytes)
+    }
+
+    pub fn read(path:&Path)->Result<Self,BackupError>{
+        let meta=std::fs::symlink_metadata(path).map_err(|_|BackupError::Io)?;
+        if !meta.is_file() || meta.file_type().is_symlink() || meta.len()>32*1024*1024{return Err(BackupError::Oversized);}
+        let mut bytes=Vec::new();
+        File::open(path).map_err(|_|BackupError::Io)?.take(32*1024*1024+1).read_to_end(&mut bytes).map_err(|_|BackupError::Io)?;
+        if bytes.len()>32*1024*1024{return Err(BackupError::Oversized);}
+        let manifest:Self=serde_json::from_slice(&bytes).map_err(|_|BackupError::Incomplete)?;
+        manifest.validate()?;
+        Ok(manifest)
+    }
 }
 
 #[cfg(test)]

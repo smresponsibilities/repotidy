@@ -233,5 +233,11 @@ fn production_capture_restores_exact_refs_without_claiming_local_file_backup(){
     assert!(!evidence.complete_backup);
     assert!(!evidence.local_files_verified);
     assert!(dest.join("repository.bundle").is_file());
+    let manifest=repotidy_core::backup::CaptureManifest::read(&dest.join("capture.json")).unwrap();
+    assert_eq!(manifest.evidence,evidence);
+    manifest.verify_file(&dest.join("repository.bundle"),64*1024*1024).unwrap();
+    let mut changed=manifest.clone();
+    changed.evidence.complete_backup=true;
+    assert!(changed.verify_file(&dest.join("repository.bundle"),64*1024*1024).is_err());
     assert!(repotidy_core::git_capture::capture_trusted_bundle(&git,&source,&dest,64*1024*1024,std::time::Duration::from_secs(60)).is_err());
 }

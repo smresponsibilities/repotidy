@@ -1,8 +1,8 @@
 //! Explicit trusted-source Git bundle capture. Never call on automatically
 //! discovered or untrusted repositories. A bundle is not a complete backup.
-use crate::backup::{hash_artifact,verify_bundle_evidence,BundleEvidence};
+use crate::backup::{hash_artifact,verify_bundle_evidence,BundleEvidence,CaptureManifest};
 use std::fs::{self,File};
-use std::io::{Read,Seek,SeekFrom};
+use std::io::{Read,Seek,SeekFrom,Write};
 use std::path::{Path,PathBuf};
 use std::process::{Command,Stdio};
 use std::time::{Duration,Instant};
@@ -120,6 +120,12 @@ pub fn capture_trusted_bundle(git:&Path,source:&Path,destination:&Path,max_bundl
     fs::create_dir(scratch.path().join("hooks")).map_err(|_|CaptureError::Io)?;
     let runner=Runner{git,scratch:scratch.path().to_path_buf(),deadline:Instant::now()+timeout,max_bundle};
     let before=runner.refs(&source)?;
+    // Detached/unborn HEAD requires a separate preservation policy; refuse here.
+    let head_ref=runner.run(&source,&["symbolic-ref","-q","HEAD"],None)?;
+    let head_oid=runner.run(&source,&["rev-parse","--verify","HEAD"],None)?;
+    let head_ref=head_ref.strip_suffix(b"\n").ok_or(CaptureError::Incomplete)?;
+    let head_ref=head_ref.strip_suffix(b"\r").unwrap_or(head_ref);
+    let head_oid=std::str::from_utf8(&head_oid).map_err(|_|CaptureError::Incomplete)?.trim_end_matches(['\r','\n']);
     crate::backup::parse_refs(&before).map_err(|_|CaptureError::Incomplete)?;
     if runner.run(&source,&["rev-parse","--is-shallow-repository"],None)?!=b"false\n"{
         return Err(CaptureError::Incomplete);
@@ -135,5 +141,32 @@ pub fn capture_trusted_bundle(git:&Path,source:&Path,destination:&Path,max_bundl
     runner.run(&restore,&["fsck","--full"],None)?;
     let restored=runner.refs(&restore)?;
     let after=runner.refs(&source)?;
-    verify_bundle_evidence(&bundle,&digest,max_bundle,&before,&after,&restored,[true,true]).map_err(|_|CaptureError::Incomplete)
+    let check_head=|repo:&Path|->Result<(),CaptureError>{
+        let reference=runner.run(repo,&["symbolic-ref","-q","HEAD"],None)?;
+        let reference=reference.strip_suffix(b"\n").ok_or(CaptureError::Incomplete)?;
+        let reference=reference.strip_suffix(b"\r").unwrap_or(reference);
+        let oid=runner.run(repo,&["rev-parse","--verify","HEAD"],None)?;
+        if reference!=head_ref || std::str::from_utf8(&oid).map_err(|_|CaptureError::Incomplete)?.trim_end_matches(['\r','\n'])!=head_oid{
+            return Err(CaptureError::Incomplete);
+        }
+        Ok(())
+    };
+    check_head(&source)?;
+    check_head(&restore)?;
+    let evidence=verify_bundle_evidence(&bundle,&digest,max_bundle,&before,&after,&restored,[true,true]).map_err(|_|CaptureError::Incomplete)?;
+    let manifest=CaptureManifest::new(evidence.clone(),&before,head_ref,head_oid).map_err(|_|CaptureError::Incomplete)?;
+    let bytes=serde_json::to_vec_pretty(&manifest).map_err(|_|CaptureError::Incomplete)?;
+    if bytes.len()>32*1024*1024{return Err(CaptureError::Oversized);}
+    let mut options=fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file=options.open(dest.join("capture.json")).map_err(|_|CaptureError::Io)?;
+    file.write_all(&bytes).map_err(|_|CaptureError::Io)?;
+    file.sync_all().map_err(|_|CaptureError::Io)?;
+    CaptureManifest::read(&dest.join("capture.json")).and_then(|m|m.verify_file(&bundle,max_bundle)).map_err(|_|CaptureError::Incomplete)?;
+    Ok(evidence)
 }
