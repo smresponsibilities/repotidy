@@ -647,3 +647,17 @@ fn package_presence_rejects_traversal_before_authentication() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn package_history_rejects_traversal_before_authentication() {
+    let output = invoke(&[
+        "package-history",
+        "fixture/tap",
+        "42",
+        "main",
+        "Formula/../fixture.rb",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

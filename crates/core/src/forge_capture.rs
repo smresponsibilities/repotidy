@@ -444,6 +444,108 @@ impl Github {
     }
 }
 
+impl Github {
+    /// Bounded recent open/closed PR history, including rename sources.
+    /// Missing hits are never proof of duplicate absence.
+    pub fn package_history_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        branch: &str,
+        file: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) || !valid_package_target(branch, file) {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{path}");
+        let identity = || -> Result<Identity, Failure> {
+            let (row, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+            if row.id != repo.provider_id() || !row.full_name.eq_ignore_ascii_case(path) {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let read_history = || -> Result<(Vec<PackagePull>, bool), Failure> {
+            let mut url = self.endpoint(&format!("{prefix}/pulls"))?;
+            url.query_pairs_mut()
+                .append_pair("state", "all")
+                .append_pair("sort", "created")
+                .append_pair("direction", "desc")
+                .append_pair("per_page", "20");
+            let (mut pulls, headers): (Vec<PackagePull>, _) = self.get(url)?;
+            if pulls.len() > 20 {
+                return Err(Failure::PageBudget);
+            }
+            let mut ids = BTreeSet::new();
+            let mut numbers = BTreeSet::new();
+            if pulls.iter().any(|pull| {
+                pull.id == 0
+                    || pull.number == 0
+                    || !ids.insert(pull.id)
+                    || !numbers.insert(pull.number)
+                    || !matches!(pull.state.as_str(), "open" | "closed")
+                    || !valid_package_pull_ref(&pull.head)
+                    || !valid_package_pull_ref(&pull.base)
+            }) {
+                return Err(Failure::Malformed);
+            }
+            let more = headers.contains_key(LINK) || pulls.len() == 20;
+            pulls.sort_by_key(|pull| pull.number);
+            Ok((pulls, more))
+        };
+        let before = identity()?;
+        let (pulls, more) = read_history()?;
+        let mut hits = Vec::new();
+        let mut incomplete = Vec::new();
+        for pull in &pulls {
+            let mut url = self.endpoint(&format!("{prefix}/pulls/{}/files", pull.number))?;
+            url.query_pairs_mut().append_pair("per_page", "100");
+            let (changes, headers): (Vec<PackageChange>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || changes.len() >= 100 {
+                incomplete.push(pull.number);
+            }
+            if changes.iter().any(|change| {
+                change.filename.eq_ignore_ascii_case(file)
+                    || change
+                        .previous_filename
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(file))
+            }) {
+                hits.push(serde_json::json!({
+                    "number":pull.number,
+                    "provider_id":pull.id,
+                    "state":pull.state,
+                    "head_sha":pull.head.sha,
+                    "base_sha":pull.base.sha,
+                    "base_ref":pull.base.reference,
+                    "selected_branch":pull.base.reference == branch
+                }));
+            }
+        }
+        let (after, after_more) = read_history()?;
+        if pulls != after || more != after_more || before.full_name != identity()?.full_name {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "repository":repo,
+            "path":path,
+            "branch":branch,
+            "file":file,
+            "observed_pull_count":pulls.len(),
+            "matching_pulls":hits,
+            "history_page_may_have_more":more,
+            "incomplete_file_lists":incomplete,
+            "history_bindings_rechecked":true,
+            "merge_state_verified":false,
+            "duplicate_absence_proven":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ForgeObservation {
     pub repository_id: u64,

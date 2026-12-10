@@ -55,3 +55,5 @@ Existing Scoop/Homebrew update plans now require fresh exact original-definition
 Repeated destination plan probes now compare the digest of complete bounded open-PR binding snapshots, not just the number of open/overlapping PRs. Channel/destination path mismatches are refused before provider observation. No complete historical duplicate claim.
 
 For first additions, package-presence distinguishes an absent exact path at a pinned base from case/type collisions and incomplete trees. This is destination reconnaissance only; historical submissions and alternate package names are still separate gates.
+
+Package-history now provides a bounded recent closed/open PR path/rename reconnaissance route, distinct from existing open-only destination checks. Reports partial evidence without inferring merged/rejected state or absence; historical first-add decision integration remains pending.

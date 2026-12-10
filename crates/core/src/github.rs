@@ -2076,4 +2076,41 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn package_history_preserves_closed_rename_hits_and_partial_lists() {
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/tap","has_wiki":false
+        }));
+        let mut pulls = deep_json(serde_json::json!([{
+            "id":71,"number":7,"state":"closed",
+            "head":{"sha":"a".repeat(40),"ref":"old-update"},
+            "base":{"sha":"b".repeat(40),"ref":"main"}
+        }]));
+        pulls.1 = "Link: <https://example.invalid/next>; rel=\"next\"\r\n".into();
+        let mut changes = deep_json(serde_json::json!([{
+            "filename":"Formula/new.rb","previous_filename":"Formula/fixture.rb"
+        }]));
+        changes.1 = pulls.1.clone();
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            pulls.clone(),
+            changes,
+            pulls,
+            identity,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .package_history_report(&repo, "fixture/tap", "main", "Formula/fixture.rb")
+            .unwrap();
+        assert_eq!(report["matching_pulls"][0]["number"], 7);
+        assert_eq!(report["matching_pulls"][0]["state"], "closed");
+        assert_eq!(report["history_page_may_have_more"], true);
+        assert_eq!(report["incomplete_file_lists"], serde_json::json!([7]));
+        assert_eq!(report["duplicate_absence_proven"], false);
+        assert_eq!(report["merge_state_verified"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 6);
+    }
 }
