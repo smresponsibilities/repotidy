@@ -11,3 +11,7 @@ Read [COMPETITOR_DEEP_DIVE.md](COMPETITOR_DEEP_DIVE.md) before further P0 work. 
 ## Third research pass
 
 Read [COMPETITOR_ADOPTION.md](COMPETITOR_ADOPTION.md) for public adoption snapshots and primary installation signals. Remaining work: exact release asset downloads, package windows, remaining pinned source and issue histories, independent pilot evidence, dependency spikes and isolated runtime. Do not repeat star collection unless updating dates; next pass should prioritize source and usage gaps.
+
+## Fourth research pass
+
+Read [COMPETITOR_USAGE_AND_USER_EVIDENCE.md](COMPETITOR_USAGE_AND_USER_EVIDENCE.md). 39 issue records sampled from 8 repos, 33 issue-derived cases, seven primary Homebrew usage windows, 17 additional adjacent entries, gh-dash historical tracker evidence. Exact direct-competitor release downloads/npm inaccessible; preserve unknown. Next prioritize unsampled direct competitors and pinned mutation code, package/organization semantics, and isolated runtime; do not repeat this survey.
