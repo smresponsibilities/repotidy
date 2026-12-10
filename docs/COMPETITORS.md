@@ -26,3 +26,7 @@ All entries are documentation observations, not execution results. U = unknown/u
 
 ## Evidence still required per row
 Pinned source SHA, license SPDX or proprietary terms, platform matrix, release date, stars and download counts where public, install command, auth storage behavior, data schema, backup restore test, issues/complaints and exact code path. For native/vendor products use official documentation and disposable test account. Governance comparison also evaluate GitHub organization rules, GitLab groups/archiving and policy-as-code (candidate: OpenSSF Scorecard, not a cleanup tool). Do not declare unverified features absent.
+
+## Second-pass audit
+
+See [COMPETITOR_DEEP_DIVE.md](COMPETITOR_DEEP_DIVE.md) for source-level findings, expanded backup/governance competitors, public metadata snapshots, and test cases. In particular repjan already uses SQLite, ZIT-Suite uses Rust and native keyring dependencies, and delete-github-forks enumerates branch-associated PRs; these are not unique RepoTidy capabilities. GitDeck's current credential writer requires further inspection; do not assume plaintext from the README alone.
