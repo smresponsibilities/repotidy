@@ -108,6 +108,9 @@ pub enum Failure {
     Oversized,
     SearchIncomplete,
     EvidenceChanged,
+    InvalidBudget,
+    RequestBudget,
+    Deadline,
 }
 
 pub trait ReadPages {

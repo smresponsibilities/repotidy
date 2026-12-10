@@ -151,3 +151,7 @@ Added explicit bounded expansion of up to 20 source-listed visible sibling forks
 ## Verified continuation
 
 Native run 48549214580 completed 4/4 at 48eca9f. Linux candidate 48550933717 passed strict Clippy and 90 distinct tests, zero failed/ignored, covering pagination and sibling fork observations. Native preflight 48550933740 failed only formatting; matrix skipped. Applied exact candidate CI-exported formatted files; full native regression required.
+
+## Shared session budgets and quota stop
+
+Added configurable transport-wide request and monotonic deadline budget, default 256 attempts/120 seconds (authentication included), maximum 2048/900 seconds. Every adapter shares the same budget, request timeout bounded by remaining duration. Rate-limit responses (429, explicit 403 Retry-After or exhausted remaining header, including 200) stop the session without sleeping or retrying; accepted rows preserved. Deep/network request counts now derive from actual transport attempt deltas. Generic 403 without headers remains Forbidden (secondary-limit body is not read). No persistent cross-session rate-limit state; caller must follow provider reset/retry guidance before creating another session. Tests include shared budget, successful last quota, expired deadline and changed pagination rate-limit fixture. Candidate pending. Reference https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api .

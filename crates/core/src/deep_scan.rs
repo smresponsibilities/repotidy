@@ -257,7 +257,14 @@ impl Github {
         (result, Some(Failure::PageBudget), requests)
     }
 
-    pub fn deep_observation(&self, target: &RepoId, path: &str) -> DeepObservation {
+    pub fn deep_observation(&self,target:&RepoId,path:&str)->DeepObservation{
+        let before=self.request_progress().attempted;
+        let mut result=self.deep_observation_inner(target,path);
+        result.requests=self.request_progress().attempted-before;
+        result
+    }
+
+    fn deep_observation_inner(&self, target: &RepoId, path: &str) -> DeepObservation {
         let mut out = DeepObservation {
             target: target.clone(),
             path: path.into(),
@@ -460,7 +467,14 @@ impl Github {
     /// Explicit bounded expansion beyond direct parent/source. Inspect visible forks
     /// listed by the verified source and verify each identity before reading PRs.
     /// No proof of network completeness: private or nested forks may be invisible.
-    pub fn network_observation(
+    pub fn network_observation(&self,target:&RepoId,path:&str,member_budget:usize)->NetworkObservation{
+        let before=self.request_progress().attempted;
+        let mut result=self.network_observation_inner(target,path,member_budget);
+        result.requests=self.request_progress().attempted-before;
+        result
+    }
+
+    fn network_observation_inner(
         &self,
         target: &RepoId,
         path: &str,

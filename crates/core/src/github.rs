@@ -7,9 +7,10 @@ use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, ETAG, IF_NONE_MATCH
 use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration,Instant};
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 const PAGE_SIZE: usize = 100;
@@ -30,6 +31,23 @@ struct WireRepo {
     archived: bool,
 }
 
+/// Session budget includes authentication. A stopped session cannot silently
+/// resume or bypass a rate limit. No automatic retries or sleep loops.
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct RequestLimits {
+    pub max_requests:usize,
+    pub max_duration:Duration,
+}
+impl Default for RequestLimits {
+    fn default()->Self { Self{max_requests:256,max_duration:Duration::from_secs(120)} }
+}
+#[derive(Clone,Copy,Debug,Eq,PartialEq,serde::Serialize)]
+pub struct RequestProgress {
+    pub attempted:usize,
+    pub max_requests:usize,
+    pub stopped:Option<Failure>,
+}
+
 pub struct Github {
     client: Client,
     base: Url,
@@ -37,6 +55,10 @@ pub struct Github {
     scope: Scope,
     pub(crate) actor_login: Option<String>,
     pages: BTreeMap<u64, CachedPage>,
+    limits: RequestLimits,
+    deadline: Instant,
+    attempted: Cell<usize>,
+    stopped: Cell<Option<Failure>>,
 }
 
 #[derive(Clone)]
@@ -48,13 +70,23 @@ struct CachedPage {
 impl Github {
     /// Session-only credential, supplied explicitly by the caller.
     pub fn connect(token: &str) -> Result<Self, Failure> {
-        Self::connect_at(
-            token,
-            Url::parse("https://api.github.com/").map_err(|_| Failure::Malformed)?,
-        )
+        Self::connect_with_limits(token,RequestLimits::default())
     }
 
+    pub fn connect_with_limits(token:&str,limits:RequestLimits)->Result<Self,Failure>{
+        Self::connect_at_with_limits(token,Url::parse("https://api.github.com/").map_err(|_|Failure::Malformed)?,limits)
+    }
+
+    #[cfg(test)]
     fn connect_at(token: &str, base: Url) -> Result<Self, Failure> {
+        Self::connect_at_with_limits(token,base,RequestLimits::default())
+    }
+
+    fn connect_at_with_limits(token:&str,base:Url,limits:RequestLimits)->Result<Self,Failure>{
+        if !(1..=2048).contains(&limits.max_requests) || limits.max_duration.is_zero() || limits.max_duration>Duration::from_secs(900){
+            return Err(Failure::InvalidBudget);
+        }
+        let deadline=Instant::now()+limits.max_duration;
         if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Failure::Unauthorized);
         }
@@ -79,11 +111,23 @@ impl Github {
             },
             actor_login: None,
             pages: BTreeMap::new(),
+            limits,
+            deadline,
+            attempted:Cell::new(0),
+            stopped:Cell::new(None),
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
         result.actor_login = actor.login;
         Ok(result)
+    }
+
+    pub fn request_progress(&self)->RequestProgress{
+        let stopped=self.stopped.get().or_else(||{
+            if self.attempted.get()>=self.limits.max_requests {Some(Failure::RequestBudget)}
+            else if Instant::now()>=self.deadline{Some(Failure::Deadline)}else{None}
+        });
+        RequestProgress{attempted:self.attempted.get(),max_requests:self.limits.max_requests,stopped}
     }
 
     pub fn scope(&self) -> Scope {
@@ -129,9 +173,16 @@ impl Github {
         etag: Option<&HeaderValue>,
     ) -> Result<reqwest::blocking::Response, Failure> {
         self.validate_origin(&url)?;
+        if let Some(reason)=self.request_progress().stopped{
+            self.stopped.set(Some(reason));return Err(reason);
+        }
+        let remaining=self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero(){self.stopped.set(Some(Failure::Deadline));return Err(Failure::Deadline);}
+        self.attempted.set(self.attempted.get()+1);
         let mut request = self
             .client
             .get(url)
+            .timeout(remaining.min(Duration::from_secs(15)))
             .header(AUTHORIZATION, self.authorization.clone())
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
@@ -139,7 +190,19 @@ impl Github {
         if let Some(etag) = etag {
             request = request.header(IF_NONE_MATCH, etag.clone());
         }
-        request.send().map_err(|_| Failure::Unavailable)
+        let response=request.send().map_err(|_|{
+            if Instant::now()>=self.deadline{
+                self.stopped.set(Some(Failure::Deadline));Failure::Deadline
+            }else{Failure::Unavailable}
+        })?;
+        // A successful response can consume the final available quota.
+        // Keep that response as evidence but block every subsequent request.
+        let status=response.status().as_u16();
+        if status==429 || response.headers().get("x-ratelimit-remaining").is_some_and(|v|v=="0")
+            || (status==403 && response.headers().contains_key("retry-after")){
+            self.stopped.set(Some(Failure::RateLimited));
+        }
+        Ok(response)
     }
 
     fn decode<T: DeserializeOwned>(
@@ -870,13 +933,6 @@ mod tests {
             repo.clone(),
             first,
             (429, String::new(), String::new()),
-            deep_empty(),
-            deep_empty(),
-            deep_empty(),
-            deep_empty(),
-            deep_workflows(),
-            deep_empty(),
-            repo,
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         let result =
@@ -886,7 +942,8 @@ mod tests {
             result.errors.get(&Family::Branches),
             Some(&Failure::RateLimited)
         );
-        assert_eq!(result.requests, 10);
+        assert_eq!(result.requests, 3);
+        assert_eq!(client.request_progress().stopped,Some(Failure::RateLimited));
         let trace = m.handle.join().unwrap();
         assert!(trace[3].contains("/repos/fixture/project/branches?per_page=100&page=2"));
         assert!(!trace
@@ -995,6 +1052,48 @@ mod tests {
             Err(Failure::WrongHost)
         ));
         assert_eq!(m.handle.join().unwrap().len(), 1);
+    }
+
+
+    #[test]
+    fn shared_request_budget_counts_auth_and_actual_network_attempts(){
+        let m=mock(vec![pr_actor(),deep_repo_fixture(7,"fixture/project",false),deep_empty()]);
+        let client=Github::connect_at_with_limits("fixture-only",m.base,RequestLimits{max_requests:3,max_duration:Duration::from_secs(30)}).unwrap();
+        let result=client.deep_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project");
+        assert_eq!(result.requests,2);
+        assert_eq!(result.errors.get(&crate::deep_scan::Family::Tags),Some(&Failure::RequestBudget));
+        assert!(!result.identity_revalidated);
+        assert_eq!(client.request_progress(),RequestProgress{attempted:3,max_requests:3,stopped:Some(Failure::RequestBudget)});
+        let second=client.network_observation(&RepoId::new("github.com",7).unwrap(),"fixture/project",1);
+        assert_eq!(second.requests,0);
+        assert_eq!(m.handle.join().unwrap().len(),3);
+    }
+
+    #[test]
+    fn successful_last_quota_response_is_preserved_and_stops_further_requests(){
+        let mut page=(200,String::new(),rows(1,1));
+        page.1="X-RateLimit-Remaining: 0\r\n".into();
+        let m=mock(vec![actor(),page]);
+        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
+        let scope=client.scope();
+        let first=scan(&mut client,scope.clone(),10);
+        assert!(first.complete());
+        assert_eq!(first.repositories.len(),1);
+        let next=scan(&mut client,scope,10);
+        assert_eq!(next.failure,Some(Failure::RateLimited));
+        assert_eq!(client.request_progress().attempted,2);
+        assert_eq!(m.handle.join().unwrap().len(),2);
+    }
+
+    #[test]
+    fn exhausted_deadline_blocks_without_a_network_attempt(){
+        let m=mock(vec![actor()]);
+        let mut client=Github::connect_at("fixture-only",m.base).unwrap();
+        client.deadline=Instant::now();
+        let scope=client.scope();
+        assert_eq!(scan(&mut client,scope,10).failure,Some(Failure::Deadline));
+        assert_eq!(client.request_progress().attempted,1);
+        assert_eq!(m.handle.join().unwrap().len(),1);
     }
 
     fn actor() -> (u16, String, String) {
