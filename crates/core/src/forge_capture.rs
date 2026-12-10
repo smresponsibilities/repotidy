@@ -409,7 +409,15 @@ impl Github {
             {
                 return Err(Failure::Malformed);
             }
-            if entry.path.eq_ignore_ascii_case(file) {
+            let ancestor = file
+                .split_once('/')
+                .is_some_and(|(parent, _)| entry.path.eq_ignore_ascii_case(parent));
+            if entry.path.eq_ignore_ascii_case(file)
+                || (ancestor
+                    && (entry.kind != "tree"
+                        || entry.mode != "040000"
+                        || !file.starts_with(&format!("{}/", entry.path))))
+            {
                 matching.push(entry);
             }
         }
@@ -441,6 +449,101 @@ impl Github {
             "submission_authorized":false,
             "remote_mutation":false
         }))
+    }
+}
+
+impl Github {
+    /// First-add reconnaissance only; never creates a package or claims
+    /// repository-wide duplicate absence. Recheck the destination around
+    /// historical observations so a moving base cannot produce a clean review.
+    pub fn package_first_add_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        branch: &str,
+        file: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        let before = self.package_presence_report(repo, path, branch, file)?;
+        let history = self.package_history_report(repo, path, branch, file)?;
+        let after = self.package_presence_report(repo, path, branch, file)?;
+        if before != after {
+            return Err(Failure::EvidenceChanged);
+        }
+        let state = first_add_review_state(&after, &history)?;
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "state":state,
+            "destination":after,
+            "history":history,
+            "destination_observations_agree":true,
+            "candidate_generated":false,
+            "duplicate_absence_proven":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+fn first_add_review_state(
+    presence: &serde_json::Value,
+    history: &serde_json::Value,
+) -> Result<&'static str, Failure> {
+    let matches = history["matching_pulls"]
+        .as_array()
+        .ok_or(Failure::Malformed)?;
+    let incomplete = history["incomplete_file_lists"]
+        .as_array()
+        .ok_or(Failure::Malformed)?;
+    let more = history["history_page_may_have_more"]
+        .as_bool()
+        .ok_or(Failure::Malformed)?;
+    match presence["state"].as_str() {
+        Some("existing_regular_definition") => Ok("existing_definition_review_required"),
+        Some("path_collision_review_required") => Ok("path_collision_review_required"),
+        Some("path_absent_at_pinned_base") if !matches.is_empty() => {
+            Ok("historical_overlap_review_required")
+        }
+        Some("path_absent_at_pinned_base") if more || !incomplete.is_empty() => {
+            Ok("incomplete_history_review_required")
+        }
+        Some("path_absent_at_pinned_base") => Ok("manual_first_add_review_required"),
+        _ => Err(Failure::Malformed),
+    }
+}
+
+#[cfg(test)]
+mod package_first_add_tests {
+    use super::*;
+
+    #[test]
+    fn first_add_states_preserve_overlap_and_incomplete_evidence() {
+        let absent = serde_json::json!({"state":"path_absent_at_pinned_base"});
+        let mut history = serde_json::json!({
+            "matching_pulls":[],
+            "incomplete_file_lists":[],
+            "history_page_may_have_more":false
+        });
+        assert_eq!(
+            first_add_review_state(&absent, &history),
+            Ok("manual_first_add_review_required")
+        );
+        history["history_page_may_have_more"] = true.into();
+        assert_eq!(
+            first_add_review_state(&absent, &history),
+            Ok("incomplete_history_review_required")
+        );
+        history["matching_pulls"] = serde_json::json!([{"number":7}]);
+        assert_eq!(
+            first_add_review_state(&absent, &history),
+            Ok("historical_overlap_review_required")
+        );
+        let existing = serde_json::json!({"state":"existing_regular_definition"});
+        assert_eq!(
+            first_add_review_state(&existing, &history),
+            Ok("existing_definition_review_required")
+        );
     }
 }
 

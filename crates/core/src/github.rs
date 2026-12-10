@@ -2044,6 +2044,14 @@ mod tests {
                 false,
                 "path_collision_review_required",
             ),
+            (
+                serde_json::json!([{
+                    "path":"Formula","mode":"120000","type":"blob",
+                    "sha":"c".repeat(40)
+                }]),
+                false,
+                "path_collision_review_required",
+            ),
             (serde_json::json!([]), true, ""),
         ] {
             let mut responses = vec![

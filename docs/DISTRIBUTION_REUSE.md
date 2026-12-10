@@ -57,3 +57,5 @@ Repeated destination plan probes now compare the digest of complete bounded open
 For first additions, package-presence distinguishes an absent exact path at a pinned base from case/type collisions and incomplete trees. This is destination reconnaissance only; historical submissions and alternate package names are still separate gates.
 
 Package-history now provides a bounded recent closed/open PR path/rename reconnaissance route, distinct from existing open-only destination checks. Reports partial evidence without inferring merged/rejected state or absence; historical first-add decision integration remains pending.
+
+First-add reconnaissance now joins pinned path and recent historical PR evidence, with a second pinned presence check. Ancestor path collisions are handled. All outcomes require review; no candidate is emitted and no duplicate absence or submission authority is asserted.
