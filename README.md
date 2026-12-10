@@ -1,3 +1,7 @@
 # RepoTidy
 
-Repository and contribution lifecycle management. Research and design are in progress; no executable product exists yet.
+Local-first repository and contribution lifecycle management for GitHub. Rust; Windows, macOS, Linux. **Design only: no executable is shipped.**
+
+A fork is a replaceable workspace, not the source of truth for contribution knowledge. RepoTidy should answer what requires attention, what must be retained, and how to reconstruct a contribution without retaining every fork.
+
+Start with [product specification](docs/PRODUCT_SPEC.md), [architecture](docs/ARCHITECTURE.md), [safety policy](docs/RETENTION_POLICY.md), [roadmap](ROADMAP.md), and [handoff](docs/HANDOFF.md). No installation instructions until a runnable release exists. No mandatory cloud or AI. Initial release is read-only against GitHub.
