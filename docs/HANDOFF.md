@@ -70,3 +70,7 @@ Unified CI at 8fc8587 run 48563238681 passed Linux/Windows native, both Linux/Wi
 ## Persisted restore rehearsal candidate
 
 Added independent trusted-bundle rehearsal from persisted capture only, bounded private copy, hash verification before/after Git clone/fsck, exact manifest refs and symbolic HEAD comparison. Disposable CI fixture moves source away, exercises missing tag in manifest, byte corruption, size budget and successful retry. New full and candidate CI required; no execution result claimed at authoring. Still no encrypted local-state capture or complete backup, no CLI exposure, no destructive permission. Scratch directory must be caller-controlled; process descendants, disk expansion and hostile paths remain outside current guarantees.
+
+## Persisted restoration regression
+
+Candidate 48566362075 passed 108 tests including doc tests and strict Clippy after formatting. Full 48566362171 native preflight failed on one rustfmt change; previous full 48565525918 Windows native failed unused_mut on Unix-only DirBuilder mutation. Applied exact formatting and platform-specific directory creation without suppressions. Windows ACL and complete native regression still outstanding. Linux candidate success does not certify Windows/macOS.

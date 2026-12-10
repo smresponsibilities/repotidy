@@ -226,13 +226,16 @@ pub fn capture_trusted_bundle(
     if dest.starts_with(&source) || source.starts_with(&dest) {
         return Err(CaptureError::InvalidSelection);
     }
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dest)
+            .map_err(|_| CaptureError::Io)?;
     }
-    builder.create(&dest).map_err(|_| CaptureError::Io)?;
+    #[cfg(not(unix))]
+    fs::create_dir(&dest).map_err(|_| CaptureError::Io)?;
     let scratch = tempfile::Builder::new()
         .prefix("verification-")
         .tempdir_in(&dest)

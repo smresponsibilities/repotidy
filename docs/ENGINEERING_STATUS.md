@@ -233,3 +233,7 @@ Capture now refuses detached/unborn HEAD, verifies symbolic HEAD and exact OID b
 ## Verified full CI progress and capture candidate
 
 Unified full run 48563238681 at 8fc8587: browser 12/12 passed (artifact 16414700859), root security and separate Linux credential audit passed, actual application native credential roundtrips Linux and Windows passed, Linux DEB/ZIP native and Windows MSI/ZIP native jobs passed (artifacts 16414955012,16412924593). Linux 106 distinct tests, Windows 104 (two Unix-only tests). Six macOS jobs queued, no unified certification yet. Capture candidate 48564756271 passed 107 distinct Linux tests and strict Clippy. Manifest candidate 48565133763 passed 107 tests but strict Clippy failed manual_is_multiple_of; applied exact CI formatted source and replaced the offending expression without suppression. New full regression required. No live accounts or destructive operations.
+
+## Persisted restoration regression
+
+Candidate 48566362075 passed 108 tests including doc tests and strict Clippy after formatting. Full 48566362171 native preflight failed on one rustfmt change; previous full 48565525918 Windows native failed unused_mut on Unix-only DirBuilder mutation. Applied exact formatting and platform-specific directory creation without suppressions. Windows ACL and complete native regression still outstanding. Linux candidate success does not certify Windows/macOS.

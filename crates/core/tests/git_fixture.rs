@@ -293,7 +293,9 @@ fn persisted_bundle_rehearsal_rejects_tampering_and_missing_refs() {
     let manifest_path = dest.join("capture.json");
     let original = fs::read(&manifest_path).unwrap();
     let mut changed = repotidy_core::backup::CaptureManifest::read(&manifest_path).unwrap();
-    changed.refs.retain(|row| row.name_hex == changed.head_ref_hex);
+    changed
+        .refs
+        .retain(|row| row.name_hex == changed.head_ref_hex);
     changed.evidence.exact_refs = 1;
     fs::write(&manifest_path, serde_json::to_vec(&changed).unwrap()).unwrap();
     assert!(rehearse_trusted_bundle(&git, &dest, &scratch, limit, timeout).is_err());
