@@ -568,6 +568,173 @@ pub fn scoop_update_preview(
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrewUpdate {
+    schema_version: u32,
+    product: crate::inventory::RepoId,
+    repository: String,
+    kind: String,
+    identity: String,
+    version: String,
+    asset_name: String,
+    artifact: crate::backup::ArtifactDigest,
+    existing_sha256: String,
+    existing_definition: String,
+}
+
+fn quoted_line<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    line.strip_prefix(prefix)?.strip_suffix('"')
+}
+
+/// Deliberately limited textual preview for one-asset definitions. Never
+/// evaluate Ruby, infer platform mapping, or claim native installation.
+pub fn brew_update_preview(
+    bytes: &[u8],
+    artifact: &std::path::Path,
+) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 512 * 1024 || !artifact.is_absolute() {
+        return Err(Failure::InvalidPath);
+    }
+    let input: BrewUpdate = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    if input.schema_version != 1
+        || input.product.host() != "github.com"
+        || !crate::inventory::valid_path(&input.repository)
+        || input.identity.is_empty()
+        || input.identity.len() > 128
+        || !input.identity.as_bytes()[0].is_ascii_alphabetic()
+        || !input
+            .identity
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || input.asset_name.len() > 128
+        || !input.asset_name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+        })
+        || input.asset_name.starts_with('.')
+        || input.asset_name.contains("..")
+        || input.artifact.bytes == 0
+        || input.existing_definition.len() > 256 * 1024
+        || input.existing_definition.contains('\r')
+        || !input.existing_definition.ends_with('\n')
+    {
+        return Err(Failure::Malformed);
+    }
+    let cask = match input.kind.as_str() {
+        "cask" if input.asset_name.ends_with(".zip") => true,
+        "formula" if input.asset_name.ends_with(".tar.gz") => false,
+        _ => return Err(Failure::Malformed),
+    };
+    if sha256_hex(input.existing_definition.as_bytes()) != input.existing_sha256 {
+        return Err(Failure::EvidenceChanged);
+    }
+    let header = if cask {
+        format!("cask \"{}\" do", input.identity)
+    } else {
+        format!("class {} < Formula", input.identity)
+    };
+    let lines: Vec<_> = input.existing_definition.lines().collect();
+    if lines.first().copied() != Some(header.as_str()) || lines.last().copied() != Some("end") {
+        return Err(Failure::Malformed);
+    }
+    let mut version = None;
+    let mut hash = None;
+    let mut url = None;
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        for (prefix, slot) in [
+            ("version \"", &mut version),
+            ("sha256 \"", &mut hash),
+            ("url \"", &mut url),
+        ] {
+            if trimmed.starts_with(prefix.trim_end_matches('"')) {
+                let value = quoted_line(trimmed, prefix).ok_or(Failure::Malformed)?;
+                if *line != format!("  {trimmed}") || slot.replace((index, value)).is_some() {
+                    return Err(Failure::Malformed);
+                }
+            }
+        }
+    }
+    let (version_line, previous) = version.ok_or(Failure::Malformed)?;
+    let (hash_line, previous_hash) = hash.ok_or(Failure::Malformed)?;
+    let (url_line, previous_url) = url.ok_or(Failure::Malformed)?;
+    let old = stable_version(previous).ok_or(Failure::Malformed)?;
+    let new = stable_version(&input.version).ok_or(Failure::Malformed)?;
+    if previous_hash.len() != 64 || !previous_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Failure::Malformed);
+    }
+    let release_url = |version: &str| {
+        format!(
+            "https://github.com/{}/releases/download/v{}/{}",
+            input.repository, version, input.asset_name
+        )
+    };
+    let expected_url = release_url(if cask { "#{version}" } else { previous });
+    if previous_url != expected_url {
+        return Err(Failure::EvidenceChanged);
+    }
+    crate::backup::verify_artifact(artifact, &input.artifact, 1024 * 1024 * 1024)
+        .map_err(|_| Failure::EvidenceChanged)?;
+    let state = if new < old {
+        "downgrade_refused"
+    } else if new == old {
+        if previous_hash.eq_ignore_ascii_case(&input.artifact.sha256) {
+            "unchanged"
+        } else {
+            "same_version_checksum_conflict"
+        }
+    } else {
+        "manual_candidate_review"
+    };
+    let mut other_version_references = 0;
+    let candidate = if state == "manual_candidate_review" {
+        let mut result = String::new();
+        for (index, line) in lines.iter().enumerate() {
+            if index == version_line {
+                result.push_str(&format!("  version \"{}\"\n", input.version));
+            } else if index == hash_line {
+                result.push_str(&format!("  sha256 \"{}\"\n", input.artifact.sha256));
+            } else if index == url_line && !cask {
+                result.push_str(&format!("  url \"{}\"\n", release_url(&input.version)));
+            } else {
+                if line.contains(previous) {
+                    other_version_references += 1;
+                }
+                result.push_str(line);
+                result.push('\n');
+            }
+        }
+        Some(result)
+    } else {
+        None
+    };
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "state":state,
+        "product":input.product,
+        "repository":input.repository,
+        "kind":input.kind,
+        "identity":input.identity,
+        "previous_version":previous,
+        "version":input.version,
+        "existing_sha256":input.existing_sha256,
+        "local_artifact":input.artifact,
+        "local_artifact_bytes_verified":true,
+        "candidate":candidate,
+        "other_old_version_references":other_version_references,
+        "ruby_executed":false,
+        "ruby_syntax_verified":false,
+        "release_source_authenticated":false,
+        "archive_layout_verified":false,
+        "destination_revalidated":false,
+        "duplicate_absence_proven":false,
+        "installation_verified":false,
+        "submission_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,6 +823,40 @@ mod tests {
             run(&input).unwrap()["state"],
             "same_version_checksum_conflict"
         );
+        input["existing_sha256"] = "b".repeat(64).into();
+        assert_eq!(run(&input), Err(Failure::EvidenceChanged));
+    }
+
+    #[test]
+    fn brew_preview_preserves_ruby_and_reports_stale_test_references() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.tar.gz");
+        std::fs::write(&artifact, b"not an archive").unwrap();
+        let digest = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        let definition = format!(
+            "class Fixture < Formula\n  version \"1.0.0\"\n  url \"https://github.com/fixture/product/releases/download/v1.0.0/fixture.tar.gz\"\n  sha256 \"{}\"\n  test do\n    assert_match \"fixture 1.0.0\", shell_output(\"fixture --version\")\n  end\nend\n",
+            "a".repeat(64)
+        );
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","kind":"formula","identity":"Fixture",
+            "version":"1.0.1","asset_name":"fixture.tar.gz","artifact":digest,
+            "existing_sha256":sha256_hex(definition.as_bytes()),
+            "existing_definition":definition
+        });
+        let run = |input: &serde_json::Value| {
+            brew_update_preview(input.to_string().as_bytes(), &artifact)
+        };
+        let report = run(&input).unwrap();
+        assert_eq!(report["state"], "manual_candidate_review");
+        assert_eq!(report["other_old_version_references"], 1);
+        assert_eq!(report["ruby_executed"], false);
+        assert_eq!(report["submission_authorized"], false);
+        let candidate = report["candidate"].as_str().unwrap();
+        assert!(candidate.contains("/v1.0.1/fixture.tar.gz"));
+        assert!(candidate.contains("assert_match \"fixture 1.0.0\""));
+        input["version"] = "0.9.9".into();
+        assert_eq!(run(&input).unwrap()["state"], "downgrade_refused");
         input["existing_sha256"] = "b".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
     }

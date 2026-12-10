@@ -559,3 +559,15 @@ fn scoop_preview_refuses_relative_artifact() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn brew_preview_refuses_relative_artifact() {
+    let output = invoke(&[
+        "package-preview",
+        "brew",
+        "fixture.tar.gz",
+        "--stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

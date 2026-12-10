@@ -41,3 +41,5 @@ No directory research count is equivalent to actionable channels, published list
 Package-target now rechecks each listed open PR's stable provider ID, head/base SHA and refs as well as the repository and target branch. A same-number head update is explicitly evidence drift. This still does not establish an atomic observation or search closed PRs.
 
 The Scoop reconstruction preview supports the common single-x64 definition shape found in the owner shared bucket (Clickless and DIYPets); preserves metadata and exact conventional GitHub release URLs, with matching checkver/autoupdate declarations only. It hashes the actual local asset and checks the exact supplied original definition. It does not prove artifact provenance or ZIP layout, nor replace the existing native validation/planner. Candidate remains inert JSON for manual review.
+
+Homebrew preview now supports the existing Clickless single-asset cask and Linux formula shape, with explicit manual review of stale test literals. The DIYPets nested on_macos/on_linux multi-asset formula is held until per-platform artifact binding is implemented. No changes made to the shared tap.
