@@ -64,11 +64,14 @@ pub fn serve(
                                 error(id, -32602, "Invalid params")
                             } else {
                                 initialized = true;
-                                response(id, json!({
-                                    "protocolVersion":VERSION,
-                                    "capabilities":{"tools":{}},
-                                    "serverInfo":{"name":"repotidy","version":env!("CARGO_PKG_VERSION")}
-                                }))
+                                response(
+                                    id,
+                                    json!({
+                                        "protocolVersion":VERSION,
+                                        "capabilities":{"tools":{}},
+                                        "serverInfo":{"name":"repotidy","version":env!("CARGO_PKG_VERSION")}
+                                    }),
+                                )
                             }
                         }
                         Some("ping") => response(id, json!({})),
@@ -77,18 +80,20 @@ pub fn serve(
                             let params = &message["params"];
                             let arguments = params.get("arguments");
                             if params["name"] != "inventory_summary"
-                                || arguments.is_some_and(|v| {
-                                    !v.as_object().is_some_and(|o| o.is_empty())
-                                })
+                                || arguments
+                                    .is_some_and(|v| !v.as_object().is_some_and(|o| o.is_empty()))
                             {
                                 error(id, -32602, "Unknown tool or invalid arguments")
                             } else {
                                 let summary = snapshot.group_summary();
-                                response(id, json!({
-                                    "content":[{"type":"text","text":summary.to_string()}],
-                                    "structuredContent":summary,
-                                    "isError":false
-                                }))
+                                response(
+                                    id,
+                                    json!({
+                                        "content":[{"type":"text","text":summary.to_string()}],
+                                        "structuredContent":summary,
+                                        "isError":false
+                                    }),
+                                )
                             }
                         }
                         _ => error(id, -32601, "Method not available"),
@@ -131,7 +136,10 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[1]["result"]["tools"][0]["name"], "inventory_summary");
-        assert_eq!(rows[2]["result"]["structuredContent"]["live_authority"], false);
+        assert_eq!(
+            rows[2]["result"]["structuredContent"]["live_authority"],
+            false
+        );
         assert_eq!(rows[3]["error"]["code"], -32602);
         assert_eq!(rows[4]["error"]["code"], -32602);
         assert!(!text.contains("/private"));

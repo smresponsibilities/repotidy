@@ -70,7 +70,12 @@ impl Snapshot {
     pub fn group_summary(&self) -> serde_json::Value {
         let mut groups = std::collections::BTreeMap::<String, [usize; 3]>::new();
         for repo in &self.repositories {
-            let owner = repo.path.split('/').next().unwrap_or("").to_ascii_lowercase();
+            let owner = repo
+                .path
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
             let counts = groups.entry(owner).or_default();
             counts[0] += 1;
             if repo.fork {

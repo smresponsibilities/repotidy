@@ -496,12 +496,8 @@ fn scoped_summary(path: &Path, actor: &str, selection: &str, mcp: bool) -> Outco
         Err(_) => return Outcome::Operational,
     };
     if mcp {
-        if repotidy_core::mcp::serve(
-            std::io::stdin().lock(),
-            std::io::stdout().lock(),
-            &snapshot,
-        )
-        .is_err()
+        if repotidy_core::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &snapshot)
+            .is_err()
         {
             return Outcome::Operational;
         }

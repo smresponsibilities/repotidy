@@ -1648,14 +1648,19 @@ mod tests {
     #[test]
     fn attention_queue_preserves_unknown_when_policy_unavailable() {
         let head = "a".repeat(40);
+        let mut open = pr_detail(7, 9);
+        let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        open.2 = body.to_string();
         let m = mock(vec![
             pr_actor(),
             search_page(1, false, vec![search_item(7)]),
-            pr_detail(7, 9),
+            open.clone(),
             evidence_check(&head, "success"),
             evidence_status(),
             evidence_reviews(vec![]),
-            pr_detail(7, 9),
+            open,
             (403, String::new(), String::new()),
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
