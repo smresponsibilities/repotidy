@@ -121,3 +121,7 @@ Added bounded credential-visible repository identity and ownership verification,
 ## Evidence-bound plan digest (#8)
 
 Retention policy v2 binds each observation to stable target ID, exact head, scope and revision. Mismatched evidence blocks; canonical sorted input SHA-256 includes policy version and domain separation. Only preliminary candidates receive digest; matching requires exact input/digest and freshness. Positive remote observations add hard protection despite partial coverage, never mark an absence gate as pass. Digest is not a signature or approval; trusted producer attestation still pending. Two additional tests. Candidate validation pending.
+
+## Synthetic scale regression (#8)
+
+Added CI-only measured 10/100/1000 synthetic inventory + retention workloads, exact page request counts, per-workload microsecond measurements, plan digest generation and protection assertions. Fourth-request rate-limit fixture retains 300 of 1000 rows and marks partial. Synthetic only, no real GitHub request latency or competitor performance claim; no arbitrary timing threshold. Two tests authored. Candidate CI pending.
