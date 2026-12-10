@@ -1903,7 +1903,10 @@ mod tests {
         let report = client
             .package_target_report(&repo, "fixture/homebrew-tap", "main", "Formula/fixture.rb")
             .unwrap();
-        assert_eq!(report["overlapping_open_pull_numbers"], serde_json::json!([7]));
+        assert_eq!(
+            report["overlapping_open_pull_numbers"],
+            serde_json::json!([7])
+        );
         assert_eq!(report["duplicate_absence_proven"], false);
         assert_eq!(report["submission_authorized"], false);
         let trace = m.handle.join().unwrap();

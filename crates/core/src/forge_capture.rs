@@ -216,8 +216,12 @@ impl Github {
                 return Err(Failure::PageBudget);
             }
             pulls.sort_by_key(|pull| pull.number);
-            if pulls.iter().any(|pull| pull.number == 0 || pull.state != "open")
-                || pulls.windows(2).any(|pair| pair[0].number == pair[1].number)
+            if pulls
+                .iter()
+                .any(|pull| pull.number == 0 || pull.state != "open")
+                || pulls
+                    .windows(2)
+                    .any(|pair| pair[0].number == pair[1].number)
             {
                 return Err(Failure::Malformed);
             }
@@ -251,7 +255,8 @@ impl Github {
                 overlapping.push(pull.number);
             }
         }
-        if pulls != read_pulls()? || commit != base()? || before.full_name != identity()?.full_name {
+        if pulls != read_pulls()? || commit != base()? || before.full_name != identity()?.full_name
+        {
             return Err(Failure::EvidenceChanged);
         }
         let sha256: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
