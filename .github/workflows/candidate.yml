@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: remote deep dependency observations
+# Batch: remote dependency observations and evidence-bound plan digest
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

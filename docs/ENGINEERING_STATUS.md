@@ -117,3 +117,7 @@ Native run 48544998097 at 86dd012 passed all four platforms with 70 distinct tes
 ## Remote deep observation (#8)
 
 Added bounded credential-visible repository identity and ownership verification, branch/tag refs, release/fork/deployment/workflow IDs, Pages metadata, open PR observations (all authors on own/parent/source repositories), final identity revalidation. One page per family; full page or Link is partial, accepted positive rows remain even on subsequent failure. No absence claim, no network-wide coverage, no proof of unique work or required scope. Three loopback tests authored. Native and candidate CI pending. References: https://docs.github.com/en/rest/pulls/pulls and https://docs.github.com/en/rest/repos/repos .
+
+## Evidence-bound plan digest (#8)
+
+Retention policy v2 binds each observation to stable target ID, exact head, scope and revision. Mismatched evidence blocks; canonical sorted input SHA-256 includes policy version and domain separation. Only preliminary candidates receive digest; matching requires exact input/digest and freshness. Positive remote observations add hard protection despite partial coverage, never mark an absence gate as pass. Digest is not a signature or approval; trusted producer attestation still pending. Two additional tests. Candidate validation pending.

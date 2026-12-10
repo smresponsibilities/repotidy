@@ -1,11 +1,13 @@
 //! Preliminary, read-only retention classification. There is no mutation authority.
 
 use crate::inventory::RepoId;
+use ring::digest::{digest, SHA256};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const POLICY_VERSION: u32 = 1;
+pub const POLICY_VERSION: u32 = 2;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Gate {
     GenuineFork,
     StableIdentity,
@@ -66,7 +68,7 @@ pub const GATES: [Gate; 27] = [
     Gate::RestoreVerified,
 ];
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Protection {
     ControlRepo,
     Database,
@@ -79,7 +81,7 @@ pub enum Protection {
     RecurringObligation,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Verdict {
     Pass,
     Fail,
@@ -87,9 +89,12 @@ pub enum Verdict {
     NotApplicable,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
 pub struct Evidence {
     pub gate: Gate,
+    pub target: RepoId,
+    pub head: String,
+    pub revision: String,
     pub verdict: Verdict,
     pub id: String,
     pub scope: String,
@@ -99,7 +104,7 @@ pub struct Evidence {
     pub justification: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
 pub struct Input {
     pub target: RepoId,
     pub scope: String,
@@ -127,6 +132,7 @@ pub enum Reason {
     Stale(Gate),
     InvalidEvidence(Gate),
     WrongScope(Gate),
+    WrongBinding(Gate),
     InvalidIdentity,
 }
 
@@ -138,6 +144,7 @@ pub struct Decision {
     pub evidence_ids: BTreeMap<Gate, String>,
     pub expires_at: Option<u64>,
     pub policy_version: u32,
+    pub plan_sha256: Option<String>,
     // Exact structural binding, not a cryptographic approval token.
     binding: Input,
 }
@@ -170,6 +177,9 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
             a.gate,
             a.verdict,
             &a.id,
+            &a.target,
+            &a.head,
+            &a.revision,
             &a.scope,
             a.observed_at,
             a.expires_at,
@@ -179,6 +189,9 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
                 b.gate,
                 b.verdict,
                 &b.id,
+                &b.target,
+                &b.head,
+                &b.revision,
                 &b.scope,
                 b.observed_at,
                 b.expires_at,
@@ -209,6 +222,10 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
         for item in items {
             if item.verdict == Verdict::Fail {
                 reasons.insert(Reason::Failed(gate));
+            }
+            if item.target != input.target || item.head != input.head || item.revision != input.revision {
+                reasons.insert(Reason::WrongBinding(gate));
+                continue;
             }
             if item.scope != input.scope {
                 reasons.insert(Reason::WrongScope(gate));
@@ -253,6 +270,9 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
     } else {
         Classification::PreliminaryCandidate
     };
+    let plan_sha256 = if classification == Classification::PreliminaryCandidate {
+        binding_digest(&binding)
+    } else { None };
     Decision {
         target: input.target.clone(),
         classification,
@@ -264,7 +284,32 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
             None
         },
         policy_version: POLICY_VERSION,
+        plan_sha256,
         binding,
+    }
+}
+
+fn binding_digest(input: &Input) -> Option<String> {
+    // Domain separation and canonicalized structural serialization. This is
+    // an integrity identifier only, not a signature or authorization.
+    let bytes = serde_json::to_vec(&( "repotidy-retention", POLICY_VERSION, input)).ok()?;
+    Some(digest(&SHA256,&bytes).as_ref().iter().map(|b|format!("{b:02x}")).collect())
+}
+
+/// Positive observations protect a target even when some families failed.
+/// Never convert a missing remote finding into a passing retention gate.
+pub fn remote_protections(input: &mut Input, observation: &crate::deep_scan::DeepObservation) {
+    if observation.target != input.target {
+        return;
+    }
+    if !observation.open_pulls.is_empty() {
+        input.protections.insert(Protection::ActivePull);
+    }
+    if observation.pages_enabled == Some(true) || !observation.release_ids.is_empty()
+        || !observation.child_fork_ids.is_empty() || !observation.deployment_ids.is_empty()
+        || !observation.workflow_ids.is_empty()
+    {
+        input.protections.insert(Protection::Dependency);
     }
 }
 
@@ -279,6 +324,7 @@ pub fn still_matches(prior: &Decision, current: &Input, now: u64) -> bool {
     }
     let latest = evaluate(current, now);
     latest.classification == Classification::PreliminaryCandidate && latest.binding == prior.binding
+        && prior.plan_sha256.is_some() && latest.plan_sha256 == prior.plan_sha256
 }
 
 #[cfg(test)]
@@ -295,6 +341,9 @@ mod tests {
                 .iter()
                 .map(|&gate| Evidence {
                     gate,
+                    target: RepoId::new("github.com", 7).unwrap(),
+                    head: "a".repeat(40),
+                    revision: "fixture-v1".into(),
                     verdict: Verdict::Pass,
                     id: format!("fixture-{gate:?}"),
                     scope: "actor-1/selection-1".into(),
@@ -369,6 +418,33 @@ mod tests {
             Classification::PreliminaryCandidate
         );
     }
+    #[test]
+    fn wrong_target_head_or_revision_evidence_cannot_be_reused() {
+        let mut f=fixture();
+        f.evidence[0].target=RepoId::new("github.com",8).unwrap();
+        assert!(evaluate(&f,20).reasons.contains(&Reason::WrongBinding(Gate::GenuineFork)));
+        let mut f=fixture();
+        f.evidence[0].head="b".repeat(40);
+        assert_eq!(evaluate(&f,20).classification,Classification::Incomplete);
+        let mut f=fixture();
+        f.evidence[0].revision="other".into();
+        assert_eq!(evaluate(&f,20).classification,Classification::Incomplete);
+    }
+
+    #[test]
+    fn digest_is_order_independent_and_changes_with_bound_observations() {
+        let mut f=fixture();
+        let prior=evaluate(&f,20);
+        let hash=prior.plan_sha256.as_ref().unwrap();
+        assert_eq!(hash.len(),64);
+        f.evidence.reverse();
+        assert_eq!(evaluate(&f,20).plan_sha256,prior.plan_sha256);
+        f.evidence[0].id="replacement".into();
+        assert_ne!(evaluate(&f,20).plan_sha256,prior.plan_sha256);
+        f.evidence[0].verdict=Verdict::Unknown;
+        assert!(evaluate(&f,20).plan_sha256.is_none());
+    }
+
     #[test]
     fn order_independent_binding_and_changed_evidence_invalidates() {
         let mut f = fixture();
