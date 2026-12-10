@@ -3,6 +3,7 @@
 //! Read-only evidence primitives. Missing evidence is never permission.
 
 pub mod attention;
+pub mod backup;
 pub mod git_evidence;
 pub mod github;
 pub mod inventory;

@@ -114,8 +114,6 @@ impl Fixture {
             &[
                 "for-each-ref",
                 "--format=%(refname) %(objectname)",
-                "refs/heads",
-                "refs/tags",
             ],
         )
     }
@@ -188,10 +186,12 @@ fn locked_worktree_and_untracked_bundle_exclusion() {
     let parsed = repotidy_core::git_evidence::parse_status(&status).unwrap();
     assert_eq!(parsed.untracked, 1);
     assert!(!parsed.clean_observed());
+    let refs_before = fixture.refs(&fixture.repo);
     let bundle = fixture.root.join("all.bundle");
     let bundle_arg = bundle.to_str().unwrap();
     fixture.git(&fixture.repo, &["bundle", "create", bundle_arg, "--all"]);
     fixture.git(&fixture.repo, &["bundle", "verify", bundle_arg]);
+    let digest = repotidy_core::backup::hash_artifact(&bundle, 64 * 1024 * 1024).unwrap();
     let restored = fixture.root.join("restored.git");
     fixture.git(
         &fixture.root,
@@ -205,6 +205,12 @@ fn locked_worktree_and_untracked_bundle_exclusion() {
     );
     assert_eq!(fixture.refs(&fixture.repo), fixture.refs(&restored));
     fixture.git(&restored, &["fsck", "--full"]);
+    let evidence = repotidy_core::backup::verify_bundle_evidence(
+        &bundle, &digest, 64 * 1024 * 1024, &refs_before,
+        &fixture.refs(&fixture.repo), &fixture.refs(&restored), [true, true],
+    ).unwrap();
+    assert!(evidence.git_objects_verified);
+    assert!(!evidence.complete_backup);
     let tree = fixture.git(&restored, &["ls-tree", "-r", "--name-only", "linked"]);
     assert!(!String::from_utf8_lossy(&tree).contains("untracked file"));
 }
