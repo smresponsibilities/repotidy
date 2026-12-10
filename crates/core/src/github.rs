@@ -1590,4 +1590,58 @@ mod tests {
         ));
         assert_eq!(m.handle.join().unwrap().len(), 2);
     }
+
+    #[test]
+    fn release_report_rechecks_asset_inventory() {
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+        );
+        let release = (
+            200,
+            String::new(),
+            r#"{"id":7,"tag_name":"v1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into(),
+        );
+        let assets = (
+            200,
+            String::new(),
+            r#"[{"id":9,"name":"fixture.zip","size":12,"digest":null,"state":"uploaded"}]"#.into(),
+        );
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release.clone(),
+            assets.clone(),
+            identity.clone(),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client.release_report(&repo, "fixture/repo", 7).unwrap();
+        assert_eq!(report["assets"][0]["id"], 9);
+        assert_eq!(report["asset_bytes_verified"], false);
+        assert_eq!(report["installation_verified"], false);
+        assert!(m
+            .handle
+            .join()
+            .unwrap()
+            .iter()
+            .all(|line| line.starts_with("GET ")));
+        let m = mock(vec![
+            actor(),
+            identity,
+            release.clone(),
+            assets,
+            release,
+            (200, String::new(), "[]".into()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(
+            client.release_report(&repo, "fixture/repo", 7),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 6);
+    }
 }

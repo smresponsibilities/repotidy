@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReleaseAsset {
     pub id: u64,
     pub name: String,
@@ -81,7 +81,82 @@ impl ReleaseAsset {
     }
 }
 
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+struct ReleaseBinding {
+    id: u64,
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    published_at: Option<String>,
+}
+
 impl Github {
+    /// Observe a specific release, rechecking repository, release and asset identity.
+    /// Provider digest metadata is not proof of downloaded bytes or installation.
+    pub fn release_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        release_id: u64,
+    ) -> Result<serde_json::Value, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) || release_id == 0 {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{path}");
+        let release_path = format!("{prefix}/releases/{release_id}");
+        let identity = || -> Result<Identity, Failure> {
+            let (value, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+            if value.id != repo.provider_id() || !value.full_name.eq_ignore_ascii_case(path) {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(value)
+        };
+        let read_release = || -> Result<ReleaseBinding, Failure> {
+            let (value, _): (ReleaseBinding, _) = self.get(self.endpoint(&release_path)?)?;
+            if value.id != release_id || value.tag_name.is_empty() || value.tag_name.len() > 512 {
+                return Err(Failure::Malformed);
+            }
+            Ok(value)
+        };
+        let read_assets = || -> Result<Vec<ReleaseAsset>, Failure> {
+            let mut url = self.endpoint(&format!("{release_path}/assets"))?;
+            url.query_pairs_mut().append_pair("per_page", "100");
+            let (mut assets, headers): (Vec<ReleaseAsset>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || assets.len() >= 100 {
+                return Err(Failure::PageBudget);
+            }
+            let mut ids = BTreeSet::new();
+            for asset in &assets {
+                if asset.id == 0 || !ids.insert(asset.id) || asset.name.is_empty() {
+                    return Err(Failure::Malformed);
+                }
+            }
+            assets.sort_by_key(|asset| asset.id);
+            Ok(assets)
+        };
+        let before = identity()?;
+        let release = read_release()?;
+        let assets = read_assets()?;
+        if release != read_release()? || assets != read_assets()? {
+            return Err(Failure::EvidenceChanged);
+        }
+        let after = identity()?;
+        if before.full_name != after.full_name {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version": 1,
+            "scope": "github_release_metadata",
+            "completeness": "partial",
+            "repository": repo,
+            "release": release,
+            "assets": assets,
+            "asset_bytes_verified": false,
+            "installation_verified": false,
+            "remote_mutation": false
+        }))
+    }
+
     /// One bounded page per family, explicit partial failure on truncation.
     /// Revalidate stable repository identity; not an atomic remote snapshot.
     /// Caller explicitly selects the repository and protects returned text.

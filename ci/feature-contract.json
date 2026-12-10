@@ -35,7 +35,8 @@
     ],
     "forge_capture": [
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
-      "github::tests::forge_observation_get_only_and_asset_identity_revalidated"
+      "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
+      "github::tests::release_report_rechecks_asset_inventory"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
@@ -114,7 +115,8 @@
       "pull_checks_cli_validates_before_authentication",
       "local_commands_validate_and_never_create_missing_ledger",
       "release_demo_distinguishes_repeat_submission_and_install",
-      "portable_import_and_backup_cli_reject_missing_or_malformed_input"
+      "portable_import_and_backup_cli_reject_missing_or_malformed_input",
+      "release_inspect_rejects_invalid_identity"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

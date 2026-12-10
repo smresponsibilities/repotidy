@@ -315,3 +315,18 @@ fn portable_import_and_backup_cli_reject_missing_or_malformed_input() {
     assert_eq!(output.status.code(), Some(5));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn release_inspect_rejects_invalid_identity() {
+    let output = invoke(&[
+        "release",
+        "inspect",
+        "fixture/repo",
+        "0",
+        "7",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+}

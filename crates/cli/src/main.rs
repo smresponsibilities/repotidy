@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -85,6 +85,9 @@ fn main() -> ExitCode {
             verify_ledger(Path::new(path), bytes, sha)
         }
         ["discover", root, depth, limit, "--json"] => discover_root(root, depth, limit),
+        ["release", "inspect", path, repo, release, "--token-stdin", "--json"] => {
+            release_inspect(path, repo, release)
+        }
         ["release", "status", "--stdin", "--json"] => release_status(),
         ["release", "demo", "--json"] => {
             println!("{}", repotidy_core::obligations::demo_report());
@@ -265,6 +268,34 @@ fn dependency_session(path: &str, id: &str, members: Option<usize>) -> Outcome {
 
 fn serde_progress(provider: &Github) -> repotidy_core::github::ProgressJson {
     provider.request_progress_json()
+}
+
+fn release_inspect(path: &str, repo: &str, release: &str) -> Outcome {
+    let Some(repo) = repo
+        .parse::<u64>()
+        .ok()
+        .and_then(|id| RepoId::new("github.com", id))
+    else {
+        return Outcome::Invalid;
+    };
+    let Ok(release) = release.parse::<u64>() else {
+        return Outcome::Invalid;
+    };
+    if !valid_path(path) || release == 0 {
+        return Outcome::Invalid;
+    }
+    let provider = match connect_session() {
+        Ok(provider) => provider,
+        Err(outcome) => return outcome,
+    };
+    match provider.release_report(&repo, path, release) {
+        Ok(mut report) => {
+            report["request_progress"] = serde_progress(&provider);
+            println!("{report}");
+        }
+        Err(failure) => println!("{}", failed_scan_json(failure)),
+    }
+    Outcome::Partial
 }
 
 fn release_status() -> Outcome {
