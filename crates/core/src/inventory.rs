@@ -1,15 +1,19 @@
 //! Scope-bound inventory accumulation. The transport is deliberately abstract;
 //! a complete result describes only the explicitly requested visible scope.
 
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Serialize, Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct RepoId {
     host: String,
     provider_id: u64,
 }
 
 impl RepoId {
+    pub fn host(&self) -> &str { &self.host }
+    pub fn provider_id(&self) -> u64 { self.provider_id }
+
     pub fn new(host: &str, provider_id: u64) -> Option<Self> {
         if provider_id == 0
             || host.is_empty()
@@ -33,14 +37,14 @@ impl RepoId {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
 pub struct Scope {
     pub actor: RepoId,
     /// Non-secret scope identifier, not an authentication token.
     pub selection: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
 pub struct Repository {
     pub id: RepoId,
     pub path: String,
@@ -48,7 +52,7 @@ pub struct Repository {
     pub archived: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
 pub enum Continuation {
     End,
     Next(String),
@@ -61,7 +65,8 @@ pub struct Page {
     pub continuation: Continuation,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum Failure {
     Unauthorized,
     Forbidden,

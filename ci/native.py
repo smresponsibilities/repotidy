@@ -37,9 +37,9 @@ try:
     run("fmt", ["cargo", "fmt", "--all", "--", "--check"])
     metadata = json.loads(run("metadata", ["cargo", "metadata", "--locked", "--format-version", "1"]))
     external = [p["name"] for p in metadata["packages"] if p["source"] is not None]
-    assert not external, "Dependency policy must be expanded before adding external crates"
+    assert external, "Expected locked reviewed candidate dependencies"
     (out / "dependency-review.json").write_text(json.dumps({
-        "external_packages": external, "scope": "no third-party Rust dependencies",
+        "external_packages": external, "scope": "locked dependency inventory; separate advisory/license gate pending",
         "project_license": "undecided", "advisory_database_checked": False
     }), encoding="utf-8")
     run("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])

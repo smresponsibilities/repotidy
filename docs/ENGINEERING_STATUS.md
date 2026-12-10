@@ -21,3 +21,11 @@ The formatting failure was corrected at 849709fb986b9451d813b4bb209294990ff4df04
 ## Subsequent CI corrections
 
 The ARM64 job from run 48531499682 was cancelled by the following push, not passed. Run 48531978052 failed all four at rustfmt before tests; Linux job 149101428150 identified two formatting corrections in Git fixture. Corrected at 4045448c13bf4df33aac8c0ade6a4bbf5bca2d96. [Native rerun 48532206490](https://github.com/smresponsibilities/repotidy/actions/runs/48532206490): Linux passed as observed; Windows and Intel macOS running, ARM64 queued. [Independent dependency spike 48531978394](https://github.com/smresponsibilities/repotidy/actions/runs/48531978394) resolved candidate dependencies successfully and is executing fixtures; no test pass or reviewed lock yet. Issue #2, #3 and PR #1 updated with evidence comments. No issue closed. Remaining checks must be verified at exact code SHA.
+
+## Native and dependency results confirmed
+
+Run 48532206490 passed all four native platforms at 4045448c13bf4df33aac8c0ade6a4bbf5bca2d96. Run 48531978394 passed all five candidate tests and release build. Artifact 16399830960 lock SHA-256 a07a3b38d2ad424dad2894cbaee6d370fd60f16eb7c3f6357f3679af4570c8d7 independently verified. Prior 14 primitive assertions passed across Rust Linux suites.
+
+## Production dependency integration candidate
+
+Added narrow GitHub.com session-only GET transport (owned repositories, no global coverage claim), actor verification, fixed origin and query pagination, redirect/proxy refusal, bounded response, typed errors and real loopback fixture tests. API version 2026-03-10; see official REST repository and pagination docs. Added first local SQLite schema, workspace tombstones and immutable recipes. No account credential persistence or remote writes. Ledger currently library-only, explicit paths, no secure default path, export or full contribution/obligation schema. Dependency resolution and formatting happen only in CI; bootstrap exports the exact prior spike lock plus derived root lock and formatted files for a follow-up reviewed commit. Normal native CI has a Linux preflight to avoid four identical early failures. Until committed locked validation passes, this is unverified implementation, not a release.
