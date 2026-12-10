@@ -1336,7 +1336,11 @@ mod tests {
             &destination.file,
             &preview
         ));
-        assert!(!destination_kind_matches("brew", "Casks/fixture.rb", &preview));
+        assert!(!destination_kind_matches(
+            "brew",
+            "Casks/fixture.rb",
+            &preview
+        ));
         let mut evidence = serde_json::json!({
             "repository":destination.repository,"path":destination.path,
             "branch":destination.branch,"file":destination.file,
