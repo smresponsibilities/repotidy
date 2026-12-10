@@ -411,7 +411,10 @@ mod tests {
     #[test]
     fn blob_identity_and_scoop_metadata_are_bounded_and_inert() {
         assert_eq!(decode_blob("aGVs\nbG8=").unwrap(), b"hello");
-        assert_eq!(blob_id(b"hello"), "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0");
+        assert_eq!(
+            blob_id(b"hello"),
+            "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"
+        );
         for bad in ["a===", "aGV=", "aGVsbG8=AAAA", "aGVsbG8!", "a GVs"] {
             assert!(decode_blob(bad).is_err());
         }
@@ -425,7 +428,10 @@ mod tests {
         });
         let summary = scoop_summary(&serde_json::to_vec(&data).unwrap()).unwrap();
         assert_eq!(summary["architectures"].as_array().unwrap().len(), 1);
-        assert_eq!(summary["architectures"][0]["declared_sha256"], "a".repeat(64));
+        assert_eq!(
+            summary["architectures"][0]["declared_sha256"],
+            "a".repeat(64)
+        );
         assert_eq!(summary["autoupdate_declared"], true);
         assert_eq!(summary["installation_verified"], false);
         assert!(!summary.to_string().contains("private"));

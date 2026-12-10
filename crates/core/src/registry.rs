@@ -42,9 +42,9 @@ pub fn valid_brew(kind: &str, name: &str) -> bool {
         && !name.is_empty()
         && name.len() <= 128
         && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'@' | b'.' | b'+')
-        })
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'@' | b'.' | b'+'))
         && !name.contains("..")
         && !name.ends_with('.')
 }
@@ -240,7 +240,8 @@ mod tests {
             brew_summary(formula.to_string().as_bytes(), "formula", "other"),
             Err(Failure::EvidenceChanged)
         );
-        let cask = json!({"token":"fixture","tap":"homebrew/cask","version":"latest","sha256":"no_check"});
+        let cask =
+            json!({"token":"fixture","tap":"homebrew/cask","version":"latest","sha256":"no_check"});
         let report = brew_summary(cask.to_string().as_bytes(), "cask", "fixture").unwrap();
         assert_eq!(report["declared_source_sha256"], Value::Null);
         assert_eq!(report["platform_variations_resolved"], false);
