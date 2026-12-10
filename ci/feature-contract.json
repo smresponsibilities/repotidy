@@ -107,6 +107,9 @@
     ],
     "mcp": [
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override"
+    ],
+    "mutation_rehearsal": [
+      "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry"
     ]
   },
   "journeys": {

@@ -20,6 +20,7 @@ pub mod inventory;
 pub mod ledger;
 pub mod local_archive;
 pub mod mcp;
+pub mod mutation_rehearsal;
 pub mod obligations;
 pub mod pull_evidence;
 pub mod pulls;
