@@ -106,11 +106,57 @@ try:
             finally:
                 run("deb-remove",["sudo","dpkg","-r","repotidy-ci-fixture"])
             assert not Path("/usr/bin/repotidy").exists()
+    elif os.environ["EXPECTED_TARGET"].endswith("apple-darwin"):
+        receipt="com.repotidy.ci.fixture"
+        installed=Path("/usr/local/libexec/repotidy-ci-fixture/repotidy")
+        assert not installed.parent.exists()
+        with tempfile.TemporaryDirectory(prefix="repotidy-pkg-") as root:
+            staging=Path(root)/"payload"
+            staging.mkdir()
+            shutil.copy2(binary,staging/"repotidy")
+            pkg=out/f"repotidy-ci-fixture-{os.environ['EXPECTED_ARCH']}.pkg"
+            run("pkg-build",["pkgbuild","--root",staging,"--identifier",receipt,"--version","0.1.0","--install-location",installed.parent,pkg])
+            try:
+                run("pkg-install",["sudo","installer","-pkg",pkg,"-target","/"])
+                assert digest(installed)==digest(binary)
+                run("pkg-version",[installed,"--version"])
+                run("pkg-doctor",[installed,"doctor","--json"],2)
+                run("pkg-receipt",["pkgutil","--pkg-info",receipt])
+            finally:
+                if installed.exists():
+                    run("pkg-remove-binary",["sudo","rm","--",installed])
+                if installed.parent.exists():
+                    run("pkg-remove-dir",["sudo","rmdir",installed.parent])
+                if subprocess.run(["pkgutil","--pkg-info",receipt],capture_output=True).returncode==0:
+                    run("pkg-forget",["sudo","pkgutil","--forget",receipt])
+            assert not installed.exists()
+            assert subprocess.run(["pkgutil","--pkg-info",receipt],capture_output=True).returncode!=0
+    elif os.name == "nt":
+        # The Windows 2025 hosted image provides WiX 3.14.1.
+        wix=Path(os.environ.get("WIX",r"C:\Program Files (x86)\WiX Toolset v3.14"))/"bin"
+        candle=shutil.which("candle.exe") or str(wix/"candle.exe")
+        light=shutil.which("light.exe") or str(wix/"light.exe")
+        installed=Path(os.environ.get("ProgramW6432",os.environ["ProgramFiles"]))/"RepoTidy CI Fixture"/name
+        assert not installed.parent.exists()
+        with tempfile.TemporaryDirectory(prefix="repotidy-msi-") as root:
+            obj=Path(root)/"fixture.wixobj"
+            msi=(out/"repotidy-ci-fixture-x64.msi").resolve()
+            run("msi-candle",[candle,"-nologo","-arch","x64",f"-dBinaryPath={binary.resolve()}","-out",obj,"ci/package-fixture.wxs"])
+            run("msi-light",[light,"-nologo","-out",msi,obj])
+            try:
+                run("msi-install",["msiexec.exe","/i",msi,"/qn","/norestart","/l*v",(out/"msi-install-verbose.log").resolve()])
+                assert digest(installed)==digest(binary)
+                run("msi-version",[installed,"--version"])
+                run("msi-doctor",[installed,"doctor","--json"],2)
+            finally:
+                if installed.exists():
+                    run("msi-uninstall",["msiexec.exe","/x",msi,"/qn","/norestart","/l*v",(out/"msi-uninstall-verbose.log").resolve()])
+            assert not installed.exists()
     shutil.copy2(binary, out / name)
     (out / "build.json").write_text(json.dumps({
         "commit": sha, "target": os.environ["EXPECTED_TARGET"],
         "binary_sha256": digest(binary), "lock_sha256": digest("Cargo.lock"),
-        "install": "portable ZIP extraction/launch/removal on all targets; Linux DEB install/launch/remove"
+        "install": "portable ZIP plus native DEB, PKG or MSI fixture install/launch/remove; unsigned, not release"
     }, indent=2), encoding="utf-8")
 finally:
     (out / "results.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
