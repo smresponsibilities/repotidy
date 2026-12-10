@@ -7,3 +7,7 @@ Recruit opt-in maintainers across recurring package publishers, OSS contributors
 ## Adoption research update
 
 [COMPETITOR_ADOPTION.md](COMPETITOR_ADOPTION.md) records dated public stars/forks, actual usage proxies and maintenance commits. Direct cleanup/management competitors in sampled numeric rows have median three stars; frequent-use adjacent PR, branch and backup tools show substantially larger public interest. This is a biased convenience sample and cannot establish causality or market size. Lead with recurring PR attention and release obligations; test return at next release and reconstruction of a second contribution. Native cleanup and simple aliases are serious substitutes. Do not set a star-count target as product acceptance.
+
+## Fourth-pass evidence
+
+A historical delete-github-forks user reports removing 50+ forks; demand for pre-PR unique-commit protection and active-review workspace retention also appears in issues. Recurring attention competitors include DevHub (10.2k), Gitify (5.4k), Octobox (4.5k), and gh-dash (~12.8k). Their stars are not users. Primary Homebrew counts for seven additional packages, longitudinal tracker snapshots and sampled issue reports are recorded in [usage evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md). Validate repeat use against both composed workflow and direct task baselines; no invented conversion rate.
