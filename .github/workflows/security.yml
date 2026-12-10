@@ -1,4 +1,5 @@
 name: Dependency security and license checks
+# Full CI validation includes the application dependency graph.
 on:
   push:
     branches: [main, docs/lifecycle-research-20261210]
