@@ -13,3 +13,7 @@ A maintainer needs a daily attention queue, safe retirement of temporary contrib
 
 ## UX contract
 Commands: scan, status, prs, actions, forks, opportunities, releases, knowledge, cleanup --dry-run, backup, restore (local only initially), recreate --dry-run, organize --dry-run, doctor. Every read command supports --json with schema_version, scope, completeness, timestamp, warnings; errors on stderr; exit codes 0 complete, 2 partial, 3 blocked, 4 invalid config, 5 operational error. Never expose token. TUI panels reuse CLI read models; key navigation, search, filter, reason/evidence drilldown, no decorative counters. Preview must show exact IDs, dependencies and unrecoverable losses. Mutation commands gated later by separate build/capability, no --yes global shortcut.
+
+## Adoption-informed first-use contract
+
+Show one evidence-backed contributor action, a protected fork reason, and any known recurring obligation; explicitly show unknown if no evidence. Saved views and author filters affect presentation only, never protection coverage. Distinguish local dismissal from GitHub notification state. Preserve selection across refresh but invalidate stale mutation approval. No generic multi-repo shell runner or default notification daemon. See [actual user reports](COMPETITOR_USAGE_AND_USER_EVIDENCE.md).
