@@ -1036,9 +1036,8 @@ mod tests {
             "executables":[{"executable":"fixture.exe","alias":"fixture"}],
             "dependencies":["Microsoft.VCRedist"]
         });
-        let run = |input: &serde_json::Value| {
-            winget_preview(input.to_string().as_bytes(), &artifact)
-        };
+        let run =
+            |input: &serde_json::Value| winget_preview(input.to_string().as_bytes(), &artifact);
         let report = run(&input).unwrap();
         assert_eq!(report["files"].as_object().unwrap().len(), 3);
         assert_eq!(report["path"], "manifests/f/Fixture/Product/1.0.1");
@@ -1049,9 +1048,12 @@ mod tests {
             .unwrap();
         assert!(installer.contains("Architecture: x64"));
         assert!(installer.contains("/v1.0.1/fixture.zip"));
-        input["executables"].as_array_mut().unwrap().push(serde_json::json!({
-            "executable":"other.exe","alias":"FIXTURE"
-        }));
+        input["executables"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "executable":"other.exe","alias":"FIXTURE"
+            }));
         assert_eq!(run(&input), Err(Failure::Malformed));
         input["executables"].as_array_mut().unwrap().pop();
         input["artifact"]["sha256"] = "a".repeat(64).into();
