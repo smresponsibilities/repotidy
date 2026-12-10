@@ -4,7 +4,8 @@ use repotidy_core::github::Github;
 use repotidy_core::inventory::{failed_scan_json, scan, valid_path, Failure, RepoId, Scope};
 use repotidy_core::snapshots::{Snapshot, SnapshotStore};
 use repotidy_core::{review_eligible, Evidence, Outcome};
-use std::io::{IsTerminal, Read};
+use std::io::IsTerminal;
+use repotidy_core::credentials::SessionToken;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -78,13 +79,11 @@ fn connect_session() -> Result<Github, Outcome> {
         );
         return Err(Outcome::Blocked);
     }
-    let mut token = String::new();
-    if stdin.lock().take(4098).read_to_string(&mut token).is_err() || token.len() > 4097 {
-        println!("{}", failed_scan_json(Failure::Unauthorized));
-        return Err(Outcome::Blocked);
-    }
-    let token = token.trim_end_matches(['\r', '\n']);
-    match Github::connect(token) {
+    let token=match SessionToken::from_reader(stdin.lock()){
+        Ok(token)=>token,
+        Err(_)=>{println!("{}",failed_scan_json(Failure::Unauthorized));return Err(Outcome::Blocked);}
+    };
+    match Github::connect_token(&token) {
         Ok(provider) => Ok(provider),
         Err(failure) => {
             println!("{}", failed_scan_json(failure));

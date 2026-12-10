@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: SQLite schema and path hardening
+# Batch: SQLite guard and credential boundary
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
