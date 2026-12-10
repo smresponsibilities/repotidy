@@ -896,6 +896,91 @@ pub fn winget_preview(
     }))
 }
 
+/// Run the existing generators and authenticated release verifier in one
+/// read-only session. Caller supplies an explicit private, quiescent staging
+/// directory; no external JSON report is accepted as provider evidence.
+impl Github {
+    pub fn verified_package_preview(
+        &self,
+        kind: &str,
+        release_id: u64,
+        asset_id: u64,
+        files: (&std::path::Path, &std::path::Path),
+        bytes: &[u8],
+    ) -> Result<serde_json::Value, Failure> {
+        if bytes.len() > 512 * 1024 || release_id == 0 || asset_id == 0 {
+            return Err(Failure::Malformed);
+        }
+        let (artifact, sums) = files;
+        let preview = match kind {
+            "scoop" => scoop_update_preview(bytes, artifact),
+            "brew" => brew_update_preview(bytes, artifact),
+            "winget" => winget_preview(bytes, artifact),
+            _ => return Err(Failure::InvalidPath),
+        }?;
+        let input: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        let repo: crate::inventory::RepoId =
+            serde_json::from_value(preview["product"].clone()).map_err(|_| Failure::Malformed)?;
+        let repository = preview["repository"].as_str().ok_or(Failure::Malformed)?;
+        let version = preview["version"].as_str().ok_or(Failure::Malformed)?;
+        let name = input["asset_name"].as_str().ok_or(Failure::Malformed)?;
+        let evidence = self.release_asset_report(
+            &repo,
+            repository,
+            release_id,
+            asset_id,
+            name,
+            (artifact, sums),
+        )?;
+        validate_preview_binding(&preview, &evidence)?;
+        let digest: crate::backup::ArtifactDigest =
+            serde_json::from_value(preview["local_artifact"].clone())
+                .map_err(|_| Failure::Malformed)?;
+        crate::backup::verify_artifact(artifact, &digest, 1024 * 1024 * 1024)
+            .map_err(|_| Failure::EvidenceChanged)?;
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "channel":kind,
+            "version":version,
+            "preview":preview,
+            "release_evidence":evidence,
+            "release_asset_binding_verified":true,
+            "archive_layout_verified":false,
+            "destination_revalidated":false,
+            "duplicate_absence_proven":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+fn validate_preview_binding(
+    preview: &serde_json::Value,
+    evidence: &serde_json::Value,
+) -> Result<(), Failure> {
+    let version = preview["version"].as_str().ok_or(Failure::Malformed)?;
+    let digest = preview["local_artifact"]["sha256"]
+        .as_str()
+        .ok_or(Failure::Malformed)?;
+    let tag = format!("v{version}");
+    let provider_digest = format!("sha256:{digest}");
+    if preview["product"] != evidence["repository"]
+        || preview["repository"] != evidence["repository_path"]
+        || evidence["release"]["tag_name"].as_str() != Some(tag.as_str())
+        || preview["local_artifact"]["bytes"] != evidence["asset"]["size"]
+        || evidence["asset"]["digest"].as_str() != Some(provider_digest.as_str())
+        || evidence["asset_bytes_verified"] != true
+        || evidence["checksum_list_verified"] != true
+        || evidence["release_metadata_rechecked"] != true
+    {
+        return Err(Failure::EvidenceChanged);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1058,5 +1143,38 @@ mod tests {
         input["executables"].as_array_mut().unwrap().pop();
         input["artifact"]["sha256"] = "a".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
+    }
+
+    #[test]
+    fn verified_preview_binding_rejects_release_and_asset_drift() {
+        let preview = serde_json::json!({
+            "product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","version":"1.2.3",
+            "local_artifact":{"bytes":12,"sha256":"a".repeat(64)}
+        });
+        let evidence = serde_json::json!({
+            "repository":preview["product"],"repository_path":"fixture/product",
+            "release":{"tag_name":"v1.2.3"},
+            "asset":{"size":12,"digest":format!("sha256:{}", "a".repeat(64))},
+            "asset_bytes_verified":true,"checksum_list_verified":true,
+            "release_metadata_rechecked":true
+        });
+        assert!(validate_preview_binding(&preview, &evidence).is_ok());
+        for (key, value) in [
+            ("repository_path", serde_json::json!("fixture/other")),
+            ("release", serde_json::json!({"tag_name":"v1.2.4"})),
+            (
+                "asset",
+                serde_json::json!({"size":13,"digest":format!("sha256:{}", "a".repeat(64))}),
+            ),
+            ("checksum_list_verified", serde_json::json!(false)),
+        ] {
+            let mut changed = evidence.clone();
+            changed[key] = value;
+            assert_eq!(
+                validate_preview_binding(&preview, &changed),
+                Err(Failure::EvidenceChanged)
+            );
+        }
     }
 }

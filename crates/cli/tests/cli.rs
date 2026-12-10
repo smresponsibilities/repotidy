@@ -601,3 +601,19 @@ fn release_asset_rejects_relative_paths_before_authentication() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn verified_preview_rejects_invalid_paths_before_authentication() {
+    let output = invoke(&[
+        "package-verify-preview",
+        "scoop",
+        "7",
+        "9",
+        "fixture.zip",
+        "SHA256SUMS.txt",
+        "config.json",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}
