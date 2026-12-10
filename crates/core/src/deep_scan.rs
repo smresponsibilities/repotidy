@@ -603,3 +603,12 @@ impl Github {
         out
     }
 }
+
+pub fn deep_json(value:&DeepObservation)->serde_json::Value{
+    serde_json::json!({"schema_version":1,"completeness":"partial","scope":"credential-visible repository dependencies",
+        "observation":value,"absence_proven":false,"remote_mutation":false})
+}
+pub fn network_json(value:&NetworkObservation)->serde_json::Value{
+    serde_json::json!({"schema_version":1,"completeness":"partial","scope":"bounded credential-visible sibling forks",
+        "observation":value,"absence_proven":false,"remote_mutation":false})
+}

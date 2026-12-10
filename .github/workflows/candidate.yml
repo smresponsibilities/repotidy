@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: session request and deadline budgets, quota stop
+# Batch: session budgets and explicit dependency CLI
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

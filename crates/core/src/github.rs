@@ -48,6 +48,8 @@ pub struct RequestProgress {
     pub stopped:Option<Failure>,
 }
 
+pub type ProgressJson = serde_json::Value;
+
 pub struct Github {
     client: Client,
     base: Url,
@@ -129,6 +131,8 @@ impl Github {
         });
         RequestProgress{attempted:self.attempted.get(),max_requests:self.limits.max_requests,stopped}
     }
+
+    pub fn request_progress_json(&self)->ProgressJson {serde_json::json!(self.request_progress())}
 
     pub fn scope(&self) -> Scope {
         self.scope.clone()

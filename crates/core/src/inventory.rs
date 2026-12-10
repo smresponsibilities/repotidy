@@ -145,7 +145,7 @@ impl Inventory {
     }
 }
 
-pub(crate) fn valid_path(path: &str) -> bool {
+pub fn valid_path(path: &str) -> bool {
     let mut parts = path.split('/');
     let valid = |part: &str| {
         !part.is_empty()

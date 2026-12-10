@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
 
 use repotidy_core::github::Github;
-use repotidy_core::inventory::{failed_scan_json, scan, Failure, RepoId, Scope};
+use repotidy_core::inventory::{failed_scan_json, scan, valid_path, Failure, RepoId, Scope};
 use repotidy_core::snapshots::{Snapshot, SnapshotStore};
 use repotidy_core::{review_eligible, Evidence, Outcome};
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -36,6 +36,13 @@ fn main() -> ExitCode {
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),
         ["pulls", "--token-stdin", "--json"] => pull_session(),
+        ["inspect",path,id,"--token-stdin","--json"]=>dependency_session(path,id,None),
+        ["network",path,id,members,"--token-stdin","--json"]=>{
+            match members.parse::<usize>() {
+                Ok(n) if (1..=20).contains(&n)=>dependency_session(path,id,Some(n)),
+                _=>Outcome::Invalid,
+            }
+        }
         ["winget-manifest", package, version, "--token-stdin", "--json"] => {
             manifest_session(package, version)
         }
@@ -95,7 +102,9 @@ fn pull_session() -> Outcome {
         Err(outcome) => return outcome,
     };
     let result = provider.authored_pulls(10, 1000);
-    println!("{}", result.json());
+    let mut output=result.json();
+    output["request_progress"]=serde_progress(&provider);
+    println!("{output}");
     if result.complete() {
         Outcome::Complete
     } else {
@@ -114,7 +123,9 @@ fn manifest_session(package: &str, version: &str) -> Outcome {
     };
     match provider.winget_manifest(package, version) {
         Ok(observation) => {
-            println!("{}", observation.json());
+            let mut output=observation.json();
+            output["request_progress"]=serde_progress(&provider);
+            println!("{output}");
             // Manifest presence never establishes publication or installation.
             Outcome::Partial
         }
@@ -133,6 +144,7 @@ fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
     let scope = provider.scope();
     let result = scan(&mut provider, scope, 100);
     let mut output = result.json();
+    output["request_progress"]=serde_progress(&provider);
     if let Some(path) = snapshot_db {
         let observed_at = output["observed_at_unix"].as_u64().unwrap_or(0);
         let snapshot = Snapshot::from_inventory(&result, observed_at);
@@ -152,6 +164,26 @@ fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
     } else {
         Outcome::Partial
     }
+}
+
+fn dependency_session(path:&str,id:&str,members:Option<usize>)->Outcome{
+    let Some(target)=id.parse::<u64>().ok().and_then(|id|RepoId::new("github.com",id)) else {
+        return Outcome::Invalid;
+    };
+    if !valid_path(path) {return Outcome::Invalid;}
+    let provider=match connect_session(){Ok(provider)=>provider,Err(outcome)=>return outcome};
+    let observation=match members {
+        Some(n)=>repotidy_core::deep_scan::network_json(&provider.network_observation(&target,path,n)),
+        None=>repotidy_core::deep_scan::deep_json(&provider.deep_observation(&target,path)),
+    };
+    let mut output=observation;
+    output["request_progress"]=serde_progress(&provider);
+    println!("{output}");
+    Outcome::Partial
+}
+
+fn serde_progress(provider:&Github)->repotidy_core::github::ProgressJson {
+    provider.request_progress_json()
 }
 
 fn history(path: &Path, actor: &str, selection: &str) -> Outcome {
