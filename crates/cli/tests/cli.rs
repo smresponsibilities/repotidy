@@ -171,3 +171,18 @@ fn deep_and_network_cli_validate_before_reading_credentials() {
             .contains(r#""remote_mutation":false"#));
     }
 }
+
+#[test]
+fn report_creates_new_file_without_overwriting(){
+    let root=std::env::temp_dir().join(format!("repotidy-report-{}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path=root.join("report.html");
+    let exe=env!("CARGO_BIN_EXE_repotidy");
+    let run=||Command::new(exe).args(["report","--demo","--output"]).arg(&path).output().unwrap();
+    assert_eq!(run().status.code(),Some(2));
+    let original=std::fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&original).contains("Synthetic demonstration"));
+    assert_eq!(run().status.code(),Some(5));
+    assert_eq!(std::fs::read(&path).unwrap(),original);
+    std::fs::remove_dir_all(root).unwrap();
+}

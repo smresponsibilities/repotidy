@@ -16,6 +16,7 @@ pub mod obligations;
 pub mod pull_evidence;
 pub mod pulls;
 pub mod retention;
+pub mod report;
 pub mod snapshots;
 pub mod winget;
 

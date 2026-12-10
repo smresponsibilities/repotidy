@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -54,6 +54,12 @@ fn main() -> ExitCode {
             if !path.is_empty() =>
         {
             history(Path::new(path), actor, selection)
+        }
+        ["report","--demo","--output",path] if !path.is_empty()=>{
+            write_report(Path::new(path),&repotidy_core::report::demo(),true)
+        }
+        ["report","--db",db,"--actor",actor,"--selection",selection,"--output",path] if !db.is_empty() && !path.is_empty()=>{
+            historical_report(Path::new(db),actor,selection,Path::new(path))
         }
         ["demo"] | ["demo", "--json"] => {
             let eligible = review_eligible(&[Evidence::Pass, Evidence::Unknown]);
@@ -228,4 +234,33 @@ fn history(path: &Path, actor: &str, selection: &str) -> Outcome {
             Outcome::Operational
         }
     }
+}
+
+fn historical_report(db:&Path,actor:&str,selection:&str,output:&Path)->Outcome{
+    let Some(actor)=actor.parse::<u64>().ok().and_then(|id|RepoId::new("github.com",id)) else {return Outcome::Invalid;};
+    let Ok(selection)=selection.parse::<u64>() else {return Outcome::Invalid;};
+    if selection==0{return Outcome::Invalid;}
+    let scope=Scope{actor,selection};
+    match SnapshotStore::open_read_only(db).and_then(|store|store.latest(&scope)){
+        Ok(Some(snapshot))=>write_report(output,&snapshot,false),
+        Ok(None)=>Outcome::Partial,
+        Err(_)=>Outcome::Operational,
+    }
+}
+fn write_report(path:&Path,snapshot:&Snapshot,synthetic:bool)->Outcome{
+    use std::io::Write;
+    let mut options=std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result=options.open(path).and_then(|mut file|{
+        file.write_all(repotidy_core::report::render(snapshot,synthetic).as_bytes())?;
+        file.sync_all()
+    });
+    if result.is_err(){eprintln!("Cannot create new report; existing files are not overwritten.");return Outcome::Operational;}
+    println!("Offline report created; historical or synthetic evidence only.");
+    Outcome::Partial
 }

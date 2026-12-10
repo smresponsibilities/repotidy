@@ -187,3 +187,7 @@ Linux CI 48554986436 passed 99 distinct tests and strict Clippy. Linux CI 485553
 ## Native credential feasibility: Linux passed
 
 Run 48555716620 at 369cbd1 completed successfully. Actual logs show 130 packages resolved to Rust 1.90 compatible versions, keyring 4.2.0 compiled, five separate fixture process step markers and RT_NATIVE_CREDENTIAL_ROUNDTRIP_OK. Artifact 16410647052 includes lock, metadata, build/native logs. This establishes disposable real Secret Service persistence and account separation, not app integration. Capture exact candidate lock and review 130-package graph before adoption; native Windows/macOS isolated tests pending. Root dependency security 48555331047 does NOT cover this separate workspace. Native app regression 48555878164 pending. No live credentials used.
+
+## Offline browser-readable product report
+
+User requested browser testing comparable to other products. RepoTidy is currently a CLI, so added an actual offline HTML report command for synthetic and historical inventory; no fake desktop screenshot. Escaped untrusted content, restrictive CSP, no scripts/network or remote mutation, historical/partial authority banner, create-new output with private Unix mode. Browser CI will execute the release binary to generate and inspect the report. Two tests authored. No live dashboard or browser credential access.

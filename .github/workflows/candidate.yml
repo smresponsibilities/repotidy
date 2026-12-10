@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: SQLite guard and credential boundary
+# Batch: offline browser report
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
