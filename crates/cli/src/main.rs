@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use repotidy_core::credentials::SessionToken;
+use repotidy_core::credentials::{CredentialSlot,NativeStore,SessionToken};
 use repotidy_core::github::Github;
 use repotidy_core::inventory::{failed_scan_json, scan, valid_path, Failure, RepoId, Scope};
 use repotidy_core::snapshots::{Snapshot, SnapshotStore};
@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. No credential storage or remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID --json\n       repotidy pulls --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -24,18 +24,21 @@ fn main() -> ExitCode {
             Outcome::Complete
         }
         ["doctor"] => {
-            println!("Read-only foundation: Native credential store not implemented; explicit snapshot storage is opt-in.");
+            println!("Read-only foundation: explicit native credential selection supported; store availability not probed; snapshot storage is opt-in.");
             Outcome::Partial
         }
         ["doctor", "--json"] => {
             println!(
-                r#"{{"schema_version":1,"scope":"local-build","completeness":"partial","os":"{}","arch":"{}","remote_mutation":false,"warnings":["Native credential store not implemented"]}}"#,
+                r#"{{"schema_version":1,"scope":"local-build","completeness":"partial","os":"{}","arch":"{}","remote_mutation":false,"warnings":["Native credential availability not probed"]}}"#,
                 std::env::consts::OS,
                 std::env::consts::ARCH
             );
             Outcome::Partial
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),
+        ["credential-save","--actor",actor,"--selection",selection,"--token-stdin"]=>save_credential(actor,selection),
+        ["credential-remove","--actor",actor,"--selection",selection]=>remove_credential(actor,selection),
+        ["scan","--credential",actor,selection,"--json"]=>stored_scan(actor,selection),
         ["pulls", "--token-stdin", "--json"] => pull_session(),
         ["inspect", path, id, "--token-stdin", "--json"] => dependency_session(path, id, None),
         ["network", path, id, members, "--token-stdin", "--json"] => {
@@ -147,10 +150,14 @@ fn manifest_session(package: &str, version: &str) -> Outcome {
 }
 
 fn scan_session(snapshot_db: Option<&Path>) -> Outcome {
-    let mut provider = match connect_session() {
+    let provider = match connect_session() {
         Ok(provider) => provider,
         Err(outcome) => return outcome,
     };
+    scan_provider(provider,snapshot_db)
+}
+
+fn scan_provider(mut provider:Github,snapshot_db:Option<&Path>)->Outcome{
     let scope = provider.scope();
     let result = scan(&mut provider, scope, 100);
     let mut output = result.json();
@@ -278,4 +285,39 @@ fn write_report(path: &Path, snapshot: &Snapshot, synthetic: bool) -> Outcome {
     }
     println!("Offline report created; historical or synthetic evidence only.");
     Outcome::Partial
+}
+
+fn slot(actor:&str,selection:&str)->Option<CredentialSlot>{
+    CredentialSlot::new(RepoId::new("github.com",actor.parse().ok()?)?,selection.parse().ok()?)
+}
+fn save_credential(actor:&str,selection:&str)->Outcome{
+    let Some(slot)=slot(actor,selection) else{return Outcome::Invalid;};
+    let stdin=std::io::stdin();
+    if std::env::var_os("GITHUB_ACTIONS").is_some() || stdin.is_terminal(){return Outcome::Blocked;}
+    let Ok(token)=SessionToken::from_reader(stdin.lock()) else{return Outcome::Blocked;};
+    let Ok(provider)=Github::connect_token(&token) else{return Outcome::Blocked;};
+    if &provider.scope().actor!=slot.actor(){return Outcome::Blocked;}
+    match NativeStore::open().and_then(|store|store.save_new(&slot,&token)){
+        Ok(())=>{println!("Stored credential in explicitly selected native account slot.");Outcome::Complete},
+        Err(_)=>{eprintln!("Native store unavailable or slot already exists; no fallback.");Outcome::Blocked},
+    }
+}
+fn remove_credential(actor:&str,selection:&str)->Outcome{
+    let Some(slot)=slot(actor,selection) else{return Outcome::Invalid;};
+    if std::env::var_os("GITHUB_ACTIONS").is_some(){return Outcome::Blocked;}
+    match NativeStore::open().and_then(|store|store.remove(&slot)){
+        Ok(())=>{println!("Removed selected native credential.");Outcome::Complete},
+        Err(_)=>{eprintln!("Selected native credential could not be removed.");Outcome::Blocked},
+    }
+}
+fn stored_scan(actor:&str,selection:&str)->Outcome{
+    let Some(slot)=slot(actor,selection) else{return Outcome::Invalid;};
+    if std::env::var_os("GITHUB_ACTIONS").is_some(){return Outcome::Blocked;}
+    match NativeStore::open(){
+        Ok(store)=>match Github::connect_from(&store,&slot){
+            Ok(provider)=>scan_provider(provider,None),
+            Err(_)=>Outcome::Blocked,
+        },
+        Err(_)=>Outcome::Blocked,
+    }
 }

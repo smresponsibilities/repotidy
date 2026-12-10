@@ -6,6 +6,8 @@ import subprocess
 import sys
 
 paths = [] if "--source-only" in sys.argv else ["Cargo.lock", "ci/spike/Cargo.lock"]
+if "--root-lock" in sys.argv:
+    paths.append("Cargo.lock")
 paths += [p for p in subprocess.check_output(["git", "diff", "--name-only"], text=True).splitlines()
           if p.startswith("crates/") and p.endswith(".rs")]
 for name in sorted(set(paths)):
