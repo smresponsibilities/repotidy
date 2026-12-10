@@ -27,3 +27,7 @@ Read [DEPENDENCY_AND_OFFLINE_RESEARCH.md](DEPENDENCY_AND_OFFLINE_RESEARCH.md). A
 ## Eighth pass: executable delivery roadmap
 
 [DELIVERY_EPICS.md](DELIVERY_EPICS.md) is the current issue tracker map: 12 real open epics #2–#13 cover all 18 RT work packages, including read-only alpha, market pilot, native CI, safety/recovery and optional mutation. Start #2 with isolated Rust workspace/native CI; no production credentials. Then #3, #4, parallel #5/#6, #7 alpha and #13 read-only distribution subset. No code or CI implemented in this pass. Competitor and native proof gaps remain; no issue closure or publishing without evidence/authorization.
+
+## Engineering batch — native CI established
+
+See [ENGINEERING_STATUS.md](ENGINEERING_STATUS.md) for exact code commits and run evidence. Foundation passed on all four native targets; inventory domain and Git fixture tests now exist. Continue existing PR #1 and branch, no merge. All builds/tests/experiments must execute in GitHub Actions, never on the owner’s computer. Next: inspect native run 48532206490 and isolated dependency run 48531978394. Pin the CI-generated candidate lock after inspecting artifact, then implement actual typed authenticated GET-only transport, scope-bound cache and SQLite persistence. Keep dependencies and competing implementations separate until measured. No public release, issue closure or remote mutation.
