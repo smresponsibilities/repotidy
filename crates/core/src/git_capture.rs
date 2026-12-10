@@ -14,8 +14,63 @@ pub enum CaptureError {
     Io,
     Timeout,
     Oversized,
-    GitFailed,
+    GitFailed(GitStep, Option<i32>),
     Incomplete,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GitStep {
+    Refs,
+    HeadRef,
+    Revision,
+    BundleCreate,
+    BundleVerify,
+    Clone,
+    Fsck,
+    Other,
+}
+
+fn git_step(args: &[&str]) -> GitStep {
+    match args {
+        ["for-each-ref", ..] => GitStep::Refs,
+        ["symbolic-ref", ..] => GitStep::HeadRef,
+        ["rev-parse", ..] => GitStep::Revision,
+        ["bundle", "create", ..] => GitStep::BundleCreate,
+        ["bundle", "verify", ..] => GitStep::BundleVerify,
+        ["clone", ..] => GitStep::Clone,
+        ["fsck", ..] => GitStep::Fsck,
+        _ => GitStep::Other,
+    }
+}
+
+/// Keep canonical paths for native filesystem checks. At the Git boundary
+/// Windows accepts ordinary drive paths; reject UNC/device/ambiguous paths
+/// rather than silently changing their meaning.
+fn git_path(path: &Path) -> Result<String, CaptureError> {
+    let value = path.to_str().ok_or(CaptureError::InvalidSelection)?;
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if !matches!(
+            path.components().next(),
+            Some(Component::Prefix(p))
+                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        ) || !path.is_absolute()
+        {
+            return Err(CaptureError::InvalidSelection);
+        }
+        let value = value.strip_prefix(r"\\?\").unwrap_or(value);
+        if value.encode_utf16().count() >= 260
+            || value
+                .split(['\\', '/'])
+                .any(|part| part.ends_with(['.', ' ']))
+        {
+            return Err(CaptureError::InvalidSelection);
+        }
+        Ok(value.to_owned())
+    }
+    #[cfg(not(windows))]
+    Ok(value.to_owned())
 }
 
 fn ordinary(path: &Path, dir: bool) -> bool {
@@ -74,13 +129,13 @@ impl Runner {
                 command.env(key, value);
             }
         }
+        let git_parent = self.git.parent().ok_or(CaptureError::InvalidSelection)?;
+        let config = git_path(&self.scratch.join("empty-config"))?;
+        let hooks = git_path(&self.scratch.join("hooks"))?;
         command
-            .env(
-                "PATH",
-                self.git.parent().ok_or(CaptureError::InvalidSelection)?,
-            )
+            .env("PATH", git_path(git_parent)?)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", self.scratch.join("empty-config"))
+            .env("GIT_CONFIG_GLOBAL", config)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_NO_LAZY_FETCH", "1")
@@ -101,10 +156,7 @@ impl Runner {
                 "gc.auto=0",
             ])
             .arg("-c")
-            .arg(format!(
-                "core.hooksPath={}",
-                self.scratch.join("hooks").display()
-            ))
+            .arg(format!("core.hooksPath={hooks}"))
             .args(args);
         let mut child = command.spawn().map_err(|_| CaptureError::Io)?;
         loop {
@@ -129,7 +181,7 @@ impl Runner {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     if !status.success() {
-                        return Err(CaptureError::GitFailed);
+                        return Err(CaptureError::GitFailed(git_step(args), status.code()));
                     }
                     if oversize().map_err(|_| CaptureError::Io)? {
                         return Err(CaptureError::Oversized);
@@ -264,19 +316,19 @@ pub fn capture_trusted_bundle(
         return Err(CaptureError::Incomplete);
     }
     let bundle = dest.join("repository.bundle");
-    let bundle_arg = bundle.to_str().ok_or(CaptureError::InvalidSelection)?;
+    let bundle_arg = git_path(&bundle)?;
     runner.run(
         &source,
-        &["bundle", "create", bundle_arg, "--all"],
+        &["bundle", "create", &bundle_arg, "--all"],
         Some(&bundle),
     )?;
-    runner.run(&source, &["bundle", "verify", bundle_arg], None)?;
+    runner.run(&source, &["bundle", "verify", &bundle_arg], None)?;
     let digest = hash_artifact(&bundle, max_bundle).map_err(|_| CaptureError::Incomplete)?;
     let restore = scratch.path().join("restored.git");
-    let restore_arg = restore.to_str().ok_or(CaptureError::InvalidSelection)?;
+    let restore_arg = git_path(&restore)?;
     runner.run(
         scratch.path(),
-        &["clone", "--mirror", "--no-local", bundle_arg, restore_arg],
+        &["clone", "--mirror", "--no-local", &bundle_arg, &restore_arg],
         None,
     )?;
     runner.run(&restore, &["fsck", "--full"], None)?;
@@ -410,14 +462,14 @@ pub fn rehearse_trusted_bundle(
         max_bundle,
     };
     let restore = scratch.path().join("restored.git");
-    let bundle_arg = bundle.to_str().ok_or(CaptureError::InvalidSelection)?;
-    let restore_arg = restore.to_str().ok_or(CaptureError::InvalidSelection)?;
+    let bundle_arg = git_path(&bundle)?;
+    let restore_arg = git_path(&restore)?;
     runner.run(
         scratch.path(),
-        &["clone", "--mirror", "--no-local", bundle_arg, restore_arg],
+        &["clone", "--mirror", "--no-local", &bundle_arg, &restore_arg],
         None,
     )?;
-    runner.run(&restore, &["bundle", "verify", bundle_arg], None)?;
+    runner.run(&restore, &["bundle", "verify", &bundle_arg], None)?;
     runner.run(&restore, &["fsck", "--full"], None)?;
     let refs = runner.refs(&restore)?;
     let head_ref = runner.run(&restore, &["symbolic-ref", "-q", "HEAD"], None)?;
@@ -434,4 +486,20 @@ pub fn rehearse_trusted_bundle(
         .and_then(|()| manifest.verify_file(&bundle, max_bundle))
         .map_err(|_| CaptureError::Incomplete)?;
     Ok(manifest.evidence)
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn git_boundary_refuses_device_and_ambiguous_paths() {
+        assert_eq!(
+            git_path(Path::new(r"\\?\C:\fixture\bundle")).unwrap(),
+            r"C:\fixture\bundle"
+        );
+        assert!(git_path(Path::new(r"\\?\UNC\server\share\bundle")).is_err());
+        assert!(git_path(Path::new(r"\\?\C:\fixture.\bundle")).is_err());
+        assert!(git_path(Path::new(r"C:relative")).is_err());
+    }
 }

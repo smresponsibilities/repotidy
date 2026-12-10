@@ -86,3 +86,7 @@ Added bounded in-memory AES-256-GCM using existing pinned ring 0.17.14 and zeroi
 ## Aggregate backup coverage declaration candidate
 
 Eight mandatory components in canonical order: Git objects, working tree, Git local state, LFS, ledger, release assets, forge metadata and wiki. Each is explicitly declared with artifact size/digest or missing with typed reason. Reject omissions, duplicates, reorderings, malformed digest, unknown fields/versions and snapshot mismatch. Bounded parser expects already authenticated bytes; no restore authorization or full-backup boolean. Caller still must measure actual artifacts, authenticate the manifest and independently rehearse restoration. No persisted aggregate transaction or working-tree capture yet. CI pending.
+
+## Windows capture diagnostic and compatibility candidate
+
+SQLite candidate 48567317608 passed 110 tests including doctest and strict Clippy. Native Windows 48567119266 passed lint then failed two trusted capture fixtures with generic GitFailed; exact subprocess unknown. Git-for-Windows extended canonical path incompatibility is a documented hypothesis (https://github.com/block/buzz/issues/3707). Keep canonical filesystem checks but convert ordinary local drive paths at Git argument/env boundary; reject UNC/device, ambiguous trailing space/dot and long paths rather than changing meaning. Added fixed operation enum/exit code without stderr or private path logging, and Windows-only path conversion fixture. CI needed to confirm actual cause; no success claim. No broader Windows ACL/race guarantee.

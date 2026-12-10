@@ -237,3 +237,7 @@ Unified full run 48563238681 at 8fc8587: browser 12/12 passed (artifact 16414700
 ## Persisted restoration regression
 
 Candidate 48566362075 passed 108 tests including doc tests and strict Clippy after formatting. Full 48566362171 native preflight failed on one rustfmt change; previous full 48565525918 Windows native failed unused_mut on Unix-only DirBuilder mutation. Applied exact formatting and platform-specific directory creation without suppressions. Windows ACL and complete native regression still outstanding. Linux candidate success does not certify Windows/macOS.
+
+## Windows capture diagnostic and compatibility candidate
+
+SQLite candidate 48567317608 passed 110 tests including doctest and strict Clippy. Native Windows 48567119266 passed lint then failed two trusted capture fixtures with generic GitFailed; exact subprocess unknown. Git-for-Windows extended canonical path incompatibility is a documented hypothesis (https://github.com/block/buzz/issues/3707). Keep canonical filesystem checks but convert ordinary local drive paths at Git argument/env boundary; reject UNC/device, ambiguous trailing space/dot and long paths rather than changing meaning. Added fixed operation enum/exit code without stderr or private path logging, and Windows-only path conversion fixture. CI needed to confirm actual cause; no success claim. No broader Windows ACL/race guarantee.
