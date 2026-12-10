@@ -9,6 +9,7 @@ pub mod ledger;
 pub mod obligations;
 pub mod pulls;
 pub mod snapshots;
+pub mod winget;
 
 /// Evidence for an applicable safety condition.
 ///

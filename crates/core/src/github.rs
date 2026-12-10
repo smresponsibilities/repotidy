@@ -517,6 +517,43 @@ mod tests {
         assert_eq!(m.handle.join().unwrap().len(),3);
     }
 
+
+    fn winget_ref() -> (u16,String,String) {
+        (200,String::new(),serde_json::json!({"ref":"refs/heads/master","object":{"type":"commit","sha":"a".repeat(40)}}).to_string())
+    }
+    fn winget_entries(names:&[&str]) -> (u16,String,String) {
+        (200,String::new(),serde_json::to_string(&names.iter().map(|name|serde_json::json!({
+            "name":name,"path":format!("manifests/m/Microsoft/WindowsTerminal/1.2.3/{name}"),
+            "type":"file","sha":"b".repeat(40)
+        })).collect::<Vec<_>>()).unwrap())
+    }
+
+    #[test]
+    fn winget_manifest_is_pinned_to_commit_and_not_publication() {
+        let m=mock(vec![actor(),winget_ref(),winget_entries(&["Microsoft.WindowsTerminal.yaml","Microsoft.WindowsTerminal.installer.yaml","Microsoft.WindowsTerminal.locale.en-US.yaml"])]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.winget_manifest("Microsoft.WindowsTerminal","1.2.3").unwrap();
+        assert!(result.has_version_file && result.has_installer_file);
+        assert!(!result.publication_verified && !result.installation_verified);
+        assert_eq!(result.files.len(),3);
+        let trace=m.handle.join().unwrap();
+        assert_eq!(trace[1],"GET /repos/microsoft/winget-pkgs/git/ref/heads/master HTTP/1.1");
+        assert!(trace[2].contains(&format!("?ref={}","a".repeat(40))));
+    }
+
+    #[test]
+    fn winget_missing_version_and_duplicate_names_fail_closed() {
+        let m=mock(vec![actor(),winget_ref(),(404,String::new(),String::new())]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        assert_eq!(client.winget_manifest("Microsoft.WindowsTerminal","1.2.3"),Err(Failure::NotFound));
+        assert_eq!(m.handle.join().unwrap().len(),3);
+
+        let m=mock(vec![actor(),winget_ref(),winget_entries(&["Microsoft.WindowsTerminal.yaml","microsoft.windowsterminal.yaml"])]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        assert_eq!(client.winget_manifest("Microsoft.WindowsTerminal","1.2.3"),Err(Failure::DuplicateIdentity));
+        assert_eq!(m.handle.join().unwrap().len(),3);
+    }
+
     fn actor() -> (u16, String, String) {
         (200, String::new(), r#"{"id":9}"#.into())
     }

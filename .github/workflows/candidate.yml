@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: backup, history CLI and external PR discovery
+# Batch: backup, history, external PR discovery and WinGet provenance
 on:
   push:
     branches: [docs/lifecycle-research-20261210]
