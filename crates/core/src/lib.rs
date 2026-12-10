@@ -4,6 +4,7 @@
 
 pub mod attention;
 pub mod backup;
+mod db_guard;
 pub mod deep_scan;
 pub mod discovery;
 pub mod git_evidence;

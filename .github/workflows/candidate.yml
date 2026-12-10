@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: session budget, dependency CLI and cooldown hints
+# Batch: SQLite schema and path hardening
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

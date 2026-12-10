@@ -1,8 +1,8 @@
 //! Persistent upstream knowledge independent of fork lifetime. No credential fields.
 
 use crate::inventory::RepoId;
+use crate::db_guard;
 use rusqlite::backup::{Backup, StepResult};
-use rusqlite::OpenFlags;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::fs::OpenOptions;
 use std::path::Path;
@@ -11,6 +11,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LedgerError {
     Database,
+    UnsafePath,
     FutureSchema,
     UnknownSchema,
     MigrationRequired,
@@ -27,6 +28,9 @@ impl From<rusqlite::Error> for LedgerError {
     }
 }
 
+impl From<db_guard::PathError> for LedgerError{
+    fn from(_:db_guard::PathError)->Self{Self::UnsafePath}
+}
 type Result<T> = std::result::Result<T, LedgerError>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,26 +107,20 @@ fn schema(conn: &Connection) -> Result<(i64, i64)> {
 
 // Compare the exact known legacy schema to a canonical fresh database;
 // unknown tables, triggers, indexes or modified column constraints are refused.
-fn schema_objects(conn: &Connection) -> Result<Vec<(String, String, String)>> {
-    let mut stmt = conn.prepare("SELECT type,name,coalesce(sql,'') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
 fn validate_legacy(conn: &Connection) -> Result<()> {
     if schema(conn)? != (1, 0) {
         return Err(LedgerError::UnknownSchema);
     }
     let canonical = Connection::open_in_memory()?;
     canonical.execute_batch(LEGACY_SCHEMA)?;
-    if schema_objects(conn)? != schema_objects(&canonical)? {
+    if db_guard::schema_objects(conn)? != db_guard::schema_objects(&canonical)? {
         return Err(LedgerError::UnknownSchema);
     }
     integrity(conn)
 }
 
 fn open_existing(path: &Path) -> Result<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let conn = db_guard::open(path,true,false)?;
     conn.busy_timeout(Duration::from_secs(3))?;
     conn.pragma_update(None, "foreign_keys", true)?;
     Ok(conn)
@@ -168,12 +166,12 @@ fn backup_to(source: &Connection, path: &Path) -> Result<()> {
     destination.pragma_update(None, "synchronous", "FULL")?;
     integrity(&destination)?;
     if schema(source)? != schema(&destination)?
-        || schema_objects(source)? != schema_objects(&destination)?
+        || db_guard::schema_objects(source)? != db_guard::schema_objects(&destination)?
     {
         return Err(LedgerError::Integrity);
     }
     drop(destination);
-    let reopened = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let reopened = db_guard::open(path,false,false)?;
     integrity(&reopened)?;
     if schema(source)? != schema(&reopened)? {
         return Err(LedgerError::Integrity);
@@ -189,7 +187,7 @@ impl Ledger {
     /// Open an explicitly selected local database; callers own filesystem privacy.
     /// No default path or automatic import/overwrite.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::initialize(Connection::open(path)?)
+        Self::initialize(db_guard::open(path,true,true)?)
     }
 
     /// Explicit v1 migration. Hold a writer reservation while a second connection
@@ -199,7 +197,7 @@ impl Ledger {
         let mut conn = open_existing(path)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_legacy(&tx)?;
-        let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let reader = db_guard::open(path,false,false)?;
         reader.busy_timeout(Duration::from_secs(3))?;
         validate_legacy(&reader)?;
         backup_to(&reader, backup)?;
@@ -223,7 +221,7 @@ impl Ledger {
 
     fn initialize(mut conn: Connection) -> Result<Self> {
         conn.busy_timeout(Duration::from_secs(3))?;
-        conn.pragma_update(None, "foreign_keys", true)?;
+        db_guard::configure(&conn)?;
         let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
         if fk != 1 {
             return Err(LedgerError::Database);
@@ -245,10 +243,16 @@ impl Ledger {
                 tx.execute_batch(UPGRADE_SCHEMA)?;
             }
             (1, 0) => return Err(LedgerError::MigrationRequired),
-            (2, 1381256276) => {}
+            (2, 1381256276) => {
+                let canonical=Connection::open_in_memory()?;
+                canonical.execute_batch(LEGACY_SCHEMA)?;
+                canonical.execute_batch(UPGRADE_SCHEMA)?;
+                if db_guard::schema_objects(&tx)?!=db_guard::schema_objects(&canonical)? {return Err(LedgerError::UnknownSchema);}
+            }
             (3.., 1381256276) | (3.., 0) => return Err(LedgerError::FutureSchema),
             _ => return Err(LedgerError::UnknownSchema),
         }
+        integrity(&tx)?;
         tx.commit()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
@@ -614,7 +618,7 @@ mod tests {
         );
         db.record_contribution(&id(1), 1, &id(100), Some(&id(2)))
             .unwrap();
-        let old = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let old = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         validate_legacy(&old).unwrap();
         let body: String = old
             .query_row("SELECT body FROM recipe", [], |r| r.get(0))
@@ -670,6 +674,15 @@ mod tests {
         let copy = Ledger::open(&backup).unwrap();
         assert_eq!(copy.contribution_event_count(&id(1), 1).unwrap(), 1);
         assert_eq!(db.backup(&backup), Err(LedgerError::BackupExists));
+    }
+
+    #[test]
+    fn v2_matching_app_id_does_not_admit_unknown_trigger_or_schema() {
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch(LEGACY_SCHEMA).unwrap();
+        conn.execute_batch(UPGRADE_SCHEMA).unwrap();
+        conn.execute_batch("CREATE TRIGGER unexpected AFTER INSERT ON upstream BEGIN DELETE FROM recipe; END").unwrap();
+        assert!(matches!(Ledger::initialize(conn),Err(LedgerError::UnknownSchema)));
     }
 
     #[test]

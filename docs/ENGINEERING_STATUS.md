@@ -167,3 +167,7 @@ Disabled reqwest 0.13.5 default protocol-NACK retries with explicit never policy
 ## Verified transport candidate
 
 Candidate 48554040640 passed strict Clippy and 95 distinct Linux tests, zero failed/ignored. Exact formatted files recovered from CI export. Prior native run 48553184059 at 8404d4f passed Linux and Windows; macOS Intel running and ARM64 queued. New exact native regression required. No live account scans or mutations.
+
+## SQLite schema and explicit-path hardening (#4)
+
+Shared DB guard rejects linked/reparse-point database and journal sidecars, Unix hard links, opens SQLite with NOFOLLOW, reserves new Unix files mode 0600 without overwriting, disables trusted_schema, and validates exact known schema objects for v2 ledger and v1 snapshot read/write opens. Ledger integrity and snapshot quick-check performed before use. Canonicalizes explicitly selected parent; caller must still control parent, Windows ACL/Unix ownership checks and race-free sidecar handling not established. Existing broad-mode files not silently chmodded. Four new test functions (one Unix-only). Candidate pending. References https://sqlite.org/pragma.html and https://docs.rs/rusqlite/latest/rusqlite/struct.OpenFlags.html .

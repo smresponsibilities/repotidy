@@ -1,6 +1,7 @@
 //! Historical inventory snapshots, separate from live credential authorization.
 //! Never infer deletion from missing rows or use persisted scope as live authority.
 
+use crate::db_guard;
 use crate::inventory::{valid_path, Failure, Inventory, RepoId, Repository, Scope};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreError {
     Database,
+    UnsafePath,
     Invalid,
     UnknownSchema,
     FutureSchema,
@@ -19,6 +21,9 @@ impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Database
     }
+}
+impl From<db_guard::PathError> for StoreError{
+    fn from(_:db_guard::PathError)->Self{Self::UnsafePath}
 }
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -80,6 +85,24 @@ impl Snapshot {
     }
 }
 
+const SCHEMA:&str="
+                    CREATE TABLE snapshot (
+                        host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
+                        observed_at INTEGER NOT NULL, payload TEXT NOT NULL,
+                        PRIMARY KEY(host, actor, selection, observed_at)
+                    );
+                    PRAGMA application_id=1381255507;
+                    PRAGMA user_version=1;
+                ";
+fn validate_schema(conn:&Connection)->Result<()>{
+    let canonical=Connection::open_in_memory()?;
+    canonical.execute_batch(SCHEMA)?;
+    if db_guard::schema_objects(conn)?!=db_guard::schema_objects(&canonical)? {return Err(StoreError::UnknownSchema);}
+    let check:String=conn.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
+    if check!="ok"{return Err(StoreError::Invalid);}
+    Ok(())
+}
+
 pub struct SnapshotStore {
     conn: Connection,
 }
@@ -87,17 +110,17 @@ pub struct SnapshotStore {
 impl SnapshotStore {
     /// Explicit local file only. The caller is responsible for private storage.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::initialize(Connection::open(path)?)
+        Self::initialize(db_guard::open(path,true,true)?)
     }
 
     /// Existing database only. No migration, initialization or write permission.
     pub fn open_read_only(path: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let conn = db_guard::open(path,false,false)?;
         conn.busy_timeout(Duration::from_secs(3))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         match (version, app) {
-            (1, 1381255507) => Ok(Self { conn }),
+            (1, 1381255507) => {validate_schema(&conn)?;Ok(Self{conn})},
             (2.., 1381255507) => Err(StoreError::FutureSchema),
             _ => Err(StoreError::UnknownSchema),
         }
@@ -109,7 +132,7 @@ impl SnapshotStore {
 
     fn initialize(mut conn: Connection) -> Result<Self> {
         conn.busy_timeout(Duration::from_secs(3))?;
-        conn.pragma_update(None, "foreign_keys", true)?;
+        db_guard::configure(&conn)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
@@ -123,19 +146,8 @@ impl SnapshotStore {
                 if objects != 0 {
                     return Err(StoreError::UnknownSchema);
                 }
-                tx.execute_batch(
-                    "
-                    CREATE TABLE snapshot (
-                        host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
-                        observed_at INTEGER NOT NULL, payload TEXT NOT NULL,
-                        PRIMARY KEY(host, actor, selection, observed_at)
-                    );
-                    PRAGMA application_id=1381255507;
-                    PRAGMA user_version=1;
-                ",
-                )?;
-            }
-            (1, 1381255507) => {}
+                tx.execute_batch(SCHEMA)?;            }
+            (1, 1381255507) => {validate_schema(&tx)?;}
             (2.., 1381255507) => return Err(StoreError::FutureSchema),
             _ => return Err(StoreError::UnknownSchema),
         }
@@ -294,6 +306,17 @@ mod tests {
             store.latest(&snapshot.scope).unwrap().unwrap().observed_at,
             10
         );
+    }
+
+    #[test]
+    fn matching_snapshot_version_with_modified_schema_is_refused(){
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("state.db");
+        let db=SnapshotStore::open(&path).unwrap();
+        db.conn.execute_batch("CREATE TABLE unexpected(x INT)").unwrap();
+        drop(db);
+        assert!(matches!(SnapshotStore::open(&path),Err(StoreError::UnknownSchema)));
+        assert!(matches!(SnapshotStore::open_read_only(&path),Err(StoreError::UnknownSchema)));
     }
 
     #[test]
