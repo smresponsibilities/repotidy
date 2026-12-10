@@ -71,7 +71,11 @@ impl RecoveredKeys {
             return Err(StreamError::Invalid);
         }
         let mut possible = vec![context(snapshot, "manifest")];
-        possible.extend(COMPONENTS.iter().map(|component| context(snapshot, slot(*component).0)));
+        possible.extend(
+            COMPONENTS
+                .iter()
+                .map(|component| context(snapshot, slot(*component).0)),
+        );
         let mut next = 0;
         for (index, row) in records[1..].chunks_exact(64).enumerate() {
             let offset = possible[next..]
@@ -144,12 +148,9 @@ mod tests {
         let package = export_keys(&manifest, load).unwrap();
         drop(keys);
         assert!(RecoveredKeys::open_package(&manifest, &package.ciphertext, &[0; 32]).is_err());
-        let recovered = RecoveredKeys::bootstrap(
-            &snapshot,
-            &package.ciphertext,
-            &package.recovery_key,
-        )
-        .unwrap();
+        let recovered =
+            RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &package.recovery_key)
+                .unwrap();
         assert_eq!(
             rehearse_selected(snapshot, &destination, root.path(), |id| recovered.load(id))
                 .unwrap(),

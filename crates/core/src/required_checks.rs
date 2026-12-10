@@ -207,9 +207,9 @@ fn collect_policy(
         }
     }
     if requirements.len() > 1000
-        || requirements.iter().any(|row| {
-            row.context.is_empty() || row.context.len() > 512 || row.app_id == Some(0)
-        })
+        || requirements
+            .iter()
+            .any(|row| row.context.is_empty() || row.context.len() > 512 || row.app_id == Some(0))
     {
         return Err(Failure::Malformed);
     }
@@ -238,7 +238,9 @@ impl crate::github::Github {
                 p.is_empty()
                     || p == "."
                     || p == ".."
-                    || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    || !p
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             })
         {
             return Err(Failure::InvalidPath);
@@ -280,7 +282,10 @@ mod policy_tests {
 
     #[test]
     fn inconsistent_classic_policy_fails_closed() {
-        let classic = serde_json::from_str(r#"{"required_status_checks":{"contexts":["native"],"checks":[]}}"#).unwrap();
+        let classic = serde_json::from_str(
+            r#"{"required_status_checks":{"contexts":["native"],"checks":[]}}"#,
+        )
+        .unwrap();
         assert!(collect_policy("main", classic, Vec::new()).is_err());
     }
 }

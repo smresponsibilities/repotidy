@@ -213,7 +213,8 @@ fn validate(manifest: &Manifest) -> Result<(), TreeError> {
             for row in &manifest.entries {
                 let parts: Vec<_> = row.path.split('/').collect();
                 let lower_hex = |s: &str| {
-                    s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    s.bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
                 };
                 if parts.len() > 3
                     || parts[0].len() != 2

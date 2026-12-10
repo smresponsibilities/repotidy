@@ -21,9 +21,11 @@ jobs:
     uses: ./.github/workflows/browser.yml
   credentials:
     uses: ./.github/workflows/credential-spike.yml
+  competitor:
+    uses: ./.github/workflows/competitor-backup.yml
   certification:
     if: always()
-    needs: [native, security, browser, credentials]
+    needs: [native, security, browser, credentials, competitor]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -31,6 +33,7 @@ jobs:
       SECURITY: ${{ needs.security.result }}
       BROWSER: ${{ needs.browser.result }}
       CREDENTIALS: ${{ needs.credentials.result }}
+      COMPETITOR: ${{ needs.competitor.result }}
     steps:
       - name: Reject skipped, cancelled or failed certification families
         run: |
@@ -38,8 +41,8 @@ jobs:
           mkdir -p certification
           python - <<'PY'
           import json, os, pathlib
-          results={name.lower():os.environ[name] for name in ("NATIVE","SECURITY","BROWSER","CREDENTIALS")}
-          report={"commit":os.environ["GITHUB_SHA"],"families":results,"passed":all(v=="success" for v in results.values()),"scope":"locked native builds/tests, unsigned installer fixtures, offline browser report, native credential fixtures, dependency security"}
+          results={name.lower():os.environ[name] for name in ("NATIVE","SECURITY","BROWSER","CREDENTIALS","COMPETITOR")}
+          report={"commit":os.environ["GITHUB_SHA"],"families":results,"passed":all(v=="success" for v in results.values()),"scope":"locked native builds/tests and per-module evidence, installed CLI journeys, unsigned installer fixtures, offline browser report, native credential fixtures, dependency security, pinned competitor fixture"}
           pathlib.Path("certification/result.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           assert report["passed"], "One or more required certification families did not succeed"

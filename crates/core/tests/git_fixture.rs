@@ -320,7 +320,9 @@ fn persisted_bundle_rehearsal_rejects_tampering_and_missing_refs() {
 fn encrypted_git_pair_rehearsal_requires_trusted_git() {
     use repotidy_core::backup_manifest::Component;
     use repotidy_core::backup_stream::StreamError;
-    use repotidy_core::backup_transaction::{capture_selected, rehearse_selected, rehearse_selected_with_git};
+    use repotidy_core::backup_transaction::{
+        capture_selected, rehearse_selected, rehearse_selected_with_git,
+    };
     use repotidy_core::git_capture::capture_trusted_bundle;
     use repotidy_core::local_archive::{pack_tree, TreeScope};
     use std::collections::BTreeMap;
@@ -337,18 +339,152 @@ fn encrypted_git_pair_rehearsal_requires_trusted_git() {
     let root = fs::canonicalize(&fixture.root).unwrap();
     let source = fs::canonicalize(&fixture.repo).unwrap();
     let captured = root.join("capture-pair");
-    capture_trusted_bundle(&git, &source, &captured, 64 * 1024 * 1024, Duration::from_secs(60)).unwrap();
+    capture_trusted_bundle(
+        &git,
+        &source,
+        &captured,
+        64 * 1024 * 1024,
+        Duration::from_secs(60),
+    )
+    .unwrap();
     let archive = pack_tree(&captured, &root, TreeScope::GitCapturePair).unwrap();
     let dest = root.join("encrypted");
     let snapshot = [8; 32];
     let mut keys = BTreeMap::new();
-    let manifest = capture_selected(snapshot, &dest, &[(Component::GitObjects, archive.path())], |id, key| {
+    let manifest = capture_selected(
+        snapshot,
+        &dest,
+        &[(Component::GitObjects, archive.path())],
+        |id, key| {
+            keys.insert(*id, Zeroizing::new(*key));
+            Ok(())
+        },
+    )
+    .unwrap();
+    drop(archive);
+    fs::rename(&source, root.join("offline-source")).unwrap();
+    let load = |id: &[u8; 32]| {
+        keys.get(id)
+            .map(|key| Zeroizing::new(**key))
+            .ok_or(StreamError::Recovery)
+    };
+    assert!(rehearse_selected(snapshot, &dest, &root, load).is_err());
+    assert_eq!(
+        rehearse_selected_with_git(snapshot, &dest, &root, &git, load).unwrap(),
+        manifest
+    );
+}
+
+
+/// Complete supported local backup journey using real Git, SQLite and archives.
+/// Release and forge inputs are explicitly synthetic bytes, not remote exports.
+#[test]
+fn e2e_encrypted_repository_lifecycle() {
+    use repotidy_core::backup::hash_artifact;
+    use repotidy_core::backup_manifest::Component;
+    use repotidy_core::backup_stream::StreamError;
+    use repotidy_core::backup_transaction::{capture_selected, rehearse_selected_with_git};
+    use repotidy_core::git_capture::capture_trusted_bundle;
+    use repotidy_core::inventory::RepoId;
+    use repotidy_core::ledger::{ContributionEvent, EventKind, Ledger};
+    use repotidy_core::local_archive::{pack_tree, TreeScope};
+    use repotidy_core::recovery_export::{export_keys, RecoveredKeys};
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "x=0\n");
+    fixture.git(&fixture.repo, &["tag", "-am", "fixture", "v1"]);
+    fixture.git(&fixture.repo, &["switch", "-qc", "feature"]);
+    fixture.commit("feature", "x=1\n");
+    fs::write(fixture.repo.join("code.txt"), "dirty").unwrap();
+    fs::write(fixture.repo.join("untracked"), "local only").unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let pair = root.join("pair");
+    capture_trusted_bundle(&git, &source, &pair, 64 * 1024 * 1024, Duration::from_secs(60)).unwrap();
+    let git_archive = pack_tree(&pair, &root, TreeScope::GitCapturePair).unwrap();
+    let working = pack_tree(&source, &root, TreeScope::WorkingTree).unwrap();
+    let git_dir = pack_tree(&source.join(".git"), &root, TreeScope::GitDirectory).unwrap();
+    let lfs = root.join("lfs");
+    let asset = root.join("asset");
+    fs::write(&asset, b"synthetic asset").unwrap();
+    let oid = hash_artifact(&asset, 1024).unwrap().sha256;
+    let lfs_dir = lfs.join(&oid[..2]).join(&oid[2..4]);
+    fs::create_dir_all(&lfs_dir).unwrap();
+    fs::copy(&asset, lfs_dir.join(&oid)).unwrap();
+    let lfs_archive = pack_tree(&lfs, &root, TreeScope::LfsObjects).unwrap();
+    let ledger_file = root.join("ledger.db");
+    let ledger_backup = root.join("ledger-backup.db");
+    let mut ledger = Ledger::open(&ledger_file).unwrap();
+    let upstream = RepoId::new("github.com", 1).unwrap();
+    let workspace = RepoId::new("github.com", 2).unwrap();
+    let project = RepoId::new("github.com", 3).unwrap();
+    ledger.observe_upstream(&upstream, "fixture/upstream").unwrap();
+    ledger.attach_workspace(&workspace, &upstream).unwrap();
+    ledger.record_contribution(&upstream, 7, &project, Some(&workspace)).unwrap();
+    ledger.record_event(&upstream, 7, &ContributionEvent {
+        event_id: "fixture-merged".into(), kind: EventKind::Merged, head: None, observed_at: 1,
+    }).unwrap();
+    ledger.retire_workspace(&workspace).unwrap();
+    ledger.backup(&ledger_backup).unwrap();
+    drop(ledger);
+    let forge = root.join("forge.json");
+    fs::write(&forge, br#"{"complete_backup":false,"scope":"synthetic"}"#).unwrap();
+    let selected = [
+        (Component::GitObjects, git_archive.path()),
+        (Component::WorkingTree, working.path()),
+        (Component::GitLocalState, git_dir.path()),
+        (Component::Lfs, lfs_archive.path()),
+        (Component::Ledger, ledger_backup.as_path()),
+        (Component::ReleaseAssets, asset.as_path()),
+        (Component::ForgeMetadata, forge.as_path()),
+        (Component::Wiki, git_archive.path()),
+    ];
+    let interrupted = root.join("interrupted");
+    let mut writes = 0;
+    assert!(capture_selected([11; 32], &interrupted, &selected, |_, _| {
+        writes += 1;
+        if writes == 3 { Err(StreamError::Recovery) } else { Ok(()) }
+    }).is_err());
+    assert!(!interrupted.join("manifest.sealed").exists());
+    let destination = root.join("complete");
+    let snapshot = [12; 32];
+    let mut keys = BTreeMap::new();
+    let manifest = capture_selected(snapshot, &destination, &selected, |id, key| {
         keys.insert(*id, Zeroizing::new(*key));
         Ok(())
     }).unwrap();
-    drop(archive);
-    fs::rename(&source, root.join("offline-source")).unwrap();
+    assert!(manifest.missing(&snapshot).unwrap().is_empty());
     let load = |id: &[u8; 32]| keys.get(id).map(|key| Zeroizing::new(**key)).ok_or(StreamError::Recovery);
-    assert!(rehearse_selected(snapshot, &dest, &root, load).is_err());
-    assert_eq!(rehearse_selected_with_git(snapshot, &dest, &root, &git, load).unwrap(), manifest);
+    let package = export_keys(&manifest, load).unwrap();
+    drop(keys);
+    drop(git_archive);
+    drop(working);
+    drop(git_dir);
+    drop(lfs_archive);
+    fs::rename(&source, root.join("offline-source")).unwrap();
+    fs::remove_file(ledger_backup).unwrap();
+    fs::remove_file(asset).unwrap();
+    fs::remove_file(forge).unwrap();
+    let recovered = RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &package.recovery_key).unwrap();
+    let load = |id: &[u8; 32]| recovered.load(id);
+    let verified = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
+    recovered.validate_manifest(&verified).unwrap();
+    assert_eq!(verified, manifest);
+    let prior = fs::read(destination.join("manifest.sealed")).unwrap();
+    assert!(capture_selected(snapshot, &destination, &[(Component::Ledger, ledger_file.as_path())], |_, _| Ok(())).is_err());
+    assert_eq!(fs::read(destination.join("manifest.sealed")).unwrap(), prior);
+    let tampered = destination.join("working-tree.sealed");
+    let mut bytes = fs::read(&tampered).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(tampered, bytes).unwrap();
+    assert!(rehearse_selected_with_git(snapshot, &destination, &root, &git, load).is_err());
 }

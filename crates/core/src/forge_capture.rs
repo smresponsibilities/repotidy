@@ -134,14 +134,17 @@ impl Github {
         seen.clear();
         let mut numbers = BTreeSet::new();
         for issue in &issues {
-            if issue.id == 0 || issue.number == 0 || !seen.insert(issue.id)
+            if issue.id == 0
+                || issue.number == 0
+                || !seen.insert(issue.id)
                 || !numbers.insert(issue.number)
             {
                 return Err(Failure::Malformed);
             }
         }
         let (after, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
-        if before.id != after.id || before.full_name != after.full_name
+        if before.id != after.id
+            || before.full_name != after.full_name
             || before.has_wiki != after.has_wiki
         {
             return Err(Failure::EvidenceChanged);
@@ -157,9 +160,14 @@ impl Github {
                 .map_or(0, |d| d.as_secs()),
             complete_backup: false,
             omitted: vec![
-                "release asset bytes", "wiki Git objects", "issue comments",
-                "PR reviews and threads", "permissions and settings", "secrets",
-                "actions artifacts", "original forge identities",
+                "release asset bytes",
+                "wiki Git objects",
+                "issue comments",
+                "PR reviews and threads",
+                "permissions and settings",
+                "secrets",
+                "actions artifacts",
+                "original forge identities",
             ],
         })
     }

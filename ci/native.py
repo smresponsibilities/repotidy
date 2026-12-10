@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from installed_e2e import installed_cli, require_coverage
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("CI only")
@@ -43,7 +44,8 @@ try:
         "project_license": "undecided", "advisory_database_checked": False
     }), encoding="utf-8")
     run("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
-    run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--nocapture"])
+    tests = run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--nocapture"])
+    require_coverage(tests, os.environ["EXPECTED_TARGET"], out)
     for attempt in range(3):
         run(f"git-fixture-stress-{attempt}", ["cargo", "test", "-p", "repotidy-core", "--test", "git_fixture", "--locked", "--", "--test-threads=8"])
     run("doc-tests", ["cargo", "test", "--workspace", "--doc", "--locked"])
@@ -77,6 +79,7 @@ try:
         if os.name != "nt":
             installed.chmod(0o755)
         assert digest(installed)==digest(binary)
+        installed_cli(installed, "zip", out)
         run("package-version", [installed, "--version"])
         run("package-doctor", [installed, "doctor", "--json"], 2)
         report=Path(root)/"report.html"
@@ -101,6 +104,7 @@ try:
             try:
                 run("deb-install",["sudo","dpkg","-i",deb])
                 assert digest("/usr/bin/repotidy")==digest(binary)
+                installed_cli("/usr/bin/repotidy", "deb", out)
                 run("deb-version",["/usr/bin/repotidy","--version"])
                 run("deb-doctor",["/usr/bin/repotidy","doctor","--json"],2)
             finally:
@@ -119,6 +123,7 @@ try:
             try:
                 run("pkg-install",["sudo","installer","-pkg",pkg,"-target","/"])
                 assert digest(installed)==digest(binary)
+                installed_cli(installed, "pkg", out)
                 run("pkg-version",[installed,"--version"])
                 run("pkg-doctor",[installed,"doctor","--json"],2)
                 run("pkg-receipt",["pkgutil","--pkg-info",receipt])
@@ -146,6 +151,7 @@ try:
             try:
                 run("msi-install",["msiexec.exe","/i",msi,"/qn","/norestart","/l*v",(out/"msi-install-verbose.log").resolve()])
                 assert digest(installed)==digest(binary)
+                installed_cli(installed, "msi", out)
                 run("msi-version",[installed,"--version"])
                 run("msi-doctor",[installed,"doctor","--json"],2)
             finally:

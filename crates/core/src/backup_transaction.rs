@@ -185,13 +185,16 @@ fn rehearse_impl(
                 let scope = match row.component {
                     Component::WorkingTree => Some(crate::local_archive::TreeScope::WorkingTree),
                     Component::GitLocalState => Some(crate::local_archive::TreeScope::GitDirectory),
-                    Component::GitObjects | Component::Wiki => Some(crate::local_archive::TreeScope::GitCapturePair),
+                    Component::GitObjects | Component::Wiki => {
+                        Some(crate::local_archive::TreeScope::GitCapturePair)
+                    }
                     Component::Lfs => Some(crate::local_archive::TreeScope::LfsObjects),
                     _ => None,
                 };
                 if let Some(scope) = scope {
-                    let tree = crate::local_archive::rehearse_tree(&restored, scratch.path(), scope)
-                        .map_err(|_| StreamError::Authentication)?;
+                    let tree =
+                        crate::local_archive::rehearse_tree(&restored, scratch.path(), scope)
+                            .map_err(|_| StreamError::Authentication)?;
                     if matches!(row.component, Component::GitObjects | Component::Wiki) {
                         let git = git.ok_or(StreamError::Invalid)?;
                         crate::git_capture::rehearse_trusted_bundle(
