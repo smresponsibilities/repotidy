@@ -325,7 +325,7 @@ pub fn evaluate(
     result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ManualInput {
     schema_version: u32,
@@ -336,8 +336,7 @@ struct ManualInput {
     observation: Observation,
 }
 
-/// Evaluate explicitly supplied local evidence, never verified provider facts.
-pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
+fn parse_manual(bytes: &[u8]) -> Option<ManualInput> {
     if bytes.len() > 1024 * 1024 {
         return None;
     }
@@ -353,14 +352,24 @@ pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
     {
         return None;
     }
+    Some(input)
+}
+
+/// Evaluate explicitly supplied local evidence, never verified provider facts.
+pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
+    let input = parse_manual(bytes)?;
+    Some(report_at(&input, input.observed_now))
+}
+
+fn report_at(input: &ManualInput, now: u64) -> serde_json::Value {
     let decision = evaluate(
         &input.mapping,
         &input.release,
         &input.observation,
-        input.observed_now,
+        now,
         input.max_age,
     );
-    Some(serde_json::json!({
+    serde_json::json!({
         "schema_version": 1,
         "scope": "manual_unverified_input",
         "completeness": "partial",
@@ -368,13 +377,15 @@ pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
         "channel": input.mapping.channel,
         "package": input.mapping.package,
         "version": input.release.version,
-        "as_of": input.observed_now,
+        "as_of": now,
+        "input_as_of": input.observed_now,
+        "architecture": input.mapping.arch,
         "decision": decision,
         "live_authority": false,
         "installation_verified": false,
         "submission_authorized": false,
         "remote_mutation": false
-    }))
+    })
 }
 
 pub fn demo_report() -> serde_json::Value {
@@ -446,6 +457,210 @@ pub fn demo_report() -> serde_json::Value {
         "submission_authorized": false,
         "remote_mutation": false
     })
+}
+
+/// Separate local release history. Imported evidence is never authenticated.
+const RELEASE_SCHEMA: &str = "
+CREATE TABLE release_observation (
+    host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
+    product TEXT NOT NULL, channel TEXT NOT NULL, package TEXT NOT NULL,
+    architecture TEXT NOT NULL, version TEXT NOT NULL,
+    as_of INTEGER NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(host,actor,selection,product,channel,package,architecture,version,as_of)
+);
+PRAGMA application_id=1381256277;
+PRAGMA user_version=1;";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReleaseStoreError {
+    Invalid,
+    Conflict,
+    Database,
+}
+
+impl From<rusqlite::Error> for ReleaseStoreError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Database
+    }
+}
+
+pub struct ReleaseStore {
+    conn: rusqlite::Connection,
+}
+
+fn validate_release_schema(conn: &rusqlite::Connection) -> Result<(), ReleaseStoreError> {
+    let canonical = rusqlite::Connection::open_in_memory()?;
+    canonical.execute_batch(RELEASE_SCHEMA)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+    if version != 1
+        || app != 1381256277
+        || crate::db_guard::schema_objects(conn)? != crate::db_guard::schema_objects(&canonical)?
+    {
+        return Err(ReleaseStoreError::Invalid);
+    }
+    Ok(())
+}
+
+fn wire_key<T: Serialize>(value: &T) -> Result<String, ReleaseStoreError> {
+    serde_json::to_string(value).map_err(|_| ReleaseStoreError::Invalid)
+}
+
+fn valid_scope(scope: &crate::inventory::Scope) -> bool {
+    scope.actor.host() == "github.com" && scope.selection != 0
+}
+
+impl ReleaseStore {
+    pub fn open(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
+        let mut conn = crate::db_guard::open(path, true, true)
+            .map_err(|_| ReleaseStoreError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if version == 0 && app == 0 && crate::db_guard::schema_objects(&tx)?.is_empty() {
+            tx.execute_batch(RELEASE_SCHEMA)?;
+        }
+        validate_release_schema(&tx)?;
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    pub fn open_read_only(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
+        let conn = crate::db_guard::open(path, false, false)
+            .map_err(|_| ReleaseStoreError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        validate_release_schema(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Exact observation identity, immutable history, idempotent retry.
+    pub fn record(
+        &mut self,
+        scope: &crate::inventory::Scope,
+        bytes: &[u8],
+    ) -> Result<(), ReleaseStoreError> {
+        use rusqlite::{params, OptionalExtension};
+        let input = parse_manual(bytes).ok_or(ReleaseStoreError::Invalid)?;
+        if !valid_scope(scope)
+            || input.mapping.product != input.release.product
+            || input.release.product.host() != scope.actor.host()
+            || input.mapping.package != input.observation.package
+            || input.mapping.channel != input.observation.channel
+            || input.mapping.arch != input.release.artifact.arch
+            || !input.release.artifact.valid()
+        {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let payload = wire_key(&input)?;
+        if payload.len() > 1024 * 1024 {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let actor = scope.actor.provider_id().to_string();
+        let selection = scope.selection.to_string();
+        let product = input.release.product.provider_id().to_string();
+        let channel = wire_key(&input.mapping.channel)?;
+        let architecture = wire_key(&input.mapping.arch)?;
+        let at = i64::try_from(input.observed_now).map_err(|_| ReleaseStoreError::Invalid)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let prior: Option<String> = tx.query_row(
+            "SELECT payload FROM release_observation WHERE host=?1 AND actor=?2 AND selection=?3 AND product=?4 AND channel=?5 AND package=?6 AND architecture=?7 AND version=?8 AND as_of=?9",
+            params![scope.actor.host(),actor,selection,product,channel,input.mapping.package,architecture,input.release.version,at],
+            |row| row.get(0),
+        ).optional()?;
+        match prior {
+            Some(old) if old == payload => {}
+            Some(_) => return Err(ReleaseStoreError::Conflict),
+            None => {
+                tx.execute(
+                    "INSERT INTO release_observation VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    params![
+                        scope.actor.host(),
+                        actor,
+                        selection,
+                        product,
+                        channel,
+                        input.mapping.package,
+                        architecture,
+                        input.release.version,
+                        at,
+                        payload
+                    ],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Latest observation for each exact release/channel/architecture, re-evaluated
+    /// at a caller-specified time. Version ordering and submission authority are unknown.
+    pub fn queue(
+        &self,
+        scope: &crate::inventory::Scope,
+        now: u64,
+    ) -> Result<serde_json::Value, ReleaseStoreError> {
+        if !valid_scope(scope) || now == 0 {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let now_sql = i64::try_from(now).map_err(|_| ReleaseStoreError::Invalid)?;
+        let mut stmt = self.conn.prepare(
+            "SELECT product,channel,package,architecture,version,as_of,payload FROM (
+                SELECT *,row_number() OVER (
+                    PARTITION BY product,channel,package,architecture,version ORDER BY as_of DESC
+                ) AS ordinal FROM release_observation
+                WHERE host=?1 AND actor=?2 AND selection=?3 AND as_of<=?4
+            ) WHERE ordinal=1
+            ORDER BY as_of DESC,product,channel,package,architecture,version LIMIT 101",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![
+            scope.actor.host(),
+            scope.actor.provider_id().to_string(),
+            scope.selection.to_string(),
+            now_sql
+        ])?;
+        let mut reports = Vec::new();
+        while let Some(row) = rows.next()? {
+            let product: String = row.get(0)?;
+            let channel: String = row.get(1)?;
+            let package: String = row.get(2)?;
+            let architecture: String = row.get(3)?;
+            let version: String = row.get(4)?;
+            let at: i64 = row.get(5)?;
+            let payload: String = row.get(6)?;
+            let input = parse_manual(payload.as_bytes()).ok_or(ReleaseStoreError::Invalid)?;
+            if input.mapping.product != input.release.product
+                || input.release.product.host() != scope.actor.host()
+                || input.release.product.provider_id().to_string() != product
+                || wire_key(&input.mapping.channel)? != channel
+                || input.mapping.package != package
+                || wire_key(&input.mapping.arch)? != architecture
+                || input.release.version != version
+                || i64::try_from(input.observed_now).ok() != Some(at)
+            {
+                return Err(ReleaseStoreError::Invalid);
+            }
+            reports.push(report_at(&input, now));
+        }
+        let truncated = reports.len() > 100;
+        reports.truncate(100);
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":scope,
+            "as_of":now,
+            "completeness":"partial",
+            "provenance":"historical_manual_unverified_input",
+            "rows":reports,
+            "truncated":truncated,
+            "latest_version_known":false,
+            "live_authority":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -690,5 +905,60 @@ mod tests {
             assert_eq!(pair[0]["product"], pair[1]["product"]);
         }
         assert_eq!(demo["installation_verified"], false);
+    }
+
+    #[test]
+    fn release_history_is_scope_bound_idempotent_and_rechecks_freshness() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("releases.db");
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let (mapping, release, observation) = fixture();
+        let mut input = ManualInput {
+            schema_version: 1,
+            observed_now: 100,
+            max_age: 20,
+            mapping,
+            release,
+            observation,
+        };
+        let mut store = ReleaseStore::open(&path).unwrap();
+        let bytes = serde_json::to_vec(&input).unwrap();
+        store.record(&scope, &bytes).unwrap();
+        store.record(&scope, &bytes).unwrap();
+        input.observation.manual_exception = true;
+        assert_eq!(
+            store.record(&scope, &serde_json::to_vec(&input).unwrap()),
+            Err(ReleaseStoreError::Conflict)
+        );
+        input.observed_now = 101;
+        store
+            .record(&scope, &serde_json::to_vec(&input).unwrap())
+            .unwrap();
+        input.release.version = "2027.1".into();
+        input.observed_now = 102;
+        store
+            .record(&scope, &serde_json::to_vec(&input).unwrap())
+            .unwrap();
+        drop(store);
+        let store = ReleaseStore::open_read_only(&path).unwrap();
+        let historical = store.queue(&scope, 100).unwrap();
+        assert_eq!(historical["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(historical["rows"][0]["decision"]["state"], "drift");
+        let report = store.queue(&scope, 103).unwrap();
+        assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(report["rows"][0]["decision"]["state"], "blocked");
+        let stale = store.queue(&scope, 200).unwrap();
+        assert_eq!(stale["rows"][0]["decision"]["state"], "unknown");
+        assert_eq!(stale["submission_authorized"], false);
+        let mut other = scope.clone();
+        other.selection = 2;
+        assert!(store.queue(&other, 200).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(ReleaseStore::open_read_only(&root.path().join("missing.db")).is_err());
     }
 }

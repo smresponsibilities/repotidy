@@ -441,3 +441,20 @@ fn public_registry_cli_blocks_network_in_ci_and_invalid_paths() {
         Some(4)
     );
 }
+
+#[test]
+fn release_queue_missing_database_is_not_created() {
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-missing-release-{}.db",
+        std::process::id()
+    ));
+    assert!(!path.exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["release", "queue", "--db"])
+        .arg(&path)
+        .args(["--actor", "1", "--selection", "2", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    assert!(!path.exists());
+}

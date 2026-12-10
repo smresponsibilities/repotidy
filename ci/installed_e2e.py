@@ -106,6 +106,19 @@ def installed_cli(binary, name, out):
         assert worktrees["detached"] == 1 and worktrees["locked"] == 1
         assert worktrees["retention_authorized"] is False
         run("untrusted_bundle",["backup","rehearse-bundle","git","capture","scratch","--json"],4)
+        release_db = root / "release-history.db"
+        release_input = {"schema_version":1,"observed_now":100,"max_age":20,
+                         "mapping":{"product":{"host":"github.com","provider_id":42},"channel":"win_get","package":"Fixture.Package","arch":"x64","stable_only":True,"automatic":False},
+                         "release":{"product":{"host":"github.com","provider_id":42},"version":"1.0","prerelease":False,"artifact":{"arch":"x64","sha256":"a"*64}},
+                         "observation":{"channel":"win_get","package":"Fixture.Package","observed_at":95,"publication":"absent","submission":"none_confirmed","install":None,"auto_wait_until":None,"manual_exception":False}}
+        record_args = ["release","record","--db",release_db,"--actor","1","--selection","2","--stdin","--json"]
+        run("release_record",record_args,2,json.dumps(release_input))
+        run("release_record_retry",record_args,2,json.dumps(release_input))
+        queue = json.loads(run("release_queue",["release","queue","--db",release_db,"--actor","1","--selection","2","--json"],2))
+        assert len(queue["rows"]) == 1 and queue["rows"][0]["decision"]["state"] == "unknown"
+        assert queue["submission_authorized"] is False
+        other = json.loads(run("release_queue_other_scope",["release","queue","--db",release_db,"--actor","1","--selection","3","--json"],2))
+        assert not other["rows"]
         blocked = [
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),

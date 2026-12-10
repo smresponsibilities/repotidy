@@ -72,7 +72,8 @@
     "obligations": [
       "obligations::tests::only_matching_fresh_install_is_verified",
       "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission",
-      "obligations::tests::manual_report_and_repeat_release_never_authorize"
+      "obligations::tests::manual_report_and_repeat_release_never_authorize",
+      "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness"
     ],
     "pull_evidence": [
       "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
@@ -136,7 +137,8 @@
       "thread_cli_rejects_invalid_target",
       "bundle_rehearsal_requires_explicit_trusted_absolute_paths",
       "package_content_rejects_untrusted_paths_before_authentication",
-      "public_registry_cli_blocks_network_in_ci_and_invalid_paths"
+      "public_registry_cli_blocks_network_in_ci_and_invalid_paths",
+      "release_queue_missing_database_is_not_created"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"
