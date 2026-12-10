@@ -75,7 +75,8 @@ fn main() -> ExitCode {
         ["package-preview", kind @ ("scoop" | "brew" | "winget"), artifact, "--stdin", "--json"] => {
             package_preview(Path::new(artifact), kind)
         }
-        [command @ ("package-target" | "package-presence" | "package-history" | "package-first-add"), path, id, branch, file, "--token-stdin", "--json"] => {
+        [command @ ("package-target" | "package-presence" | "package-history"
+        | "package-first-add"), path, id, branch, file, "--token-stdin", "--json"] => {
             package_target_session(path, id, branch, file, command)
         }
         ["scoop-manifest", bucket, package, "--token-stdin", "--json"] => {
