@@ -312,12 +312,7 @@ fn public_registry(brew: bool, first: &str, second: &str) -> Outcome {
     Outcome::Partial
 }
 
-fn verified_preview(
-    kind: &str,
-    release: &str,
-    asset: &str,
-    files: (&str, &str, &str),
-) -> Outcome {
+fn verified_preview(kind: &str, release: &str, asset: &str, files: (&str, &str, &str)) -> Outcome {
     use std::io::Read;
     let (Ok(release), Ok(asset)) = (release.parse::<u64>(), asset.parse::<u64>()) else {
         return Outcome::Invalid;
