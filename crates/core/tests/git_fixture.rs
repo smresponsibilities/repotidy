@@ -1,0 +1,209 @@
+//! Disposable local repositories created only by the CI test process.
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct Fixture {
+    root: PathBuf,
+    repo: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let root = std::env::temp_dir().join(format!(
+            "repotidy-git-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let repo = root.join("repo");
+        fs::create_dir(&repo).unwrap();
+        fs::write(root.join("empty-config"), "").unwrap();
+        fs::create_dir(root.join("hooks")).unwrap();
+        let fixture = Self { root, repo };
+        fixture.git(&fixture.repo, &["init", "-q", "-b", "main"]);
+        fixture.git(&fixture.repo, &["config", "user.name", "Fixture"]);
+        fixture.git(
+            &fixture.repo,
+            &["config", "user.email", "fixture@example.invalid"],
+        );
+        fixture
+    }
+
+    fn command(&self, cwd: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new("git");
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .current_dir(cwd)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.root.join("empty-config"))
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("LC_ALL", "C")
+            .args(["-c", "core.autocrlf=false", "-c", "core.fsmonitor=false"])
+            .arg("-c")
+            .arg(format!(
+                "core.hooksPath={}",
+                self.root.join("hooks").display()
+            ))
+            .args(args);
+        command
+    }
+
+    fn output(&self, cwd: &Path, args: &[&str]) -> Output {
+        self.command(cwd, args).output().expect("run fixture git")
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> Vec<u8> {
+        let output = self.output(cwd, args);
+        assert!(
+            output.status.success(),
+            "fixture git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    }
+
+    fn oid(&self, reference: &str) -> String {
+        String::from_utf8(self.git(&self.repo, &["rev-parse", reference]))
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+
+    fn commit(&self, message: &str, contents: &str) -> String {
+        fs::write(self.repo.join("code.txt"), contents).unwrap();
+        self.git(&self.repo, &["add", "code.txt"]);
+        self.git(&self.repo, &["commit", "-qm", message]);
+        self.oid("HEAD")
+    }
+
+    fn patch_id(&self, oid: &str) -> String {
+        let patch = self.git(&self.repo, &["show", "--format=", oid]);
+        let mut child = self
+            .command(&self.repo, &["patch-id", "--stable"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&patch).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn refs(&self, path: &Path) -> Vec<u8> {
+        self.git(
+            path,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/heads",
+                "refs/tags",
+            ],
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn squash_ancestry_tree_and_later_commit() {
+    let fixture = Fixture::new();
+    fixture.commit("base", "x=0\n");
+    fixture.git(&fixture.repo, &["switch", "-qc", "feature"]);
+    fixture.commit("one", "x=1\n");
+    let head = fixture.commit("two", "x=2\n");
+    fixture.git(&fixture.repo, &["switch", "-q", "main"]);
+    fixture.git(&fixture.repo, &["merge", "--squash", "feature"]);
+    fixture.git(&fixture.repo, &["commit", "-qm", "squash"]);
+    assert_eq!(
+        fixture
+            .output(&fixture.repo, &["merge-base", "--is-ancestor", &head, "main"])
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(fixture.oid("feature^{tree}"), fixture.oid("main^{tree}"));
+    fixture.git(&fixture.repo, &["switch", "-q", "feature"]);
+    fixture.commit("later", "x=3\n");
+    assert_ne!(fixture.oid("feature^{tree}"), fixture.oid("main^{tree}"));
+}
+
+#[test]
+fn patch_id_whitespace_is_not_tree_equivalence() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", "x=0\n");
+    fixture.git(&fixture.repo, &["switch", "-qc", "spacing-a", &base]);
+    let a = fixture.commit("spacing a", "x= 1\n");
+    fixture.git(&fixture.repo, &["switch", "-qc", "spacing-b", &base]);
+    let b = fixture.commit("spacing b", "x=  1\n");
+    assert_eq!(fixture.patch_id(&a), fixture.patch_id(&b));
+    assert_ne!(
+        fixture.oid("spacing-a^{tree}"),
+        fixture.oid("spacing-b^{tree}")
+    );
+}
+
+#[test]
+fn locked_worktree_and_untracked_bundle_exclusion() {
+    let fixture = Fixture::new();
+    fixture.commit("base", "x=0\n");
+    fixture.git(&fixture.repo, &["tag", "-am", "fixture tag", "v1"]);
+    let linked = fixture.root.join("linked worktree");
+    let linked_arg = linked.to_str().unwrap();
+    fixture.git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "linked", linked_arg],
+    );
+    fixture.git(
+        &fixture.repo,
+        &["worktree", "lock", "--reason", "fixture", linked_arg],
+    );
+    fs::write(linked.join("untracked file"), "local only").unwrap();
+    let worktrees = fixture.git(&fixture.repo, &["worktree", "list", "--porcelain", "-z"]);
+    assert!(worktrees
+        .split(|b| *b == 0)
+        .any(|s| s == b"locked fixture"));
+    let status = fixture.git(&linked, &["status", "--porcelain=v2", "-z"]);
+    assert!(status.split(|b| *b == 0).any(|s| s == b"? untracked file"));
+    let bundle = fixture.root.join("all.bundle");
+    let bundle_arg = bundle.to_str().unwrap();
+    fixture.git(&fixture.repo, &["bundle", "create", bundle_arg, "--all"]);
+    fixture.git(&fixture.repo, &["bundle", "verify", bundle_arg]);
+    let restored = fixture.root.join("restored.git");
+    fixture.git(
+        &fixture.root,
+        &[
+            "clone",
+            "-q",
+            "--mirror",
+            bundle_arg,
+            restored.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(fixture.refs(&fixture.repo), fixture.refs(&restored));
+    fixture.git(&restored, &["fsck", "--full"]);
+    let tree = fixture.git(&restored, &["ls-tree", "-r", "--name-only", "linked"]);
+    assert!(!String::from_utf8_lossy(&tree).contains("untracked file"));
+}
