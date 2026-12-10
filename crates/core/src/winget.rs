@@ -473,7 +473,10 @@ pub fn scoop_update_preview(
                 | "checkver"
                 | "autoupdate"
         )
-    }) || object.get("license").and_then(serde_json::Value::as_str).is_none()
+    }) || object
+        .get("license")
+        .and_then(serde_json::Value::as_str)
+        .is_none()
     {
         return Err(Failure::Malformed);
     }
@@ -511,7 +514,8 @@ pub fn scoop_update_preview(
     // Existing autoupdate may use the same release pattern only. No checkver
     // expressions or other architecture-specific update rules are interpreted.
     if let Some(checkver) = object.get("checkver") {
-        if *checkver != serde_json::json!({"github":format!("https://github.com/{}", input.repository)})
+        if *checkver
+            != serde_json::json!({"github":format!("https://github.com/{}", input.repository)})
         {
             return Err(Failure::Malformed);
         }
@@ -648,7 +652,10 @@ mod tests {
         input["version"] = "1.2.2".into();
         assert_eq!(run(&input).unwrap()["state"], "downgrade_refused");
         input["version"] = "1.2.3".into();
-        assert_eq!(run(&input).unwrap()["state"], "same_version_checksum_conflict");
+        assert_eq!(
+            run(&input).unwrap()["state"],
+            "same_version_checksum_conflict"
+        );
         input["existing_sha256"] = "b".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
     }

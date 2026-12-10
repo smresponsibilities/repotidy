@@ -550,6 +550,12 @@ fn package_target_rejects_traversal_before_authentication() {
 
 #[test]
 fn scoop_preview_refuses_relative_artifact() {
-    let output = invoke(&["package-preview", "scoop", "fixture.zip", "--stdin", "--json"]);
+    let output = invoke(&[
+        "package-preview",
+        "scoop",
+        "fixture.zip",
+        "--stdin",
+        "--json",
+    ]);
     assert_eq!(output.status.code(), Some(4));
 }
