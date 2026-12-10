@@ -118,15 +118,11 @@ impl BackupManifest {
 
     /// Parse bounded, already authenticated bytes. The function itself does
     /// not authenticate, and a valid declaration never proves restoration.
-    pub fn parse(
-        bytes: &[u8],
-        expected_snapshot: &[u8; 32],
-    ) -> Result<Self, ManifestError> {
+    pub fn parse(bytes: &[u8], expected_snapshot: &[u8; 32]) -> Result<Self, ManifestError> {
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(ManifestError::Oversized);
         }
-        let manifest: Self =
-            serde_json::from_slice(bytes).map_err(|_| ManifestError::Invalid)?;
+        let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestError::Invalid)?;
         manifest.validate(expected_snapshot)?;
         Ok(manifest)
     }
@@ -182,7 +178,10 @@ mod tests {
         manifest.components[0].coverage = Coverage::Declared { artifact: digest() };
         assert_eq!(manifest.missing(&snapshot).unwrap(), COMPONENTS[1..]);
         let serialized = serde_json::to_vec(&manifest).unwrap();
-        assert_eq!(BackupManifest::parse(&serialized, &snapshot).unwrap(), manifest);
+        assert_eq!(
+            BackupManifest::parse(&serialized, &snapshot).unwrap(),
+            manifest
+        );
         assert_eq!(
             manifest.match_digest(&snapshot, Component::GitObjects, &digest()),
             Ok(())

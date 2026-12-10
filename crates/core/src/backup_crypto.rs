@@ -101,8 +101,8 @@ pub fn open(
     if &header[..8] != MAGIC || header[8] != purpose as u8 || &header[9..41] != context {
         return Err(EnvelopeError::Invalid);
     }
-    let nonce = Nonce::try_assume_unique_for_key(&header[41..])
-        .map_err(|_| EnvelopeError::Invalid)?;
+    let nonce =
+        Nonce::try_assume_unique_for_key(&header[41..]).map_err(|_| EnvelopeError::Invalid)?;
     let mut plaintext = Zeroizing::new(body.to_vec());
     let length = key(recovery_key)?
         .open_in_place(nonce, Aad::from(header), &mut plaintext[..])
@@ -125,11 +125,26 @@ mod tests {
         assert_ne!(&*first.recovery_key, &*second.recovery_key);
         assert_ne!(first.ciphertext, second.ciphertext);
         assert_eq!(
-            &open(&first.ciphertext, &first.recovery_key, Purpose::Ledger, &context).unwrap()[..],
+            &open(
+                &first.ciphertext,
+                &first.recovery_key,
+                Purpose::Ledger,
+                &context
+            )
+            .unwrap()[..],
             payload
         );
-        assert!(open(&first.ciphertext, &second.recovery_key, Purpose::Ledger, &context).is_err());
-        assert!(!first.ciphertext.windows(payload.len()).any(|w| w == payload));
+        assert!(open(
+            &first.ciphertext,
+            &second.recovery_key,
+            Purpose::Ledger,
+            &context
+        )
+        .is_err());
+        assert!(!first
+            .ciphertext
+            .windows(payload.len())
+            .any(|w| w == payload));
     }
 
     #[test]
@@ -142,13 +157,31 @@ mod tests {
             assert!(open(&altered, &sealed.recovery_key, Purpose::Manifest, &context).is_err());
         }
         for i in 0..sealed.ciphertext.len() {
-            assert!(open(&sealed.ciphertext[..i], &sealed.recovery_key, Purpose::Manifest, &context).is_err());
+            assert!(open(
+                &sealed.ciphertext[..i],
+                &sealed.recovery_key,
+                Purpose::Manifest,
+                &context
+            )
+            .is_err());
         }
         let mut extended = sealed.ciphertext.clone();
         extended.push(0);
         assert!(open(&extended, &sealed.recovery_key, Purpose::Manifest, &context).is_err());
-        assert!(open(&sealed.ciphertext, &sealed.recovery_key, Purpose::Ledger, &context).is_err());
-        assert!(open(&sealed.ciphertext, &sealed.recovery_key, Purpose::Manifest, &[8; 32]).is_err());
+        assert!(open(
+            &sealed.ciphertext,
+            &sealed.recovery_key,
+            Purpose::Ledger,
+            &context
+        )
+        .is_err());
+        assert!(open(
+            &sealed.ciphertext,
+            &sealed.recovery_key,
+            Purpose::Manifest,
+            &[8; 32]
+        )
+        .is_err());
     }
 
     #[test]
@@ -159,11 +192,20 @@ mod tests {
             Err(EnvelopeError::Invalid)
         ));
         assert!(matches!(
-            seal(Zeroizing::new(vec![0; MAX_PAYLOAD + 1]), Purpose::LocalState, &context),
+            seal(
+                Zeroizing::new(vec![0; MAX_PAYLOAD + 1]),
+                Purpose::LocalState,
+                &context
+            ),
             Err(EnvelopeError::Oversized)
         ));
         assert!(matches!(
-            open(&vec![0; HEADER + MAX_PAYLOAD + TAG + 1], &[0; 32], Purpose::LocalState, &context),
+            open(
+                &vec![0; HEADER + MAX_PAYLOAD + TAG + 1],
+                &[0; 32],
+                Purpose::LocalState,
+                &context
+            ),
             Err(EnvelopeError::Oversized)
         ));
     }

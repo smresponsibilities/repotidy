@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; streaming encryption and native recovery
+# Candidate source validation; consolidated policy and distribution
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

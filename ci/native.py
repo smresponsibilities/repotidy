@@ -152,6 +152,26 @@ try:
                 if installed.exists():
                     run("msi-uninstall",["msiexec.exe","/x",msi,"/qn","/norestart","/l*v",(out/"msi-uninstall-verbose.log").resolve()])
             assert not installed.exists()
+            # Validate real MSI metadata locally; no network installer, no package submission.
+            manifest = Path(root) / "RepoTidy.CIFixture.yaml"
+            manifest.write_text(
+                "PackageIdentifier: RepoTidy.CIFixture\n"
+                "PackageVersion: 0.1.0\n"
+                "PackageLocale: en-US\n"
+                "Publisher: RepoTidy CI\n"
+                "PackageName: RepoTidy CI Fixture\n"
+                "License: Unlicensed fixture\n"
+                "ShortDescription: Disposable CI package fixture\n"
+                "Installers:\n"
+                "- Architecture: x64\n"
+                "  InstallerType: msi\n"
+                "  InstallerUrl: https://example.invalid/repotidy-fixture.msi\n"
+                "  InstallerSha256: " + digest(msi).upper() + "\n"
+                "ManifestType: singleton\n"
+                "ManifestVersion: 1.6.0\n", encoding="utf-8")
+            run("winget-version", ["winget", "--version"])
+            run("winget-validate-fixture", ["winget", "validate", "--manifest", manifest])
+            shutil.copy2(manifest, out / manifest.name)
     shutil.copy2(binary, out / name)
     (out / "build.json").write_text(json.dumps({
         "commit": sha, "target": os.environ["EXPECTED_TARGET"],

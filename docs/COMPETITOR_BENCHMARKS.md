@@ -15,3 +15,7 @@ Map RT-U01–RT-U33 from [usage and user evidence](COMPETITOR_USAGE_AND_USER_EVI
 ## Benchmark evidence boundary
 
 The existing native disposable Git bundle/restore tests are a correctness baseline, not independent competitor measurements. Run direct competitors only with pinned inspected sources and no real credentials. No independent execution or superiority claimed by this candidate.
+
+## Consolidated policy and distribution candidate
+
+Added conservative required-check matching of supplied complete exact-head evidence and explicit app identity, missing/ambiguous results remain unknown. Not wired to provider branch policy acquisition; 403 remains unresolved. Windows native CI now validates a synthetic singleton WinGet manifest tied to actual generated MSI SHA-256 using official CLI; placeholder URL, no published package or WinGet install claim. Independent native Git baseline runs 10/100/1000 synthetic refs x3, bundle create/restore vs mirror clone with exact refs and fsck. Not direct competitor product benchmarks. Separate public-repo Linux build provenance workflow pins attestation action and verifies through gh; no release, code-signing certificate or notarization. CI pending. References: https://learn.microsoft.com/windows/package-manager/winget/validate and https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations.
