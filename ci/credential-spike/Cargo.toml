@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "repotidy-credential-spike"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+zeroize = "=1.9.2"
