@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Batch: bounded remote pagination
+# Batch: remote pagination and bounded fork-network expansion
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

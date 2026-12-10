@@ -143,3 +143,7 @@ Remote observation only first page per family, full page/Link partial; no global
 ## Bounded remote pagination (#8)
 
 Replaced first-page-only remote dependency enumeration with up to ten pages per family including workflows. Validate next Link origin, canonical path or verified numeric repository alias, exact query and page; reconstruct request rather than following server URL. Full page without Link probes next page. Preserve accepted rows on errors, reject duplicates across pages, detect changed workflow totals; never infer network-wide absence. Tests cover alias, later-page rate limit, duplicates and later-page refs. No global wall-clock budget or wider fork-network traversal yet. Candidate pending.
+
+## Wider fork-network evidence (#8)
+
+Added explicit bounded expansion of up to 20 source-listed visible sibling forks, verifying target owner, stable source and each sibling's identity/source relation before querying all-author open pulls. Retain positive cross-fork PR evidence, expose member budget and partial warnings, never claim network absence. Also added fixed-origin credential transport validation at endpoint and request boundaries. Three loopback tests authored. Nested/private/unlisted forks, whole-operation time budget, rate-limit scheduling and persistent evidence producers remain open. Candidate CI pending.

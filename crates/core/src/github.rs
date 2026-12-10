@@ -91,7 +91,16 @@ impl Github {
     }
 
     pub(crate) fn endpoint(&self, path: &str) -> Result<Url, Failure> {
-        self.base.join(path).map_err(|_| Failure::Malformed)
+        let url=self.base.join(path).map_err(|_| Failure::Malformed)?;
+        self.validate_origin(&url)?;
+        Ok(url)
+    }
+
+    fn validate_origin(&self,url:&Url)->Result<(),Failure>{
+        if url.origin()!=self.base.origin() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some(){
+            return Err(Failure::WrongHost);
+        }
+        Ok(())
     }
 
     fn page_url(&self, page: u64) -> Result<Url, Failure> {
@@ -115,6 +124,7 @@ impl Github {
         url: Url,
         etag: Option<&HeaderValue>,
     ) -> Result<reqwest::blocking::Response, Failure> {
+        self.validate_origin(&url)?;
         let mut request = self
             .client
             .get(url)
@@ -876,6 +886,51 @@ mod tests {
         assert_eq!(result.errors.get(&Family::Branches),Some(&Failure::Malformed));
         assert!(!result.absence_proven);
         assert_eq!(m.handle.join().unwrap().len(),11);
+    }
+
+
+    #[test]
+    fn wider_network_detects_other_author_pull_into_sibling_fork(){
+        let repo=deep_repo_fixture(7,"fixture/fork",true);
+        let source=deep_repo_fixture(41,"upstream/project",false);
+        let list=deep_json(serde_json::json!([{"id":7,"full_name":"fixture/fork"},{"id":51,"full_name":"sibling/project"}]));
+        let member=deep_repo_fixture(51,"sibling/project",true);
+        let pulls=deep_json(serde_json::json!([{"number":22,"state":"open","head":{"sha":"c".repeat(40),"repo":{"id":7,"full_name":"fixture/fork"}},"user":{"id":555}}]));
+        let m=mock(vec![pr_actor(),repo,source,list,member,pulls]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.network_observation(&RepoId::new("github.com",7).unwrap(),"fixture/fork",5);
+        assert_eq!(result.root.unwrap().provider_id(),41);
+        assert_eq!(result.members_checked,1);
+        assert_eq!(result.open_pulls.iter().next().unwrap().upstream.provider_id(),51);
+        assert!(!result.absence_proven);
+        assert!(result.warnings.is_empty());
+        assert_eq!(result.requests,5);
+        assert_eq!(m.handle.join().unwrap().len(),6);
+    }
+
+    #[test]
+    fn wider_network_rejects_replaced_sibling_identity_and_limits_fanout(){
+        let repo=deep_repo_fixture(7,"fixture/fork",true);
+        let source=deep_repo_fixture(41,"upstream/project",false);
+        let list=deep_json(serde_json::json!([{"id":52,"full_name":"sibling/second"},{"id":51,"full_name":"sibling/first"}]));
+        let member=deep_repo_fixture(99,"sibling/first",true);
+        let m=mock(vec![pr_actor(),repo,source,list,member]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        let result=client.network_observation(&RepoId::new("github.com",7).unwrap(),"fixture/fork",1);
+        assert_eq!(result.members_checked,0);
+        assert!(result.warnings.contains("member_budget"));
+        assert!(result.warnings.contains("member_identity_unverified"));
+        assert!(!result.absence_proven);
+        assert_eq!(m.handle.join().unwrap().len(),5);
+    }
+
+    #[test]
+    fn transport_refuses_cross_origin_before_sending_credentials(){
+        let m=mock(vec![pr_actor()]);
+        let client=Github::connect_at("fixture-only",m.base).unwrap();
+        assert!(matches!(client.endpoint("https://example.invalid/"),Err(Failure::WrongHost)));
+        assert!(matches!(client.get::<serde_json::Value>(Url::parse("https://example.invalid/").unwrap()),Err(Failure::WrongHost)));
+        assert_eq!(m.handle.join().unwrap().len(),1);
     }
 
     fn actor() -> (u16, String, String) {

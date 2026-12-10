@@ -56,6 +56,19 @@ pub struct DeepObservation {
     pub absence_proven: bool,
 }
 
+
+/// Explicitly bounded wider fork-network observation. No network-wide absence proof.
+#[derive(Clone,Debug,Serialize)]
+pub struct NetworkObservation {
+    pub target:RepoId,
+    pub root:Option<RepoId>,
+    pub members_checked:usize,
+    pub open_pulls:BTreeSet<OpenPull>,
+    pub warnings:BTreeSet<String>,
+    pub requests:usize,
+    pub absence_proven:bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 struct Identity {
     id: u64,
@@ -392,6 +405,69 @@ impl Github {
             }
             Err(e) => {
                 out.errors.insert(Family::Revalidation, e);
+            }
+        }
+        out
+    }
+
+    /// Explicit bounded expansion beyond direct parent/source. Inspect visible forks
+    /// listed by the verified source and verify each identity before reading PRs.
+    /// No proof of network completeness: private or nested forks may be invisible.
+    pub fn network_observation(&self,target:&RepoId,path:&str,member_budget:usize)->NetworkObservation{
+        let mut out=NetworkObservation{target:target.clone(),root:None,members_checked:0,
+            open_pulls:BTreeSet::new(),warnings:BTreeSet::new(),requests:0,absence_proven:false};
+        if target.host()!="github.com" || !valid_path(path) || !(1..=20).contains(&member_budget){
+            out.warnings.insert("invalid_selection".into());return out;
+        }
+        out.requests+=1;
+        let repo=match self.deep_repo(path){Ok(repo)=>repo,Err(_)=>{out.warnings.insert("target_unavailable".into());return out;}};
+        if repo.id!=target.provider_id() || repo.owner.id!=self.scope().actor.provider_id() || !repo.fork{
+            out.warnings.insert("target_identity_or_fork_mismatch".into());return out;
+        }
+        let Some(source)=repo.source else {out.warnings.insert("source_missing".into());return out;};
+        if source.id==0 || !valid_path(&source.full_name) || source.id==repo.id{
+            out.warnings.insert("source_invalid".into());return out;
+        }
+        out.requests+=1;
+        match self.deep_repo(&source.full_name){
+            Ok(value) if value.id==source.id=>{},
+            _=>{out.warnings.insert("source_identity_unverified".into());return out;}
+        }
+        out.root=RepoId::new("github.com",source.id);
+        let (members,error,requests)=self.deep_pages::<Identity>(&format!("repos/{}/forks",source.full_name),source.id);
+        out.requests+=requests;
+        if error.is_some(){out.warnings.insert("fork_listing_partial".into());}
+        let mut ids=BTreeSet::new();
+        let mut paths=BTreeSet::new();
+        let mut members:Vec<_>=members.into_iter().filter(|m|{
+            if m.id==0 || !valid_path(&m.full_name) || !ids.insert(m.id) || !paths.insert(m.full_name.to_ascii_lowercase()){
+                out.warnings.insert("invalid_or_duplicate_member".into());false
+            }else{m.id!=repo.id && m.id!=source.id}
+        }).collect();
+        members.sort_by_key(|m|m.id);
+        if members.len()>member_budget{
+            out.warnings.insert("member_budget".into());members.truncate(member_budget);
+        }
+        for member in members{
+            out.requests+=1;
+            match self.deep_repo(&member.full_name){
+                Ok(value) if value.id==member.id && value.fork && value.source.as_ref().is_some_and(|s|s.id==source.id)=>{},
+                _=>{out.warnings.insert("member_identity_unverified".into());continue;}
+            }
+            out.members_checked+=1;
+            let (rows,error,requests)=self.deep_pages::<PullRow>(&format!("repos/{}/pulls",member.full_name),member.id);
+            out.requests+=requests;
+            if error.is_some(){out.warnings.insert("member_pulls_partial".into());}
+            let mut numbers=BTreeSet::new();
+            for row in rows{
+                if row.number==0 || row.state!="open" || !sha(&row.head.sha) || !numbers.insert(row.number){
+                    out.warnings.insert("invalid_or_duplicate_pull".into());continue;
+                }
+                if row.head.repo.as_ref().is_some_and(|head|head.id==target.provider_id()){
+                    if let Some(upstream)=RepoId::new("github.com",member.id){
+                        out.open_pulls.insert(OpenPull{upstream,number:row.number,head_sha:row.head.sha});
+                    }
+                }
             }
         }
         out
