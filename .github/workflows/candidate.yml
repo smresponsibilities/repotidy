@@ -1,5 +1,5 @@
 name: CI-only candidate validation
-# Candidate source validation; consolidated policy and distribution
+# Candidate source validation; manifest-last authenticated transaction
 on:
   push:
     branches: [docs/lifecycle-research-20261210]

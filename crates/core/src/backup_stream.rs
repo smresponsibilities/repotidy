@@ -101,7 +101,7 @@ pub fn seal_file(
     }
     let mut input = ordinary_file(source)?;
     let size = input.metadata().map_err(|_| StreamError::Io)?.len();
-    if size == 0 || size > MAX_ARTIFACT {
+    if size > MAX_ARTIFACT {
         return Err(StreamError::Oversized);
     }
     let mut recovery = Zeroizing::new([0; 32]);
@@ -117,9 +117,9 @@ pub fn seal_file(
     let mut staged = staging(destination)?;
     staged.write_all(&header).map_err(|_| StreamError::Io)?;
     let mut remaining = size;
-    let mut index = 0;
+    let frames = size.div_ceil(CHUNK as u64).max(1);
     let mut buf = Zeroizing::new(vec![0; CHUNK]);
-    while remaining > 0 {
+    for index in 0..frames {
         let n = remaining.min(CHUNK as u64) as usize;
         input.read_exact(&mut buf[..n]).map_err(|_| StreamError::Io)?;
         let tag = cipher
@@ -132,7 +132,6 @@ pub fn seal_file(
         staged.write_all(&buf[..n]).map_err(|_| StreamError::Io)?;
         staged.write_all(tag.as_ref()).map_err(|_| StreamError::Io)?;
         remaining -= n as u64;
-        index += 1;
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
         return Err(StreamError::Invalid);
@@ -162,10 +161,10 @@ pub fn restore_file(
         return Err(StreamError::Invalid);
     }
     let size = u64::from_be_bytes(header[41..].try_into().map_err(|_| StreamError::Invalid)?);
-    if size == 0 || size > MAX_ARTIFACT {
+    if size > MAX_ARTIFACT {
         return Err(StreamError::Oversized);
     }
-    let frames = size.div_ceil(CHUNK as u64);
+    let frames = size.div_ceil(CHUNK as u64).max(1);
     let expected = HEADER as u64 + size + frames * TAG as u64;
     if input.metadata().map_err(|_| StreamError::Io)?.len() != expected {
         return Err(StreamError::Invalid);
