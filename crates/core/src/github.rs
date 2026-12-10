@@ -2019,4 +2019,58 @@ mod tests {
             .is_err());
         assert_eq!(m.handle.join().unwrap().len(), 7);
     }
+
+    #[test]
+    fn package_presence_distinguishes_missing_path_collision_and_truncation() {
+        let commit = "a".repeat(40);
+        let tree = "b".repeat(40);
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/tap","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+        }));
+        let binding = deep_json(serde_json::json!({
+            "sha":commit,"tree":{"sha":tree}
+        }));
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for (entries, truncated, state) in [
+            (serde_json::json!([]), false, "path_absent_at_pinned_base"),
+            (
+                serde_json::json!([{
+                    "path":"Formula/FIXTURE.rb","mode":"100644","type":"blob",
+                    "sha":"c".repeat(40)
+                }]),
+                false,
+                "path_collision_review_required",
+            ),
+            (serde_json::json!([]), true, ""),
+        ] {
+            let mut responses = vec![
+                actor(),
+                identity.clone(),
+                reference.clone(),
+                binding.clone(),
+                deep_json(serde_json::json!({
+                    "sha":tree,"truncated":truncated,"tree":entries
+                })),
+            ];
+            if !truncated {
+                responses.extend([reference.clone(), identity.clone()]);
+            }
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result =
+                client.package_presence_report(&repo, "fixture/tap", "main", "Formula/fixture.rb");
+            if truncated {
+                assert_eq!(result, Err(Failure::PageBudget));
+            } else {
+                let report = result.unwrap();
+                assert_eq!(report["state"], state);
+                assert_eq!(report["duplicate_absence_proven"], false);
+                assert_eq!(report["submission_authorized"], false);
+            }
+            assert_eq!(m.handle.join().unwrap().len(), if truncated { 5 } else { 7 });
+        }
+    }
 }

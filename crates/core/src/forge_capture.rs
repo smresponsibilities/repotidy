@@ -320,6 +320,132 @@ impl Github {
     }
 }
 
+#[derive(Deserialize)]
+struct PackageTree {
+    sha: String,
+    truncated: bool,
+    tree: Vec<PackageTreeEntry>,
+}
+
+#[derive(Deserialize)]
+struct PackageTreeEntry {
+    path: String,
+    mode: String,
+    #[serde(rename = "type")]
+    kind: String,
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct PackageCommit {
+    sha: String,
+    tree: PackageCommitTree,
+}
+
+#[derive(Deserialize)]
+struct PackageCommitTree {
+    sha: String,
+}
+
+fn tree_sha_valid(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Github {
+    /// Inspect an exact pinned, complete tree, not a 404 response. A missing
+    /// path does not establish package-name or historical submission absence.
+    pub fn package_presence_report(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        branch: &str,
+        file: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) || !valid_package_target(branch, file) {
+            return Err(Failure::InvalidPath);
+        }
+        let prefix = format!("repos/{path}");
+        let identity = || -> Result<Identity, Failure> {
+            let (row, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
+            if row.id != repo.provider_id() || !row.full_name.eq_ignore_ascii_case(path) {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let base = || -> Result<String, Failure> {
+            let (row, _): (PackageRef, _) =
+                self.get(self.endpoint(&format!("{prefix}/git/ref/heads/{branch}"))?)?;
+            if row.reference != format!("refs/heads/{branch}")
+                || row.object.kind != "commit"
+                || !tree_sha_valid(&row.object.sha)
+            {
+                return Err(Failure::Malformed);
+            }
+            Ok(row.object.sha)
+        };
+        let before = identity()?;
+        let commit = base()?;
+        let (binding, _): (PackageCommit, _) =
+            self.get(self.endpoint(&format!("{prefix}/git/commits/{commit}"))?)?;
+        if binding.sha != commit || !tree_sha_valid(&binding.tree.sha) {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut url = self.endpoint(&format!("{prefix}/git/trees/{}", binding.tree.sha))?;
+        url.query_pairs_mut().append_pair("recursive", "1");
+        let (tree, headers): (PackageTree, _) = self.get(url)?;
+        if tree.sha != binding.tree.sha {
+            return Err(Failure::EvidenceChanged);
+        }
+        if tree.truncated || headers.contains_key(LINK) || tree.tree.len() > 10_000 {
+            return Err(Failure::PageBudget);
+        }
+        let mut seen = BTreeSet::new();
+        let mut matching = Vec::new();
+        for entry in &tree.tree {
+            if entry.path.is_empty()
+                || entry.path.len() > 4096
+                || !tree_sha_valid(&entry.sha)
+                || !seen.insert(&entry.path)
+            {
+                return Err(Failure::Malformed);
+            }
+            if entry.path.eq_ignore_ascii_case(file) {
+                matching.push(entry);
+            }
+        }
+        let state = match matching.as_slice() {
+            [] => "path_absent_at_pinned_base",
+            [entry]
+                if entry.path == file && entry.kind == "blob" && entry.mode == "100644" =>
+            {
+                "existing_regular_definition"
+            }
+            _ => "path_collision_review_required",
+        };
+        if commit != base()? || before.full_name != identity()?.full_name {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "repository":repo,
+            "path":path,
+            "branch":branch,
+            "base_commit":commit,
+            "tree_sha":binding.tree.sha,
+            "file":file,
+            "state":state,
+            "tree_entries_observed":tree.tree.len(),
+            "matching_paths":matching.iter().map(|entry| &entry.path).collect::<Vec<_>>(),
+            "package_absence_proven":false,
+            "duplicate_absence_proven":false,
+            "historical_pull_coverage_complete":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ForgeObservation {
     pub repository_id: u64,

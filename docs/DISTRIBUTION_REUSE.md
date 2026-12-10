@@ -53,3 +53,5 @@ Combined package-verify-preview now binds each of the three existing manual cand
 Existing Scoop/Homebrew update plans now require fresh exact original-definition hash reconciliation against a selected live destination and repeat base/file/overlap observations. A known overlap blocks candidate review pending existing PR review. First additions, full historical duplicate search, WinGet target plans, native validation and actual submission remain separate.
 
 Repeated destination plan probes now compare the digest of complete bounded open-PR binding snapshots, not just the number of open/overlapping PRs. Channel/destination path mismatches are refused before provider observation. No complete historical duplicate claim.
+
+For first additions, package-presence distinguishes an absent exact path at a pinned base from case/type collisions and incomplete trees. This is destination reconnaissance only; historical submissions and alternate package names are still separate gates.
