@@ -349,6 +349,15 @@ impl SnapshotStore {
 
     /// Both rows are read by one SQLite statement, not two moving latest queries.
     pub fn latest_changes(&self, scope: &Scope) -> Result<Option<serde_json::Value>> {
+        let observations = self.latest_pair(scope)?;
+        match observations.as_slice() {
+            [latest, previous] => latest.changes_since(previous).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Pin the latest and previous observations in one read transaction/statement.
+    pub fn latest_pair(&self, scope: &Scope) -> Result<Vec<Snapshot>> {
         let mut stmt = self.conn.prepare(
             "SELECT observed_at,payload FROM snapshot WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY observed_at DESC LIMIT 2",
         )?;
@@ -363,10 +372,7 @@ impl SnapshotStore {
             let raw: String = row.get(1)?;
             observations.push(Self::decode(scope, at, &raw)?);
         }
-        match observations.as_slice() {
-            [latest, previous] => latest.changes_since(previous).map(Some),
-            _ => Ok(None),
-        }
+        Ok(observations)
     }
 
     /// Historical only: never represents revalidated access or authorization.
