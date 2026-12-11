@@ -785,6 +785,83 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn killed_capture_process_leaves_no_verified_manifest() {
+        const CHILD_ROOT: &str = "REPOTIDY_TEST_KILLED_CAPTURE_ROOT";
+        let snapshot = [29; 32];
+        if let Some(root) = std::env::var_os(CHILD_ROOT) {
+            let root = std::path::PathBuf::from(root);
+            let source = root.join("source");
+            let destination = root.join("capture");
+            let plan = serde_json::json!({
+                "schema_version":1,"artifacts":[{"component":"release_assets","path":source}]
+            })
+            .to_string();
+            let result = capture_rehearsed_report(
+                snapshot,
+                (&destination, &root, &root),
+                plan.as_bytes(),
+                |id, _| {
+                    if id == &context(&snapshot, "manifest") {
+                        fs::write(root.join("ready"), b"manifest not published")
+                            .map_err(|_| StreamError::Io)?;
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        return Err(StreamError::Recovery);
+                    }
+                    Ok(())
+                },
+                |_| Err(StreamError::Recovery),
+            );
+            panic!("child was not terminated: {result:?}");
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let prior = root.path().join("prior");
+        fs::write(&source, b"fixture data").unwrap();
+        fs::write(&prior, b"prior immutable bytes").unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "backup_transaction::tests::killed_capture_process_leaves_no_verified_manifest",
+                "--nocapture",
+            ])
+            .env(CHILD_ROOT, root.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let ready = loop {
+            if root.path().join("ready").is_file() {
+                break true;
+            }
+            if !matches!(child.try_wait(), Ok(None)) || std::time::Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let killed = child.kill();
+        let status = child.wait().unwrap();
+        assert!(
+            ready,
+            "child never reached the manifest persistence boundary"
+        );
+        killed.unwrap();
+        assert!(!status.success());
+        let destination = root.path().join("capture");
+        assert!(destination.join("release-assets.sealed").is_file());
+        assert!(!destination.join("manifest.sealed").exists());
+        let report = capture_journal_report(snapshot, root.path()).unwrap();
+        assert_eq!(report["journal_state"], "incomplete_or_interrupted");
+        assert_eq!(report["retry_authorized"], false);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(fs::read(prior).unwrap(), b"prior immutable bytes");
+        assert_eq!(fs::read(source).unwrap(), b"fixture data");
+        // Abrupt termination can leave private temporary files. Never infer
+        // successful recovery or automatic cleanup from journal markers.
+    }
+
+    #[test]
     fn journal_inspection_never_promotes_markers_to_authority() {
         let root = tempfile::tempdir().unwrap();
         let snapshot = [8; 32];
