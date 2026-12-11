@@ -224,6 +224,162 @@ impl PortableRecipe {
     }
 }
 
+pub const MAX_PORTABLE_LEDGER: usize = 16 * 1024 * 1024;
+
+// Stable IDs are decimal strings so JSON consumers cannot round u64 values.
+type UpstreamRow = (String, String, String);
+type WorkspaceRow = (String, String, String, String, u8);
+type RecipeRow = (String, String, String, u32, String);
+type ContributionRow = (String, String, String, String, Option<String>, Option<String>);
+type EventRow = (String, String, String, String, String, Option<String>, u64);
+
+/// Explicit private logical exchange; never used by the MCP index.
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortableLedger {
+    schema_version: u32,
+    upstreams: Vec<UpstreamRow>,
+    aliases: Vec<UpstreamRow>,
+    workspaces: Vec<WorkspaceRow>,
+    recipes: Vec<RecipeRow>,
+    contributions: Vec<ContributionRow>,
+    events: Vec<EventRow>,
+}
+
+fn portable_id(host: &str, id: &str) -> Result<RepoId> {
+    let value = id.parse::<u64>().map_err(|_| LedgerError::Invalid)?;
+    let identity = RepoId::new(host, value).ok_or(LedgerError::Invalid)?;
+    if identity.host() != host || value.to_string() != id {
+        return Err(LedgerError::Invalid);
+    }
+    Ok(identity)
+}
+
+fn portable_rows<T: serde::de::DeserializeOwned>(
+    conn: &Connection,
+    query: &str,
+    budget: &mut usize,
+) -> Result<Vec<T>> {
+    let mut stmt = conn.prepare(query)?;
+    let mut rows = stmt.query([])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        *budget = budget.checked_sub(raw.len() + 1).ok_or(LedgerError::Invalid)?;
+        if result.len() >= 100_000 || raw.len() > 512 * 1024 {
+            return Err(LedgerError::Invalid);
+        }
+        result.push(serde_json::from_str(&raw).map_err(|_| LedgerError::Integrity)?);
+    }
+    Ok(result)
+}
+
+impl PortableLedger {
+    fn read(conn: &Connection) -> Result<Self> {
+        let mut budget = MAX_PORTABLE_LEDGER - 1024;
+        Ok(Self {
+            schema_version: 1,
+            upstreams: portable_rows(conn, "SELECT json_array(host,id,path) FROM upstream ORDER BY host,id", &mut budget)?,
+            aliases: portable_rows(conn, "SELECT json_array(host,upstream_id,path) FROM alias ORDER BY host,upstream_id,path", &mut budget)?,
+            workspaces: portable_rows(conn, "SELECT json_array(host,id,upstream_host,upstream_id,retired) FROM workspace ORDER BY host,id", &mut budget)?,
+            recipes: portable_rows(conn, "SELECT json_array(host,upstream_id,name,revision,body) FROM recipe ORDER BY host,upstream_id,name,revision", &mut budget)?,
+            contributions: portable_rows(conn, "SELECT json_array(host,upstream_id,pr,project,workspace_host,workspace_id) FROM contribution ORDER BY host,upstream_id,pr", &mut budget)?,
+            events: portable_rows(conn, "SELECT json_array(host,upstream_id,pr,event_id,kind,head,observed_at) FROM contribution_event ORDER BY host,upstream_id,pr,event_id", &mut budget)?,
+        })
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_PORTABLE_LEDGER {
+            return Err(LedgerError::Invalid);
+        }
+        let value: Self = serde_json::from_slice(bytes).map_err(|_| LedgerError::Invalid)?;
+        value.rebuild()?;
+        Ok(value)
+    }
+
+    pub fn json(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(self).map_err(|_| LedgerError::Invalid)?;
+        if bytes.len() > MAX_PORTABLE_LEDGER {
+            return Err(LedgerError::Invalid);
+        }
+        Ok(bytes)
+    }
+
+    /// Independently reconstruct the known schema through normal domain rules.
+    /// Canonical equality rejects duplicate, omitted, reordered or changed rows.
+    pub fn rebuild(&self) -> Result<Ledger> {
+        if self.schema_version != 1 {
+            return Err(LedgerError::Invalid);
+        }
+        let mut db = Ledger::in_memory()?;
+        for (host, id, path) in &self.upstreams {
+            db.observe_upstream(&portable_id(host, id)?, path)?;
+        }
+        for (host, id, path) in &self.aliases {
+            portable_id(host, id)?;
+            if !crate::inventory::valid_path(path) {
+                return Err(LedgerError::Invalid);
+            }
+            db.conn.execute(
+                "INSERT OR IGNORE INTO alias VALUES (?1,?2,?3)",
+                params![host, id, path],
+            )?;
+        }
+        for (host, id, parent_host, parent_id, retired) in &self.workspaces {
+            let workspace = portable_id(host, id)?;
+            db.attach_workspace(&workspace, &portable_id(parent_host, parent_id)?)?;
+            match retired {
+                0 => {}
+                1 => db.retire_workspace(&workspace)?,
+                _ => return Err(LedgerError::Invalid),
+            }
+        }
+        for (host, id, name, revision, body) in &self.recipes {
+            db.record_recipe(&portable_id(host, id)?, name, *revision, body)?;
+        }
+        for (host, id, pr, project, workspace_host, workspace_id) in &self.contributions {
+            let workspace = match (workspace_host, workspace_id) {
+                (Some(host), Some(id)) => Some(portable_id(host, id)?),
+                (None, None) => None,
+                _ => return Err(LedgerError::Invalid),
+            };
+            db.record_contribution(
+                &portable_id(host, id)?,
+                portable_id(host, pr)?.provider_id(),
+                &portable_id(host, project)?,
+                workspace.as_ref(),
+            )?;
+        }
+        for (host, id, pr, event_id, kind, head, observed_at) in &self.events {
+            let kind = match kind.as_str() {
+                "opened" => EventKind::Opened,
+                "drafted" => EventKind::Drafted,
+                "merged" => EventKind::Merged,
+                "closed" => EventKind::Closed,
+                "reopened" => EventKind::Reopened,
+                "review_requested" => EventKind::ReviewRequested,
+                "changes_requested" => EventKind::ChangesRequested,
+                _ => return Err(LedgerError::Invalid),
+            };
+            db.record_event(
+                &portable_id(host, id)?,
+                portable_id(host, pr)?.provider_id(),
+                &ContributionEvent {
+                    event_id: event_id.clone(),
+                    kind,
+                    head: head.clone(),
+                    observed_at: *observed_at,
+                },
+            )?;
+        }
+        integrity(&db.conn)?;
+        if Self::read(&db.conn)? != *self {
+            return Err(LedgerError::Integrity);
+        }
+        Ok(db)
+    }
+}
+
 pub struct Ledger {
     conn: Connection,
 }
@@ -250,6 +406,16 @@ impl Ledger {
         }
         integrity(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// A single SQLite read transaction pins all six tables.
+    pub fn export_portable(&self) -> Result<PortableLedger> {
+        let tx = self.conn.unchecked_transaction()?;
+        let value = PortableLedger::read(&tx)?;
+        tx.commit()?;
+        value.rebuild()?;
+        value.json()?;
+        Ok(value)
     }
 
     /// Bounded upstream index; recipe bodies and contribution text are omitted.
@@ -884,6 +1050,41 @@ mod tests {
 
     fn id(value: u64) -> RepoId {
         RepoId::new("github.com", value).unwrap()
+    }
+
+    #[test]
+    fn full_portable_ledger_preserves_all_six_tables_and_rejects_tampering() {
+        let mut db = Ledger::in_memory().unwrap();
+        let upstream = id(u64::MAX);
+        let old = id(2);
+        db.observe_upstream(&upstream, "fixture/old").unwrap();
+        db.observe_upstream(&upstream, "fixture/new").unwrap();
+        db.attach_workspace(&old, &upstream).unwrap();
+        db.retire_workspace(&old).unwrap();
+        db.attach_workspace(&id(3), &upstream).unwrap();
+        db.record_recipe(&upstream, "manifest", 1, "private fixture").unwrap();
+        db.record_contribution(&upstream, 7, &id(4), Some(&old)).unwrap();
+        db.record_event(&upstream, 7, &ContributionEvent {
+            event_id: "fixture:1".into(),
+            kind: EventKind::Merged,
+            head: Some("a".repeat(40)),
+            observed_at: 123,
+        }).unwrap();
+        let exported = db.export_portable().unwrap();
+        let bytes = exported.json().unwrap();
+        let imported = PortableLedger::parse(&bytes).unwrap();
+        let restored = imported.rebuild().unwrap();
+        assert_eq!(restored.export_portable().unwrap(), exported);
+        let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let duplicate = wire["recipes"][0].clone();
+        wire["recipes"].as_array_mut().unwrap().push(duplicate);
+        assert!(PortableLedger::parse(&serde_json::to_vec(&wire).unwrap()).is_err());
+        let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        wire["aliases"] = serde_json::json!([]);
+        assert!(PortableLedger::parse(&serde_json::to_vec(&wire).unwrap()).is_err());
+        let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        wire["events"][0][4] = "unknown".into();
+        assert!(PortableLedger::parse(&serde_json::to_vec(&wire).unwrap()).is_err());
     }
 
     #[test]
