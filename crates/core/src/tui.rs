@@ -343,7 +343,8 @@ impl Dashboard {
                     "READ ONLY"
                 },
                 inert(&self.query),
-                self.refresh_status.unwrap_or("Tab/←/→ view | ↑↓ scroll | x clear | q quit")
+                self.refresh_status
+                    .unwrap_or("Tab/←/→ view | ↑↓ scroll | x clear | q quit")
             )),
             areas[2],
         );
