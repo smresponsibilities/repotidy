@@ -2315,6 +2315,48 @@ mod tests {
     }
 
     #[test]
+    fn prior_capture_claim_refuses_both_provider_paths_before_network() {
+        use crate::backup_stream::StreamError;
+        let m = mock(vec![actor()]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("capture");
+        let snapshot = [32; 32];
+        let claim = root
+            .path()
+            .join(format!("repotidy-capture-{}", "20".repeat(32)));
+        std::fs::create_dir(&claim).unwrap();
+        let paths = (dest.as_path(), root.path(), root.path());
+        let save = |_: &[u8; 32], _: &[u8; 32]| panic!("must not persist keys");
+        let load = |_: &[u8; 32]| panic!("must not load keys");
+        assert_eq!(
+            crate::backup_transaction::capture_forge_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo"),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert_eq!(
+            crate::backup_transaction::capture_release_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo", 7),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(&claim).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(m.handle.join().unwrap().len(), 1);
+    }
+
+    #[test]
     fn malformed_forge_provider_observation_never_stages_or_persists_keys() {
         let repo = RepoId::new("github.com", 42).unwrap();
         for issue in [
