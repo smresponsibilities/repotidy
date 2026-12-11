@@ -3,8 +3,7 @@
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
     valid_discussion_rows, valid_thread_membership, valid_thread_snapshot, Discussion, Issue,
-    Release, ReleaseAsset,
-    FORGE_ROW_LIMIT,
+    Release, ReleaseAsset, FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -145,8 +144,8 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     let omissions: BTreeSet<_> = observation.omitted.iter().map(String::as_str).collect();
     let expanded = observation.discussions.is_some();
     let membership_bound = omissions.contains("complete PR details");
-    let thread_bound = membership_bound
-        || omissions.contains("complete PR details and thread-comment membership");
+    let thread_bound =
+        membership_bound || omissions.contains("complete PR details and thread-comment membership");
     let limit = if expanded { FORGE_ROW_LIMIT } else { 99 };
     if observation.repository_id == 0
         || !crate::inventory::valid_path(&observation.full_name)

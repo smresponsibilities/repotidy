@@ -1306,15 +1306,15 @@ mod tests {
                                 ));
                             } else {
                                 assert!(query.starts_with("query ReviewThreads("));
-                            let vars = &value["variables"];
-                            assert!(
-                                (vars["owner"] == "upstream"
-                                    && vars["name"] == "project"
-                                    && vars["number"] == 7)
-                                    || (vars["owner"] == "fixture"
-                                        && vars["name"] == "repo"
-                                        && vars["number"] == 1)
-                            );
+                                let vars = &value["variables"];
+                                assert!(
+                                    (vars["owner"] == "upstream"
+                                        && vars["name"] == "project"
+                                        && vars["number"] == 7)
+                                        || (vars["owner"] == "fixture"
+                                            && vars["name"] == "repo"
+                                            && vars["number"] == 1)
+                                );
                             }
                         }
                     }
@@ -2494,9 +2494,14 @@ mod tests {
             }}}))
         };
         let membership = |id: &str, next: bool, total: u64, ids: &[u64]| {
-            let nodes: Vec<_> = ids.iter().map(|id| serde_json::json!({
-                "fullDatabaseId":id.to_string(),"pullRequest":{"fullDatabaseId":"101"}
-            })).collect();
+            let nodes: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({
+                        "fullDatabaseId":id.to_string(),"pullRequest":{"fullDatabaseId":"101"}
+                    })
+                })
+                .collect();
             deep_json(serde_json::json!({"data":{"node":{
                 "id":id,"isResolved":id=="thread-2","isOutdated":false,
                 "repository":{"databaseId":42},
@@ -2536,7 +2541,10 @@ mod tests {
         assert_eq!(threads.threads.len(), 2);
         assert!(!threads.threads[0].resolved);
         assert!(threads.threads[1].resolved);
-        assert_eq!(threads.threads[0].comment_ids.as_deref(), Some(&[92, 93][..]));
+        assert_eq!(
+            threads.threads[0].comment_ids.as_deref(),
+            Some(&[92, 93][..])
+        );
         assert_eq!(threads.threads[1].comment_ids.as_deref(), Some(&[][..]));
         assert_eq!(trace.len(), 27);
         assert_eq!(&trace[2..14], &trace[14..26]);
