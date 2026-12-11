@@ -52,6 +52,7 @@
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
       "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
       "github::tests::acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output",
+      "github::tests::malformed_forge_provider_observation_never_stages_or_persists_keys",
       "github::tests::release_report_rechecks_asset_inventory",
       "github::tests::release_asset_acquisition_verifies_exact_bytes_and_refuses_hostile_redirect",
       "github::tests::release_asset_stream_never_writes_past_declared_size",
