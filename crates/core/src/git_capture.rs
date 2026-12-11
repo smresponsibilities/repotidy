@@ -171,8 +171,7 @@ impl Runner {
         if cwd == self.scratch {
             // Git otherwise discovers a parent repository even for ls-remote.
             // Never inherit its URL rewrites, HTTP headers or credential settings.
-            let canonical =
-                fs::canonicalize(cwd).map_err(|_| CaptureError::InvalidSelection)?;
+            let canonical = fs::canonicalize(cwd).map_err(|_| CaptureError::InvalidSelection)?;
             let parent = canonical.parent().ok_or(CaptureError::InvalidSelection)?;
             let ceiling = git_path(parent)?;
             if ceiling.contains(if cfg!(windows) { ';' } else { ':' }) {
