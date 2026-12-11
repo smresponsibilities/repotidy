@@ -154,11 +154,7 @@ fn modern_request(
 }
 
 /// Fixed allowlist. The client cannot choose a database, scope, URL or command.
-pub fn serve(
-    reader: impl BufRead,
-    writer: impl Write,
-    snapshot: &Snapshot,
-) -> io::Result<()> {
+pub fn serve(reader: impl BufRead, writer: impl Write, snapshot: &Snapshot) -> io::Result<()> {
     serve_with_previous(reader, writer, snapshot, None)
 }
 
@@ -170,7 +166,10 @@ pub fn serve_with_previous(
     previous: Option<&Snapshot>,
 ) -> io::Result<()> {
     if previous.is_some_and(|old| snapshot.changes_since(old).is_err()) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid historical pair"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid historical pair",
+        ));
     }
     let mut initialized = false;
     let mut ready = false;
@@ -230,7 +229,9 @@ pub fn serve_with_previous(
                             let result = params
                                 .as_object()
                                 .filter(|fields| {
-                                    fields.keys().all(|key| matches!(key.as_str(), "name" | "arguments"))
+                                    fields
+                                        .keys()
+                                        .all(|key| matches!(key.as_str(), "name" | "arguments"))
                                 })
                                 .and_then(|_| tool_result(snapshot, previous, params));
                             match result {
@@ -332,13 +333,7 @@ mod tests {
             &json!({"name":"inventory_changes","arguments":{"scope":7}})
         )
         .is_none());
-        assert!(serve_with_previous(
-            b"".as_slice(),
-            Vec::new(),
-            &previous,
-            Some(&latest)
-        )
-        .is_err());
+        assert!(serve_with_previous(b"".as_slice(), Vec::new(), &previous, Some(&latest)).is_err());
     }
 
     #[test]
