@@ -211,6 +211,18 @@ def installed_cli(binary, name, out):
         assert result["journal_state"] == "verified_marker_observed" and result["retention_authorized"] is False
         screen = run("tui_journal",["tui","--db",db,"--actor","1","--selection","2","--journal",journal_snapshot,root,"--view","backup","--render","100","18"],2)
         assert "UNAUTHENTICATED JOURNAL" in screen and "restore UNKNOWN" in screen
+        journal_request = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":modern_meta,"name":"backup_journal"}}
+        journal_mcp = ["mcp","--db",db,"--actor","1","--selection","2"]
+        pinned_journal = json.loads(run("mcp_journal",journal_mcp+["--journal",journal_snapshot,root],2,json.dumps(journal_request)+"\n"))["result"]["structuredContent"]
+        assert pinned_journal["journal"] == result
+        assert pinned_journal["journal_scope_authenticated"] is False
+        assert pinned_journal["restore_rehearsed"] is False and pinned_journal["retry_authorized"] is False
+        unknown_journal = json.loads(run("mcp_journal_unselected",journal_mcp,2,json.dumps(journal_request)+"\n"))["result"]["structuredContent"]
+        assert unknown_journal["completeness"] == "unknown" and unknown_journal["journal"] is None
+        journal_request["params"]["arguments"] = {"scratch":"forbidden"}
+        denied_journal = json.loads(run("mcp_journal_override",journal_mcp+["--journal",journal_snapshot,root],2,json.dumps(journal_request)+"\n"))
+        assert denied_journal["error"]["code"] == -32602
+        run("mcp_journal_invalid",journal_mcp+["--journal","00"*32,root],4)
         if os.name == "posix":
             terminal_pty_smoke(binary, root, out, name)
             rows.append({"case":"tui_pty_lifecycle","exit":2,"expected":2})
