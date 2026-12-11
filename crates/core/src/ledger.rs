@@ -1167,7 +1167,9 @@ mod tests {
             Some(expected)
         );
         assert_eq!(reopened.export_portable().unwrap().recipes.len(), 1);
-        first.record_recipe(&id(1), "manifest", 1, expected).unwrap();
+        first
+            .record_recipe(&id(1), "manifest", 1, expected)
+            .unwrap();
         assert_eq!(
             first.record_recipe(&id(1), "manifest", 1, "third"),
             Err(LedgerError::Conflict)
@@ -1193,10 +1195,16 @@ mod tests {
             .unwrap();
         tx.execute("UPDATE upstream SET path='fixture/new'", [])
             .unwrap();
-        tx.execute("INSERT INTO alias VALUES ('github.com','1','fixture/new')", [])
-            .unwrap();
-        tx.execute("INSERT INTO recipe VALUES ('github.com','1','manifest',1,'new')", [])
-            .unwrap();
+        tx.execute(
+            "INSERT INTO alias VALUES ('github.com','1','fixture/new')",
+            [],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO recipe VALUES ('github.com','1','manifest',1,'new')",
+            [],
+        )
+        .unwrap();
         tx.commit().unwrap();
         assert_eq!(PortableLedger::read(&pinned).unwrap(), before);
         pinned.commit().unwrap();
