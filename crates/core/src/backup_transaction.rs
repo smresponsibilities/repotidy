@@ -342,6 +342,17 @@ pub fn capture_rehearsed_report(
     save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
     load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<serde_json::Value, StreamError> {
+    capture_rehearsed_with_claim(snapshot, paths, bytes, save, load, None)
+}
+
+fn capture_rehearsed_with_claim(
+    snapshot: [u8; 32],
+    paths: (&Path, &Path, &Path),
+    bytes: &[u8],
+    save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+    claim: Option<&CaptureClaim>,
+) -> Result<serde_json::Value, StreamError> {
     let (destination, scratch, git) = paths;
     if bytes.len() > 64 * 1024
         || snapshot == [0; 32]
@@ -379,6 +390,11 @@ pub fn capture_rehearsed_report(
             return Err(StreamError::Invalid);
         }
     }
+    let _local_claim = if claim.is_none() {
+        Some(CaptureClaim::begin(snapshot, scratch)?)
+    } else {
+        None
+    };
     let journal = CaptureJournal::begin(snapshot, scratch)?;
     let result = capture_plan(snapshot, paths, plan, save, load, &journal);
     match result {
@@ -425,7 +441,7 @@ pub fn capture_forge_report(
         }
     }
     vacant_destination(destination)?;
-    refuse_existing_capture_claim(snapshot, scratch)?;
+    let claim = CaptureClaim::begin(snapshot, scratch)?;
     let (provider, repo, path) = target;
     let observation = provider
         .forge_observation(repo, path)
@@ -440,8 +456,14 @@ pub fn capture_forge_report(
     let plan = serde_json::json!({"schema_version":1,"artifacts":[{
         "component":"forge_metadata","path":file.path(),"format":"forge_observation_v1"
     }]});
-    let mut report =
-        capture_rehearsed_report(snapshot, paths, plan.to_string().as_bytes(), save, load)?;
+    let mut report = capture_rehearsed_with_claim(
+        snapshot,
+        paths,
+        plan.to_string().as_bytes(),
+        save,
+        load,
+        Some(&claim),
+    )?;
     file.close().map_err(|_| StreamError::Io)?;
     report["provider_acquisition_observed_this_session"] = true.into();
     report["provider_repository_id"] = repo.provider_id().into();
@@ -475,7 +497,7 @@ pub fn capture_release_report(
         }
     }
     vacant_destination(destination)?;
-    refuse_existing_capture_claim(snapshot, scratch)?;
+    let claim = CaptureClaim::begin(snapshot, scratch)?;
     let staging = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
     let (provider, repo, path, release_id) = target;
     provider
@@ -484,8 +506,14 @@ pub fn capture_release_report(
     let plan = serde_json::json!({"schema_version":1,"artifacts":[
         {"component":"release_assets","path":staging.path(),"format":"release_set_v1"}
     ]});
-    let mut report =
-        capture_rehearsed_report(snapshot, paths, plan.to_string().as_bytes(), save, load)?;
+    let mut report = capture_rehearsed_with_claim(
+        snapshot,
+        paths,
+        plan.to_string().as_bytes(),
+        save,
+        load,
+        Some(&claim),
+    )?;
     staging.close().map_err(|_| StreamError::Io)?;
     report["provider_asset_acquisition_observed_this_session"] = true.into();
     report["provider_repository_id"] = repo.provider_id().into();
@@ -494,9 +522,57 @@ pub fn capture_release_report(
     Ok(report)
 }
 
-// Read-only early refusal avoids downloading new private data for a known
-// interrupted or previously completed attempt. The actual exclusive claim
-// remains in CaptureJournal::begin; this check is not a concurrency lock.
+// Same-scratch, same-snapshot acquisition claim. Atomic directory creation
+// serializes local and provider captures before staging or network access.
+// A process killed before cleanup leaves a conservative retry refusal.
+// This is not a global lock, an authenticated journal, or a recovery proof.
+struct CaptureClaim {
+    directory: std::path::PathBuf,
+}
+
+impl CaptureClaim {
+    fn path(snapshot: [u8; 32], scratch: &Path) -> std::path::PathBuf {
+        let name: String = snapshot.iter().map(|byte| format!("{byte:02x}")).collect();
+        scratch.join(format!("repotidy-acquire-{name}"))
+    }
+
+    fn begin(snapshot: [u8; 32], scratch: &Path) -> Result<Self, StreamError> {
+        refuse_existing_capture_claim(snapshot, scratch)?;
+        let directory = Self::path(snapshot, scratch);
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&directory).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                StreamError::Exists
+            } else {
+                StreamError::Io
+            }
+        })?;
+        let claim = Self { directory };
+        crate::backup_stream::sync_directory(scratch)?;
+        refuse_existing_capture_claim(snapshot, scratch)?;
+        Ok(claim)
+    }
+}
+
+impl Drop for CaptureClaim {
+    fn drop(&mut self) {
+        // Remove only our empty claim directory. If cleanup fails or the
+        // process dies, its existence continues to block automatic retry.
+        if fs::remove_dir(&self.directory).is_ok() {
+            if let Some(parent) = self.directory.parent() {
+                let _ = crate::backup_stream::sync_directory(parent);
+            }
+        }
+    }
+}
+
+// A durable journal also blocks every new acquisition of the same snapshot.
 fn refuse_existing_capture_claim(snapshot: [u8; 32], scratch: &Path) -> Result<(), StreamError> {
     let name: String = snapshot.iter().map(|byte| format!("{byte:02x}")).collect();
     match fs::symlink_metadata(scratch.join(format!("repotidy-capture-{name}"))) {
@@ -567,6 +643,15 @@ pub fn capture_journal_report(
         Ok(())
     };
     safe_directory(scratch)?;
+    let acquisition = CaptureClaim::path(snapshot, scratch);
+    let acquisition_claim_exists = match fs::symlink_metadata(&acquisition) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return Err(StreamError::Io),
+        Ok(_) => {
+            safe_directory(&acquisition)?;
+            true
+        }
+    };
     let name: String = snapshot.iter().map(|byte| format!("{byte:02x}")).collect();
     let dir = scratch.join(format!("repotidy-capture-{name}"));
     let phases = ["staged", "captured", "verified", "failed"];
@@ -621,13 +706,16 @@ pub fn capture_journal_report(
         ([true, true, true, false], false) => "verified_marker_observed",
         ([true, _, false, true], false) => "failed_marker_observed",
         ([true, _, false, false], false) => "incomplete_or_interrupted",
-        ([false, false, false, false], false) if journal_exists => "incomplete_or_interrupted",
+        ([false, false, false, false], false) if journal_exists || acquisition_claim_exists => {
+            "incomplete_or_interrupted"
+        }
         ([false, false, false, false], false) => "no_markers_observed",
         _ => "inconsistent_or_unknown",
     };
     Ok(serde_json::json!({
         "schema_version":1,"snapshot":name,"journal_state":state,
         "journal_exists":journal_exists,
+        "acquisition_claim_exists":acquisition_claim_exists,
         "markers":phases.iter().zip(present).filter_map(|(phase, exists)| exists.then_some(phase)).collect::<Vec<_>>(),
         "journal_authenticated":false,"restore_rehearsed":false,"retention_authorized":false,
         "retry_authorized":false,"remote_mutation":false
@@ -867,12 +955,43 @@ mod tests {
         assert!(!destination.join("manifest.sealed").exists());
         let report = capture_journal_report(snapshot, root.path()).unwrap();
         assert_eq!(report["journal_state"], "incomplete_or_interrupted");
+        assert_eq!(report["acquisition_claim_exists"], true);
         assert_eq!(report["retry_authorized"], false);
         assert_eq!(report["retention_authorized"], false);
         assert_eq!(fs::read(prior).unwrap(), b"prior immutable bytes");
         assert_eq!(fs::read(source).unwrap(), b"fixture data");
         // Abrupt termination can leave private temporary files. Never infer
         // successful recovery or automatic cleanup from journal markers.
+    }
+
+    #[test]
+    fn acquisition_claim_serializes_contenders_and_never_authorizes_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = [35; 32];
+        let claim = CaptureClaim::begin(snapshot, root.path()).unwrap();
+        let report = capture_journal_report(snapshot, root.path()).unwrap();
+        assert_eq!(report["journal_state"], "incomplete_or_interrupted");
+        assert_eq!(report["acquisition_claim_exists"], true);
+        assert_eq!(report["retry_authorized"], false);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let path = root.path();
+                scope.spawn(move || {
+                    assert!(matches!(
+                        CaptureClaim::begin(snapshot, path),
+                        Err(StreamError::Exists)
+                    ));
+                });
+            }
+        });
+        let other = CaptureClaim::begin([36; 32], root.path()).unwrap();
+        drop(other);
+        drop(claim);
+        let report = capture_journal_report(snapshot, root.path()).unwrap();
+        assert_eq!(report["journal_state"], "no_markers_observed");
+        assert_eq!(report["acquisition_claim_exists"], false);
+        assert_eq!(report["retry_authorized"], false);
+        assert!(CaptureClaim::begin(snapshot, root.path()).is_ok());
     }
 
     #[test]

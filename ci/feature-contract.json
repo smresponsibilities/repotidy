@@ -29,6 +29,7 @@
       "backup_transaction::tests::empty_capture_claim_is_interrupted_not_absent",
       "backup_transaction::tests::killed_capture_process_leaves_no_verified_manifest",
       "backup_transaction::tests::journal_claim_refuses_same_snapshot_and_records_failed_capture",
+      "backup_transaction::tests::acquisition_claim_serializes_contenders_and_never_authorizes_retry",
       "backup_transaction::tests::journal_inspection_never_promotes_markers_to_authority",
       "backup_transaction::tests::acquired_worktree_and_ledger_rehearse_without_sources",
       "backup_transaction::tests::semantic_release_capture_rehearses_selected_files_after_source_loss",

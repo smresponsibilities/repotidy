@@ -2353,6 +2353,34 @@ mod tests {
         assert!(!dest.exists());
         assert_eq!(std::fs::read_dir(&claim).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        std::fs::remove_dir(&claim).unwrap();
+        let acquisition = root
+            .path()
+            .join(format!("repotidy-acquire-{}", "20".repeat(32)));
+        std::fs::create_dir(&acquisition).unwrap();
+        assert_eq!(
+            crate::backup_transaction::capture_forge_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo"),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert_eq!(
+            crate::backup_transaction::capture_release_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo", 7),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(&acquisition).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
         assert_eq!(m.handle.join().unwrap().len(), 1);
     }
 
