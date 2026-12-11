@@ -1072,7 +1072,9 @@ mod tests {
         let absent = capture_journal_report(snapshot, root.path()).unwrap();
         assert_eq!(absent["journal_state"], "no_markers_observed");
         assert_eq!(absent["journal_exists"], false);
-        let claim = root.path().join(format!("repotidy-capture-{}", "18".repeat(32)));
+        let claim = root
+            .path()
+            .join(format!("repotidy-capture-{}", "18".repeat(32)));
         private_directory(&claim).unwrap();
         let interrupted = capture_journal_report(snapshot, root.path()).unwrap();
         assert_eq!(interrupted["journal_state"], "incomplete_or_interrupted");
