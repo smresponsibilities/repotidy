@@ -764,14 +764,18 @@ pub(crate) fn lfs_pointers(
         if fields.len() != 3 {
             return Err(CaptureError::Incomplete);
         }
-        let size = fields[2].parse::<u64>().map_err(|_| CaptureError::Incomplete)?;
+        let size = fields[2]
+            .parse::<u64>()
+            .map_err(|_| CaptureError::Incomplete)?;
         if fields[1] != "blob" || size > 1024 {
             continue;
         }
         candidates += 1;
         if candidates > 4096
             || !matches!(fields[0].len(), 40 | 64)
-            || !fields[0].bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            || !fields[0]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
         {
             return Err(CaptureError::Oversized);
         }
@@ -779,8 +783,8 @@ pub(crate) fn lfs_pointers(
         if bytes.len() as u64 != size {
             return Err(CaptureError::Incomplete);
         }
-        if let Some(pointer) = crate::lfs_capture::parse_pointer(&bytes)
-            .map_err(|_| CaptureError::Incomplete)?
+        if let Some(pointer) =
+            crate::lfs_capture::parse_pointer(&bytes).map_err(|_| CaptureError::Incomplete)?
         {
             crate::lfs_capture::insert_pointer(&mut wanted, pointer)
                 .map_err(|_| CaptureError::Incomplete)?;

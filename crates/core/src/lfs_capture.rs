@@ -123,7 +123,10 @@ fn validated_batch(
     batch: Batch,
     wanted: &BTreeMap<String, u64>,
 ) -> Result<Vec<(Object, Url)>, StreamError> {
-    if batch.transfer.as_deref().is_some_and(|kind| kind != "basic")
+    if batch
+        .transfer
+        .as_deref()
+        .is_some_and(|kind| kind != "basic")
         || batch.objects.len() != wanted.len()
     {
         return Err(StreamError::Invalid);
@@ -137,7 +140,11 @@ fn validated_batch(
         {
             return Err(StreamError::Invalid);
         }
-        let action = &object.actions.as_ref().ok_or(StreamError::Invalid)?.download;
+        let action = &object
+            .actions
+            .as_ref()
+            .ok_or(StreamError::Invalid)?
+            .download;
         let url = checked_url(&action.href)?;
         for key in action.header.keys() {
             // A signed URL is preferred. Permit only provider download auth,
@@ -165,7 +172,9 @@ pub(crate) fn download(
     if !crate::inventory::valid_path(path)
         || wanted.len() > MAX_POINTERS
         || wanted.keys().any(|oid| !hex(oid))
-        || wanted.values().try_fold(0u64, |total, size| total.checked_add(*size))
+        || wanted
+            .values()
+            .try_fold(0u64, |total, size| total.checked_add(*size))
             .is_none_or(|total| total > MAX_BYTES)
     {
         return Err(StreamError::Oversized);
@@ -228,9 +237,12 @@ pub(crate) fn download(
                 return Err(StreamError::Recovery);
             }
             let action = object.actions.ok_or(StreamError::Invalid)?.download;
-            let mut get = client.get(url).timeout(remaining.min(Duration::from_secs(30)));
+            let mut get = client
+                .get(url)
+                .timeout(remaining.min(Duration::from_secs(30)));
             for (key, value) in action.header {
-                let key = HeaderName::from_bytes(key.as_bytes()).map_err(|_| StreamError::Invalid)?;
+                let key =
+                    HeaderName::from_bytes(key.as_bytes()).map_err(|_| StreamError::Invalid)?;
                 let mut value = HeaderValue::from_str(&value).map_err(|_| StreamError::Invalid)?;
                 value.set_sensitive(true);
                 get = get.header(key, value);
@@ -238,19 +250,24 @@ pub(crate) fn download(
             // Never attach the original PAT to a provider-directed URL.
             let response = get.send().map_err(|_| StreamError::Recovery)?;
             if response.status().as_u16() != 200
-                || response.content_length().is_some_and(|len| len != object.size)
+                || response
+                    .content_length()
+                    .is_some_and(|len| len != object.size)
             {
                 return Err(StreamError::Recovery);
             }
             let folder = destination.join(&object.oid[..2]).join(&object.oid[2..4]);
             fs::create_dir_all(&folder).map_err(|_| StreamError::Io)?;
-            let mut staged = tempfile::NamedTempFile::new_in(&folder).map_err(|_| StreamError::Io)?;
+            let mut staged =
+                tempfile::NamedTempFile::new_in(&folder).map_err(|_| StreamError::Io)?;
             let mut bounded = response.take(object.size + 1);
             let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
             let mut buffer = zeroize::Zeroizing::new(vec![0u8; 64 * 1024]);
             let mut total = 0u64;
             loop {
-                let n = bounded.read(&mut buffer).map_err(|_| StreamError::Recovery)?;
+                let n = bounded
+                    .read(&mut buffer)
+                    .map_err(|_| StreamError::Recovery)?;
                 if n == 0 {
                     break;
                 }
@@ -259,14 +276,23 @@ pub(crate) fn download(
                     return Err(StreamError::Oversized);
                 }
                 digest.update(&buffer[..n]);
-                staged.write_all(&buffer[..n]).map_err(|_| StreamError::Io)?;
+                staged
+                    .write_all(&buffer[..n])
+                    .map_err(|_| StreamError::Io)?;
             }
-            let actual: String = digest.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            let actual: String = digest
+                .finish()
+                .as_ref()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
             if total != object.size || actual != object.oid {
                 return Err(StreamError::Authentication);
             }
             staged.as_file().sync_all().map_err(|_| StreamError::Io)?;
-            staged.persist_noclobber(folder.join(&object.oid)).map_err(|_| StreamError::Io)?;
+            staged
+                .persist_noclobber(folder.join(&object.oid))
+                .map_err(|_| StreamError::Io)?;
         }
     }
     Ok(())
@@ -279,15 +305,30 @@ mod tests {
     #[test]
     fn lfs_pointer_and_batch_refuse_conflicts_and_hostile_destinations() {
         let oid = "a".repeat(64);
-        let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 3\n");
+        let pointer =
+            format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 3\n");
         let mut wanted = BTreeMap::new();
-        insert_pointer(&mut wanted, parse_pointer(pointer.as_bytes()).unwrap().unwrap()).unwrap();
+        insert_pointer(
+            &mut wanted,
+            parse_pointer(pointer.as_bytes()).unwrap().unwrap(),
+        )
+        .unwrap();
         assert_eq!(wanted[&oid], 3);
-        assert!(insert_pointer(&mut wanted.clone(), Pointer { oid: oid.clone(), size: 4 }).is_err());
+        assert!(insert_pointer(
+            &mut wanted.clone(),
+            Pointer {
+                oid: oid.clone(),
+                size: 4
+            }
+        )
+        .is_err());
         assert_eq!(parse_pointer(b"ordinary blob").unwrap(), None);
         assert!(parse_pointer(b"version https://git-lfs.github.com/spec/v2\n").is_err());
         for (href, allowed) in [
-            ("https://github-cloud.githubusercontent.com/fixture?sig=x", true),
+            (
+                "https://github-cloud.githubusercontent.com/fixture?sig=x",
+                true,
+            ),
             ("https://github.com.evil.invalid/fixture", false),
             ("http://github.com/fixture", false),
             ("https://github.com@evil.invalid/fixture", false),
@@ -295,7 +336,10 @@ mod tests {
         ] {
             let batch = serde_json::json!({"transfer":"basic","objects":[{"oid":oid,"size":3,
                 "actions":{"download":{"href":href}}}]});
-            assert_eq!(validated_batch(serde_json::from_value(batch).unwrap(), &wanted).is_ok(), allowed);
+            assert_eq!(
+                validated_batch(serde_json::from_value(batch).unwrap(), &wanted).is_ok(),
+                allowed
+            );
         }
     }
 }

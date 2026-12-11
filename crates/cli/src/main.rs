@@ -194,7 +194,10 @@ fn main() -> ExitCode {
         ["backup", "capture-release", snapshot, destination, scratch, git, path, id, release, "--token-stdin", "--trusted", "--json"] => {
             capture_release(snapshot, (destination, scratch, git), (path, id, release))
         }
-        ["backup", kind @ ("capture-forge" | "capture-remote-git" | "capture-remote-wiki" | "capture-remote-lfs"), snapshot, destination, scratch, git, path, id, "--token-stdin", "--trusted", "--json"] => {
+        ["backup", kind @ ("capture-forge"
+        | "capture-remote-git"
+        | "capture-remote-wiki"
+        | "capture-remote-lfs"), snapshot, destination, scratch, git, path, id, "--token-stdin", "--trusted", "--json"] => {
             capture_provider_backup(snapshot, (destination, scratch, git), (path, id), kind)
         }
         ["backup", "capture-native", snapshot, destination, scratch, git, "--stdin", "--trusted", "--json"] => {
