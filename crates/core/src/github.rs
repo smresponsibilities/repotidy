@@ -2171,4 +2171,40 @@ mod tests {
             assert_eq!(trace.len(), if truncated { 6 } else { 8 });
         }
     }
+
+    #[test]
+    fn winget_overlap_preserves_verified_rename_and_incomplete_search() {
+        let page = search_page(
+            12,
+            true,
+            vec![serde_json::json!({
+                "number":7,"repository_url":"https://api.github.com/repos/microsoft/winget-pkgs",
+                "pull_request":{}
+            })],
+        );
+        let detail = deep_json(serde_json::json!({
+            "id":71,"number":7,"state":"closed","merged":true,
+            "head":{"sha":"a".repeat(40),"ref":"update"},
+            "base":{"sha":"b".repeat(40),"ref":"master",
+                "repo":{"id":197275551,"full_name":"microsoft/winget-pkgs"}}
+        }));
+        let m = mock(vec![
+            actor(),
+            page.clone(),
+            detail.clone(),
+            deep_json(serde_json::json!([{
+                "filename":"removed.yaml",
+                "previous_filename":"manifests/f/Fixture/Product/1.0.0/Fixture.Product.yaml"
+            }])),
+            detail,
+            page,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client.winget_overlap_report("Fixture.Product", "1.0.0").unwrap();
+        assert_eq!(report["matching_pulls"][0]["number"], 7);
+        assert_eq!(report["matching_pulls"][0]["merged"], true);
+        assert_eq!(report["search_incomplete"], true);
+        assert_eq!(report["duplicate_absence_proven"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 6);
+    }
 }

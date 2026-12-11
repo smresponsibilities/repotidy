@@ -1229,8 +1229,11 @@ impl Github {
         let input: WinGetPreview = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
         let before = self.winget_presence_report(&input.package, &input.version)?;
         let result = self.verified_package_preview("winget", release_id, asset_id, files, bytes)?;
+        let overlaps = self.winget_overlap_report(&input.package, &input.version)?;
         let after = self.winget_presence_report(&input.package, &input.version)?;
-        winget_destination_review(result, &before, &after)
+        let mut report = winget_destination_review(result, &before, &after)?;
+        apply_winget_overlap_review(&mut report, overlaps)?;
+        Ok(report)
     }
 
     /// Existing custom tap/bucket update review only. Both provider observations
@@ -1303,6 +1306,40 @@ impl Github {
             "remote_mutation":false
         }))
     }
+}
+
+fn apply_winget_overlap_review(
+    report: &mut serde_json::Value,
+    overlaps: serde_json::Value,
+) -> Result<(), Failure> {
+    if report["destination"]["path"] != overlaps["path"] {
+        return Err(Failure::EvidenceChanged);
+    }
+    let hits = overlaps["matching_pulls"]
+        .as_array()
+        .ok_or(Failure::Malformed)?;
+    let incomplete = overlaps["incomplete_file_lists"]
+        .as_array()
+        .ok_or(Failure::Malformed)?;
+    let partial = overlaps["search_incomplete"]
+        .as_bool()
+        .ok_or(Failure::Malformed)?;
+    if report["candidate_retained"] == true {
+        let state = if !hits.is_empty() {
+            Some("historical_overlap_review_required")
+        } else if partial || !incomplete.is_empty() {
+            Some("incomplete_history_review_required")
+        } else {
+            None
+        };
+        if let Some(state) = state {
+            report["state"] = state.into();
+            report["candidate_retained"] = false.into();
+            report["verified_preview"]["preview"]["files"] = serde_json::Value::Null;
+        }
+    }
+    report["overlap_evidence"] = overlaps;
+    Ok(())
 }
 
 fn winget_destination_review(

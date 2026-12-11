@@ -67,3 +67,5 @@ Homebrew first-add app-bundle cask preview shares Scoop's first-add gating and r
 WinGet destination reconnaissance uses the official repository's stable ID and nonrecursive pinned tree descent to avoid the oversized recursive listing, following [GitHub Git trees documentation](https://docs.github.com/en/rest/git/trees). Exact version path presence is separate from publication, overlapping PR search and native validation; no submission authority.
 
 WinGet package-plan now combines same-session authenticated release evidence and repeated pinned official destination presence. Existing versions or path collisions suppress the generated file bundle. The candidate remains manual-review-only; open/closed PR reconnaissance, ordering, schema and native install remain independent.
+
+WinGet plan adds bounded package-name search, verifies matching changed/renamed version paths against repeated exact PR detail, and withholds candidate for known overlap or incomplete search/file lists. Search indexing and alternate titles mean no full-history absence claim.

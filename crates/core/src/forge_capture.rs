@@ -351,6 +351,146 @@ fn tree_sha_valid(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+#[derive(Deserialize, Eq, PartialEq)]
+struct WingetSearchPage {
+    total_count: u64,
+    incomplete_results: bool,
+    items: Vec<WingetSearchHit>,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct WingetSearchHit {
+    number: u64,
+    repository_url: String,
+    pull_request: serde_json::Value,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct WingetPullDetail {
+    id: u64,
+    number: u64,
+    state: String,
+    merged: bool,
+    head: PackagePullRef,
+    base: WingetPullBase,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct WingetPullBase {
+    #[serde(flatten)]
+    reference: PackagePullRef,
+    repo: WingetPullRepo,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct WingetPullRepo {
+    id: u64,
+    full_name: String,
+}
+
+impl Github {
+    /// Search is a discovery hint, not exhaustive history. Verify matching
+    /// paths against bounded actual PR file lists and exact PR identities.
+    pub fn winget_overlap_report(
+        &self,
+        package: &str,
+        version: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        const REPO: &str = "microsoft/winget-pkgs";
+        let path = crate::winget::package_path(package, version).ok_or(Failure::InvalidPath)?;
+        let prefix = format!("{}/", path.to_ascii_lowercase());
+        let query = format!("repo:{REPO} is:pr \"{package}\" in:title,body");
+        let search = || -> Result<WingetSearchPage, Failure> {
+            let mut url = self.endpoint("search/issues")?;
+            url.query_pairs_mut()
+                .append_pair("q", &query)
+                .append_pair("sort", "created")
+                .append_pair("order", "desc")
+                .append_pair("per_page", "10");
+            let (mut page, _): (WingetSearchPage, _) = self.get(url)?;
+            let mut seen = BTreeSet::new();
+            if page.items.len() > 10
+                || page.items.len() as u64 > page.total_count
+                || page.items.iter().any(|row| {
+                    row.number == 0
+                        || !seen.insert(row.number)
+                        || row.repository_url != "https://api.github.com/repos/microsoft/winget-pkgs"
+                        || !row.pull_request.is_object()
+                })
+            {
+                return Err(Failure::Malformed);
+            }
+            page.items.sort_by_key(|row| row.number);
+            Ok(page)
+        };
+        let page = search()?;
+        let mut incomplete = Vec::new();
+        let mut hits = Vec::new();
+        for row in &page.items {
+            let read = || -> Result<WingetPullDetail, Failure> {
+                let (detail, _): (WingetPullDetail, _) =
+                    self.get(self.endpoint(&format!("repos/{REPO}/pulls/{}", row.number))?)?;
+                if detail.id == 0
+                    || detail.number != row.number
+                    || !matches!(detail.state.as_str(), "open" | "closed")
+                    || (detail.merged && detail.state != "closed")
+                    || detail.base.repo.id != 197275551
+                    || !detail.base.repo.full_name.eq_ignore_ascii_case(REPO)
+                    || !valid_package_pull_ref(&detail.head)
+                    || !valid_package_pull_ref(&detail.base.reference)
+                {
+                    return Err(Failure::EvidenceChanged);
+                }
+                Ok(detail)
+            };
+            let before = read()?;
+            let mut url = self.endpoint(&format!("repos/{REPO}/pulls/{}/files", row.number))?;
+            url.query_pairs_mut().append_pair("per_page", "100");
+            let (changes, headers): (Vec<PackageChange>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || changes.len() >= 100 {
+                incomplete.push(row.number);
+            }
+            let matches = |name: &str| name.to_ascii_lowercase().starts_with(&prefix);
+            let hit = changes.iter().any(|change| {
+                matches(&change.filename)
+                    || change.previous_filename.as_deref().is_some_and(matches)
+            });
+            if before != read()? {
+                return Err(Failure::EvidenceChanged);
+            }
+            if hit {
+                hits.push(serde_json::json!({
+                    "number":row.number,
+                    "provider_id":before.id,
+                    "state":before.state,
+                    "merged":before.merged,
+                    "head_sha":before.head.sha,
+                    "base_sha":before.base.reference.sha,
+                    "base_ref":before.base.reference.reference
+                }));
+            }
+        }
+        if page != search()? {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "package":package,
+            "version":version,
+            "path":path,
+            "search_total":page.total_count,
+            "search_incomplete":page.incomplete_results || page.total_count > page.items.len() as u64,
+            "incomplete_file_lists":incomplete,
+            "matching_pulls":hits,
+            "search_bindings_rechecked":true,
+            "duplicate_absence_proven":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 impl Github {
     /// WinGet's huge repository cannot safely be recursively enumerated.
     /// Walk only the canonical package/version path through bounded nonrecursive
