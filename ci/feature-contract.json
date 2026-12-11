@@ -154,7 +154,8 @@
       "snapshots::tests::historical_pages_and_changes_bound_output"
     ],
     "tui": [
-      "tui::tests::terminal_buffer_navigation_search_and_unknowns"
+      "tui::tests::terminal_buffer_navigation_search_and_unknowns",
+      "tui::tests::focus_changes_never_refresh_or_promote_historical_evidence"
     ],
     "winget": [
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",
