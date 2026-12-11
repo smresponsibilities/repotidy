@@ -242,6 +242,7 @@ def installed_cli(binary, name, out):
         conn = sqlite3.connect(ledger)
         conn.executescript("                    CREATE TABLE upstream(host TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(host,id));\n                    CREATE TABLE alias(host TEXT NOT NULL, upstream_id TEXT NOT NULL, path TEXT NOT NULL,\n                        PRIMARY KEY(host,upstream_id,path), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));\n                    CREATE TABLE workspace(host TEXT NOT NULL, id TEXT NOT NULL, upstream_host TEXT NOT NULL,\n                        upstream_id TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),\n                        PRIMARY KEY(host,id), FOREIGN KEY(upstream_host,upstream_id) REFERENCES upstream(host,id));\n                    CREATE TABLE recipe(host TEXT NOT NULL, upstream_id TEXT NOT NULL, name TEXT NOT NULL,\n                        revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL,\n                        PRIMARY KEY(host,upstream_id,name,revision), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));\n\n                    CREATE TABLE contribution(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,\n                        project TEXT NOT NULL, workspace_host TEXT, workspace_id TEXT,\n                        PRIMARY KEY(host,upstream_id,pr),\n                        FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id),\n                        FOREIGN KEY(workspace_host,workspace_id) REFERENCES workspace(host,id),\n                        CHECK((workspace_host IS NULL) = (workspace_id IS NULL)));\n                    CREATE TABLE contribution_event(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,\n                        event_id TEXT NOT NULL, kind TEXT NOT NULL, head TEXT, observed_at INTEGER NOT NULL,\n                        PRIMARY KEY(host,upstream_id,pr,event_id),\n                        FOREIGN KEY(host,upstream_id,pr) REFERENCES contribution(host,upstream_id,pr));\n                    PRAGMA application_id=1381256276;\n                    PRAGMA user_version=2;\n")
         conn.execute("INSERT INTO upstream VALUES (?,?,?)", ("github.com","42","fixture/upstream"))
+        conn.execute("INSERT INTO alias VALUES (?,?,?)", ("github.com","42","fixture/upstream"))
         conn.execute("INSERT INTO recipe VALUES (?,?,?,?,?)", ("github.com","42","private",1,"fixture-private-recipe-body"))
         conn.commit()
         conn.close()
@@ -259,6 +260,27 @@ def installed_cli(binary, name, out):
         knowledge_screen = run("tui_knowledge",["tui","--db",db,"--actor","1","--selection","2","--ledger",ledger,"--view","knowledge","--render","100","18"],2)
         assert "fixture/upstream" in knowledge_screen
         assert "fixture-private-recipe-body" not in knowledge_screen
+        assert hashlib.sha256(ledger.read_bytes()).hexdigest() == ledger_before
+        private = root / "private-ledger-exchange"
+        private.mkdir(mode=0o700)
+        portable = private / "portable.json"
+        export_args = ["knowledge","export-ledger","--db",ledger,"--output",portable]
+        run("ledger_export_requires_private_opt_in",export_args,4)
+        assert not portable.exists()
+        assert "fixture-private-recipe-body" not in run("ledger_export_private",export_args+["--include-private"],0)
+        original_portable = portable.read_bytes()
+        assert "fixture-private-recipe-body" in original_portable.decode("utf-8")
+        run("ledger_export_no_overwrite",export_args+["--include-private"],5)
+        assert portable.read_bytes() == original_portable
+        restored = private / "restored.db"
+        restore_args = ["knowledge","restore-ledger","--db",restored,"--stdin","--include-private"]
+        run("ledger_restore_bad_json",restore_args,4,"{}")
+        assert not restored.exists()
+        run("ledger_restore_new",restore_args,0,original_portable.decode("utf-8"))
+        run("ledger_restore_no_overwrite",restore_args,5,original_portable.decode("utf-8"))
+        second = private / "restored.json"
+        run("ledger_reexport",["knowledge","export-ledger","--db",restored,"--output",second,"--include-private"],0)
+        assert second.read_bytes() == original_portable
         assert hashlib.sha256(ledger.read_bytes()).hexdigest() == ledger_before
         run("mcp_knowledge_missing",knowledge_mcp+["--ledger",root/"missing-ledger.db"],5)
         assert not (root/"missing-ledger.db").exists()
