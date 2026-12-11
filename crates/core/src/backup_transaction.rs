@@ -80,9 +80,9 @@ fn capture_selected_formats(
         Component::ForgeMetadata,
         Component::Lfs,
     ]
-        .into_iter()
-        .filter(|component| semantic.contains(component))
-        .collect();
+    .into_iter()
+    .filter(|component| semantic.contains(component))
+    .collect();
     if !manifest.semantic_components.is_empty() {
         manifest.version = 2;
     }

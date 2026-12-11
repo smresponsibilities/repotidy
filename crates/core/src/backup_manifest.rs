@@ -122,9 +122,9 @@ impl BackupManifest {
             Component::ForgeMetadata,
             Component::Lfs,
         ]
-            .into_iter()
-            .filter(|component| self.semantic_components.contains(component))
-            .collect();
+        .into_iter()
+        .filter(|component| self.semantic_components.contains(component))
+        .collect();
         if expected != self.semantic_components
             || (expected.contains(&Component::Lfs)
                 && !self.components.iter().any(|row| {

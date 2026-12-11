@@ -363,11 +363,7 @@ mod tests {
         assert!(verify_object_set(&objects, &wanted).is_err());
         fs::copy(&source, &file).unwrap();
         assert_eq!(verify_object_set(&objects, &wanted), Ok(()));
-        assert!(verify_object_set(
-            &objects,
-            &BTreeMap::from([(oid, digest.bytes + 1)])
-        )
-        .is_err());
+        assert!(verify_object_set(&objects, &BTreeMap::from([(oid, digest.bytes + 1)])).is_err());
         fs::write(objects.join("extra"), b"extra").unwrap();
         assert!(verify_object_set(&objects, &wanted).is_err());
         fs::remove_file(objects.join("extra")).unwrap();
