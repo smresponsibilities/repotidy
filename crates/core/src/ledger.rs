@@ -230,7 +230,14 @@ pub const MAX_PORTABLE_LEDGER: usize = 16 * 1024 * 1024;
 type UpstreamRow = (String, String, String);
 type WorkspaceRow = (String, String, String, String, u8);
 type RecipeRow = (String, String, String, u32, String);
-type ContributionRow = (String, String, String, String, Option<String>, Option<String>);
+type ContributionRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
 type EventRow = (String, String, String, String, String, Option<String>, u64);
 
 /// Explicit private logical exchange; never used by the MCP index.
@@ -265,7 +272,9 @@ fn portable_rows<T: serde::de::DeserializeOwned>(
     let mut result = Vec::new();
     while let Some(row) = rows.next()? {
         let raw: String = row.get(0)?;
-        *budget = budget.checked_sub(raw.len() + 1).ok_or(LedgerError::Invalid)?;
+        *budget = budget
+            .checked_sub(raw.len() + 1)
+            .ok_or(LedgerError::Invalid)?;
         if result.len() >= 100_000 || raw.len() > 512 * 1024 {
             return Err(LedgerError::Invalid);
         }
@@ -282,7 +291,8 @@ fn portable_destination(path: &Path) -> Result<&Path> {
     }
     let parent = path.parent().ok_or(LedgerError::UnsafePath)?;
     let meta = std::fs::symlink_metadata(parent).map_err(|_| LedgerError::UnsafePath)?;
-    if !meta.is_dir() || meta.file_type().is_symlink()
+    if !meta.is_dir()
+        || meta.file_type().is_symlink()
         || !crate::private_root::backup_root_allowed(parent)
     {
         return Err(LedgerError::UnsafePath);
@@ -341,11 +351,18 @@ impl PortableLedger {
         use std::io::Write;
         let parent = portable_destination(destination)?;
         let bytes = self.json()?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)
+        let mut staged =
+            tempfile::NamedTempFile::new_in(parent).map_err(|_| LedgerError::BackupFailed)?;
+        staged
+            .write_all(&bytes)
             .map_err(|_| LedgerError::BackupFailed)?;
-        staged.write_all(&bytes).map_err(|_| LedgerError::BackupFailed)?;
-        staged.as_file().sync_all().map_err(|_| LedgerError::BackupFailed)?;
-        staged.persist_noclobber(destination).map_err(|_| LedgerError::BackupFailed)?;
+        staged
+            .as_file()
+            .sync_all()
+            .map_err(|_| LedgerError::BackupFailed)?;
+        staged
+            .persist_noclobber(destination)
+            .map_err(|_| LedgerError::BackupFailed)?;
         Ok(())
     }
 
@@ -1125,14 +1142,21 @@ mod tests {
         db.attach_workspace(&old, &upstream).unwrap();
         db.retire_workspace(&old).unwrap();
         db.attach_workspace(&id(3), &upstream).unwrap();
-        db.record_recipe(&upstream, "manifest", 1, "private fixture").unwrap();
-        db.record_contribution(&upstream, 7, &id(4), Some(&old)).unwrap();
-        db.record_event(&upstream, 7, &ContributionEvent {
-            event_id: "fixture:1".into(),
-            kind: EventKind::Merged,
-            head: Some("a".repeat(40)),
-            observed_at: 123,
-        }).unwrap();
+        db.record_recipe(&upstream, "manifest", 1, "private fixture")
+            .unwrap();
+        db.record_contribution(&upstream, 7, &id(4), Some(&old))
+            .unwrap();
+        db.record_event(
+            &upstream,
+            7,
+            &ContributionEvent {
+                event_id: "fixture:1".into(),
+                kind: EventKind::Merged,
+                head: Some("a".repeat(40)),
+                observed_at: 123,
+            },
+        )
+        .unwrap();
         let exported = db.export_portable().unwrap();
         let bytes = exported.json().unwrap();
         let imported = PortableLedger::parse(&bytes).unwrap();
@@ -1146,7 +1170,10 @@ mod tests {
         assert!(exported.write_private(&private).is_err());
         imported.restore_new(&destination).unwrap();
         assert_eq!(
-            Ledger::open_read_only(&destination).unwrap().export_portable().unwrap(),
+            Ledger::open_read_only(&destination)
+                .unwrap()
+                .export_portable()
+                .unwrap(),
             exported
         );
         assert!(imported.restore_new(&destination).is_err());
