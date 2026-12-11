@@ -150,6 +150,7 @@
       "winget::tests::winget_destination_review_withholds_existing_and_drifting_candidates"
     ],
     "mcp": [
+      "mcp::tests::modern_discovery_and_stateless_calls_preserve_read_only_scope",
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override",
       "mcp::tests::inventory_page_rejects_invalid_bounds_and_scope"
     ],

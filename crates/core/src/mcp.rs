@@ -1,9 +1,12 @@
-//! Legacy MCP 2025-11-25 stdio, fixed historical snapshot, no privileged tools.
+//! Bounded dual-era MCP stdio, fixed historical snapshot, no privileged tools.
 use crate::snapshots::Snapshot;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 
 const VERSION: &str = "2025-11-25";
+const MODERN_VERSION: &str = "2026-07-28";
+const VERSION_FIELD: &str = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES_FIELD: &str = "io.modelcontextprotocol/clientCapabilities";
 const MAX_LINE: u64 = 65536;
 const MAX_MESSAGES: usize = 128;
 
@@ -46,6 +49,79 @@ fn page(snapshot: &Snapshot, arguments: Option<&Value>) -> Option<Value> {
     snapshot.inventory_page(offset, limit).ok()
 }
 
+fn tool_result(snapshot: &Snapshot, params: &Value) -> Option<Value> {
+    let arguments = params.get("arguments");
+    match params["name"].as_str() {
+        Some("inventory_summary")
+            if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
+        {
+            Some(snapshot.group_summary())
+        }
+        Some("inventory_page") => page(snapshot, arguments),
+        _ => None,
+    }
+}
+
+fn server_info() -> Value {
+    json!({"name":"repotidy","version":env!("CARGO_PKG_VERSION")})
+}
+
+fn modern_response(id: &Value, mut result: Value) -> Value {
+    result["resultType"] = json!("complete");
+    result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":server_info()});
+    response(id, result)
+}
+
+fn modern_request(id: &Value, message: &Value, snapshot: &Snapshot) -> Value {
+    let params = &message["params"];
+    let meta = &params["_meta"];
+    let Some(version) = meta[VERSION_FIELD].as_str() else {
+        return error(id, -32602, "Missing protocol version");
+    };
+    if version.len() > 64 || version.chars().any(char::is_control) {
+        return error(id, -32602, "Invalid protocol version");
+    }
+    if version != MODERN_VERSION {
+        return json!({"jsonrpc":"2.0","id":id,"error":{
+            "code":-32022,"message":"Unsupported protocol version",
+            "data":{"supported":[MODERN_VERSION,VERSION],"requested":version}
+        }});
+    }
+    if !meta[CAPABILITIES_FIELD].is_object() {
+        return error(id, -32602, "Missing client capabilities");
+    }
+    let Some(fields) = params.as_object() else {
+        return error(id, -32602, "Invalid params");
+    };
+    match message["method"].as_str() {
+        Some("server/discover" | "ping" | "tools/list") if fields.len() != 1 => {
+            error(id, -32602, "Invalid params or unsupported cursor")
+        }
+        Some("server/discover") => modern_response(
+            id,
+            json!({"supportedVersions":[MODERN_VERSION,VERSION],"capabilities":{"tools":{}}}),
+        ),
+        Some("ping") => modern_response(id, json!({})),
+        Some("tools/list") => modern_response(id, json!({"tools":[tool(),page_tool()]})),
+        Some("tools/call")
+            if fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "_meta" | "name" | "arguments")) =>
+        {
+            match tool_result(snapshot, params) {
+                Some(value) => modern_response(
+                    id,
+                    json!({"content":[{"type":"text","text":value.to_string()}],
+                        "structuredContent":value,"isError":false}),
+                ),
+                None => error(id, -32602, "Unknown tool or invalid arguments"),
+            }
+        }
+        Some("tools/call") => error(id, -32602, "Invalid params"),
+        _ => error(id, -32601, "Method not available"),
+    }
+}
+
 /// Fixed allowlist. The client cannot choose a database, scope, URL or command.
 pub fn serve(
     mut reader: impl BufRead,
@@ -79,6 +155,11 @@ pub fn serve(
                     continue;
                 } else if !(id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()) {
                     error(&Value::Null, -32600, "Invalid request")
+                } else if message["params"]["_meta"].get(VERSION_FIELD).is_some()
+                    || method == Some("server/discover")
+                    || (!initialized && method != Some("initialize"))
+                {
+                    modern_request(id, &message, snapshot)
                 } else {
                     match method {
                         Some("initialize") if !initialized => {
@@ -102,18 +183,7 @@ pub fn serve(
                         }
                         Some("tools/call") if ready => {
                             let params = &message["params"];
-                            let arguments = params.get("arguments");
-                            let result = match params["name"].as_str() {
-                                Some("inventory_summary")
-                                    if arguments.is_none_or(|v| {
-                                        v.as_object().is_some_and(|o| o.is_empty())
-                                    }) =>
-                                {
-                                    Some(snapshot.group_summary())
-                                }
-                                Some("inventory_page") => page(snapshot, arguments),
-                                _ => None,
-                            };
+                            let result = tool_result(snapshot, params);
                             match result {
                                 Some(value) => response(
                                     id,
@@ -141,6 +211,49 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modern_discovery_and_stateless_calls_preserve_read_only_scope() {
+        let snapshot = crate::report::demo();
+        let meta = json!({
+            "io.modelcontextprotocol/protocolVersion":MODERN_VERSION,
+            "io.modelcontextprotocol/clientCapabilities":{}
+        });
+        let requests = [
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "_meta":meta,"name":"inventory_page","arguments":{"offset":0,"limit":1}}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"server/discover","params":{"_meta":meta}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":meta}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+                "_meta":meta,"name":"inventory_summary","arguments":{"db":"private"}}}),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/list","params":{"_meta":{
+                "io.modelcontextprotocol/protocolVersion":"1900-01-01",
+                "io.modelcontextprotocol/clientCapabilities":{}}}}),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/list","params":{"_meta":{
+                "io.modelcontextprotocol/protocolVersion":MODERN_VERSION}}}),
+            json!({"jsonrpc":"2.0","id":7,"method":"tools/list"}),
+        ];
+        let input = requests
+            .iter()
+            .map(|request| format!("{request}\n"))
+            .collect::<String>();
+        let mut output = Vec::new();
+        serve(input.as_bytes(), &mut output, &snapshot).unwrap();
+        let rows: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0]["result"]["resultType"], "complete");
+        assert_eq!(rows[0]["result"]["structuredContent"]["live_authority"], false);
+        assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
+        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(rows[3]["error"]["code"], -32602);
+        assert_eq!(rows[4]["error"]["code"], -32022);
+        assert_eq!(rows[5]["error"]["code"], -32602);
+        assert_eq!(rows[6]["error"]["code"], -32602);
+    }
 
     #[test]
     fn inventory_page_rejects_invalid_bounds_and_scope() {
