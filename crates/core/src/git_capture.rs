@@ -263,7 +263,12 @@ fn exceeds_budget(path: &Path, limit: u64) -> std::io::Result<bool> {
     let mut bytes = 0u64;
     let mut entries = 0usize;
     while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(directory)? {
+        let children = match fs::read_dir(directory) {
+            Ok(children) => children,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in children {
             let entry = entry?;
             let meta = match fs::symlink_metadata(entry.path()) {
                 Ok(meta) => meta,
@@ -306,7 +311,10 @@ fn remote_refs(
         authorization,
     )?;
     let mut normalized = Vec::new();
-    for line in listing.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+    for line in listing
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+    {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         let (oid, name) = split_tab(line)?;
         normalized.extend_from_slice(name);
@@ -406,8 +414,8 @@ fn mirror_selected(
         authorization,
     )?;
     runner.run(&mirror, &["fsck", "--full"], None)?;
-    let local = crate::backup::parse_refs(&runner.refs(&mirror)?)
-        .map_err(|_| CaptureError::Incomplete)?;
+    let local =
+        crate::backup::parse_refs(&runner.refs(&mirror)?).map_err(|_| CaptureError::Incomplete)?;
     let head = runner.run(&mirror, &["symbolic-ref", "-q", "HEAD"], None)?;
     let oid = runner.run(&mirror, &["rev-parse", "--verify", "HEAD"], None)?;
     let head = head.strip_suffix(b"\n").ok_or(CaptureError::Incomplete)?;
@@ -425,7 +433,9 @@ fn mirror_selected(
     // The actual mirror configuration must not retain a credential.
     let config = fs::read(mirror.join("config")).map_err(|_| CaptureError::Io)?;
     if authorization.is_some_and(|header| {
-        config.windows(header.len()).any(|window| window == header.as_bytes())
+        config
+            .windows(header.len())
+            .any(|window| window == header.as_bytes())
     }) {
         return Err(CaptureError::Incomplete);
     }

@@ -877,9 +877,9 @@ fn git_basic_header(bytes: &[u8]) -> zeroize::Zeroizing<String> {
         let b = chunk.get(1).copied().unwrap_or(0);
         let c = chunk.get(2).copied().unwrap_or(0);
         result.push(ALPHABET[usize::from(a >> 2)] as char);
-        result.push(ALPHABET[usize::from((a & 3) << 4 | b >> 4)] as char);
+        result.push(ALPHABET[usize::from(((a & 3) << 4) | (b >> 4))] as char);
         result.push(if chunk.len() > 1 {
-            ALPHABET[usize::from((b & 15) << 2 | c >> 6)] as char
+            ALPHABET[usize::from(((b & 15) << 2) | (c >> 6))] as char
         } else {
             '='
         });
@@ -2040,7 +2040,10 @@ mod tests {
             ("f", "Zg=="),
             ("fo", "Zm8="),
             ("foo", "Zm9v"),
-            ("x-access-token:fixture-only", "eC1hY2Nlc3MtdG9rZW46Zml4dHVyZS1vbmx5"),
+            (
+                "x-access-token:fixture-only",
+                "eC1hY2Nlc3MtdG9rZW46Zml4dHVyZS1vbmx5",
+            ),
         ] {
             assert_eq!(
                 git_basic_header(input.as_bytes()).as_str(),

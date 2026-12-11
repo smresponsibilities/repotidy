@@ -478,7 +478,12 @@ pub fn capture_forge_report(
 pub fn capture_remote_git_report(
     snapshot: [u8; 32],
     paths: (&Path, &Path, &Path),
-    target: (&crate::github::Github, &crate::inventory::RepoId, &str, bool),
+    target: (
+        &crate::github::Github,
+        &crate::inventory::RepoId,
+        &str,
+        bool,
+    ),
     save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
     load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<serde_json::Value, StreamError> {
