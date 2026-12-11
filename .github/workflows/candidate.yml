@@ -65,6 +65,49 @@ jobs:
               shutil.copy2("target/release/repotidy", binary)
               installed_cli(binary, "candidate", Path("evidence"))
           PY
+      - name: Offline Cargo source installation and removal fixture
+        run: |
+          set -euo pipefail
+          export EXPECTED_TARGET=x86_64-unknown-linux-gnu
+          export PYTHONPATH=ci
+          export CARGO_TARGET_DIR="$PWD/target"
+          python - <<'PY'
+          import hashlib, json, os, subprocess, tempfile
+          from pathlib import Path
+          from installed_e2e import installed_cli
+          evidence = Path("evidence")
+          records = []
+          def run(name, args):
+              result = subprocess.run(args, capture_output=True, text=True,
+                                      encoding="utf-8", timeout=600)
+              (evidence / ("cargo-source-" + name + ".log")).write_text(
+                  result.stdout + result.stderr, encoding="utf-8")
+              records.append({"step": name, "exit": result.returncode})
+              result.check_returncode()
+              return result.stdout
+          with tempfile.TemporaryDirectory(prefix="repotidy-cargo-install-") as tmp:
+              root = Path(tmp)
+              try:
+                  run("install", ["cargo", "install", "--path", "crates/cli",
+                                  "--locked", "--offline", "--root", tmp])
+                  binary = root / "bin" / "repotidy"
+                  assert binary.is_file()
+                  installed_cli(binary, "cargo-source", evidence)
+                  version = run("version", [str(binary), "--version"]).strip()
+                  assert version == run("candidate-version", ["target/release/repotidy",
+                                                               "--version"]).strip()
+                  digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+                  run("uninstall", ["cargo", "uninstall", "--root", tmp, "repotidy"])
+                  assert not binary.exists()
+                  (evidence / "cargo-source-install.json").write_text(json.dumps({
+                      "commit": os.environ["GITHUB_SHA"], "version": version,
+                      "sha256": digest, "steps": records,
+                      "scope": "offline local workspace path only; not crates.io publication or install"
+                  }, indent=2), encoding="utf-8")
+              finally:
+                  (evidence / "cargo-source-steps.json").write_text(
+                      json.dumps(records, indent=2), encoding="utf-8")
+          PY
       - name: Verify source was not changed by validation
         run: git diff --exit-code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
