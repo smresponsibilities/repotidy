@@ -394,6 +394,32 @@ mod tests {
     }
 
     #[test]
+    fn resize_preserves_historical_selection_filter_and_focus() {
+        let snapshot = crate::report::demo();
+        let mut dashboard = Dashboard::new(&snapshot, None, None, None);
+        assert!(dashboard.select_view("Changes"));
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert!(!dashboard.handle_event(key(KeyCode::Char('/'))));
+        assert!(!dashboard.handle_event(key(KeyCode::Char('z'))));
+        assert!(!dashboard.handle_event(key(KeyCode::Enter)));
+        assert!(!dashboard.handle_event(Event::FocusLost));
+        let before = render_text(&dashboard, 100, 24).unwrap();
+        assert!(before.contains("not absence proof"));
+        assert!(before.contains("UNFOCUSED"));
+        assert!(!dashboard.handle_event(Event::Resize(100, 6)));
+        assert!(render_text(&dashboard, 100, 6)
+            .unwrap()
+            .contains("Resize terminal"));
+        assert!(!dashboard.handle_event(Event::Resize(100, 24)));
+        assert_eq!(render_text(&dashboard, 100, 24).unwrap(), before);
+        assert!(!dashboard.handle_event(Event::FocusGained));
+        let after = render_text(&dashboard, 100, 24).unwrap();
+        assert!(after.contains("READ ONLY"));
+        assert!(after.contains("not absence proof"));
+        assert!(after.contains("NOT LIVE AUTHORITY"));
+    }
+
+    #[test]
     fn terminal_buffer_navigation_search_and_unknowns() {
         let snapshot = crate::report::demo();
         let mut dashboard = Dashboard::new(&snapshot, None, None, None);

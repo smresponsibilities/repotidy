@@ -30,7 +30,7 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 def interactive_terminal(binary):
-    import fcntl, pty, select, struct, termios, time
+    import fcntl, pty, select, signal, struct, termios, time
     binary = binary.resolve()
     evidence = out
     results = []
@@ -70,6 +70,17 @@ def interactive_terminal(binary):
                 start = len(transcript)
                 os.write(master, b"/zzzzzzzzzz\r")
                 expect(b"not absence proof", start)
+                # openpty does not establish a controlling terminal for this child.
+                # Set the real PTY geometry and explicitly deliver its resize signal.
+                start = len(transcript)
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 6, 100, 0, 0))
+                process.send_signal(signal.SIGWINCH)
+                expect(b"Resize terminal", start)
+                start = len(transcript)
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+                process.send_signal(signal.SIGWINCH)
+                expect(b"Changes", start)
+                expect(b"not absence proof", start)
                 os.write(master, exit_key)
                 deadline = time.monotonic() + 10
                 while process.poll() is None and time.monotonic() < deadline:
@@ -83,7 +94,8 @@ def interactive_terminal(binary):
                 assert b"\x1b[?1004l" in transcript
                 assert termios.tcgetattr(slave) == original
                 results.append({"exit":name,"returncode":2,
-                                "terminal_restored":True,"navigation":True})
+                                "terminal_restored":True,"navigation":True,
+                                "resize_preserved_selection_and_filter":True})
             finally:
                 if process is not None and process.poll() is None:
                     process.kill()
@@ -205,6 +217,11 @@ try:
                 assert run("deb-upgraded-receipt",["dpkg-query","-W","-f=${Status}\t${Version}","repotidy-ci-fixture"]).strip() == "install ok installed\t0.1.1"
                 assert digest("/usr/bin/repotidy")==digest(binary)
                 installed_cli("/usr/bin/repotidy", "deb-upgrade", out)
+                # Exercise an actual package-manager downgrade in the disposable VM.
+                run("deb-rollback",["sudo","dpkg","-i",deb])
+                assert run("deb-rollback-receipt",["dpkg-query","-W","-f=${Status}\t${Version}","repotidy-ci-fixture"]).strip() == "install ok installed\t0.1.0"
+                assert digest("/usr/bin/repotidy")==digest(binary)
+                installed_cli("/usr/bin/repotidy", "deb-rollback", out)
                 upgrade_versions = ["0.1.0", "0.1.1"]
             finally:
                 run("deb-remove",["sudo","dpkg","-r","repotidy-ci-fixture"])
@@ -331,6 +348,7 @@ try:
         "commit": sha, "source_tree": tree, "target": os.environ["EXPECTED_TARGET"],
         "rustc": rust, "binary_sha256": digest(binary), "lock_sha256": digest("Cargo.lock"),
         "package_versions": upgrade_versions,
+        "rollback": "0.1.1 to 0.1.0 package receipt and installed journey" if os.environ["EXPECTED_TARGET"] == "x86_64-unknown-linux-gnu" else "not exercised",
         "install": "portable ZIP plus native DEB, PKG or MSI fixture install/upgrade/launch/remove; unsigned, not release",
         "upgrade_scope": "package metadata version changes; both packages contain the same exact candidate executable"
     }

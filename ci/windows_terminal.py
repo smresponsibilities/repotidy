@@ -54,13 +54,21 @@ with tempfile.TemporaryDirectory(prefix="repotidy-conpty-") as tmp:
             start = len(transcript)
             child.write("/zzzzzzzzzz\r")
             expect("not absence proof", start)
+            start = len(transcript)
+            child.setwinsize(6, 100)
+            expect("Resize terminal", start)
+            start = len(transcript)
+            child.setwinsize(24, 100)
+            expect("Changes", start)
+            expect("not absence proof", start)
             child.write(exit_key)
             deadline = time.monotonic() + 15
             while child.isalive():
                 assert time.monotonic() < deadline, (name, "exit timeout")
                 pump()
             assert child.exitstatus == 2, (name, child.exitstatus)
-            results.append({"exit":name,"returncode":2,"navigation":True})
+            results.append({"exit":name,"returncode":2,"navigation":True,
+                            "resize_preserved_selection_and_filter":True})
         finally:
             if child is not None:
                 if child.isalive():
