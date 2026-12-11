@@ -427,7 +427,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-
     #[test]
     fn semantic_release_capture_rehearses_selected_files_after_source_loss() {
         let root = tempfile::tempdir().unwrap();

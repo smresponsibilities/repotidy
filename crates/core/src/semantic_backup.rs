@@ -90,7 +90,9 @@ pub(crate) fn verify_release_set(root: &Path) -> Result<(), StreamError> {
         {
             return Err(StreamError::Invalid);
         }
-        total = total.checked_add(asset.size).ok_or(StreamError::Oversized)?;
+        total = total
+            .checked_add(asset.size)
+            .ok_or(StreamError::Oversized)?;
         if total > MAX_ARTIFACT {
             return Err(StreamError::Oversized);
         }
@@ -102,7 +104,10 @@ pub(crate) fn verify_release_set(root: &Path) -> Result<(), StreamError> {
     }
     for entry in fs::read_dir(root).map_err(|_| StreamError::Io)? {
         let entry = entry.map_err(|_| StreamError::Io)?;
-        let name = entry.file_name().into_string().map_err(|_| StreamError::Invalid)?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| StreamError::Invalid)?;
         if !expected.remove(&name) {
             return Err(StreamError::Invalid);
         }
@@ -219,7 +224,7 @@ mod tests {
         assert!(verify_forge_snapshot(&path).is_err());
         data["omitted"] = serde_json::json!(OMITTED);
         let issue = serde_json::json!({"id":1,"number":1,"title":"fixture","state":"open"});
-        data["issues_and_pulls"] = serde_json::json!([issue.clone(),issue]);
+        data["issues_and_pulls"] = serde_json::json!([issue.clone(), issue]);
         fs::write(&path, data.to_string()).unwrap();
         assert!(verify_forge_snapshot(&path).is_err());
     }
