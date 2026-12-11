@@ -57,6 +57,13 @@ def interactive_terminal(binary):
                 expect(b"HISTORICAL")
                 assert b"\x1b[?1049h" in transcript
                 assert termios.tcgetattr(slave) != original
+                assert b"\x1b[?1004h" in transcript
+                start = len(transcript)
+                os.write(master, b"\x1b[O")
+                expect(b"UNFOCUSED", start)
+                start = len(transcript)
+                os.write(master, b"\x1b[I")
+                expect(b"READ ONLY", start)
                 start = len(transcript)
                 os.write(master, b"\t")
                 expect(b"Changes", start)
@@ -73,6 +80,7 @@ def interactive_terminal(binary):
                     transcript.extend(os.read(master, 65536))
                 assert b"\x1b[?1049l" in transcript
                 assert b"\x1b[?25h" in transcript
+                assert b"\x1b[?1004l" in transcript
                 assert termios.tcgetattr(slave) == original
                 results.append({"exit":name,"returncode":2,
                                 "terminal_restored":True,"navigation":True})
