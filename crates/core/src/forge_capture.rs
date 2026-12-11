@@ -432,7 +432,9 @@ impl Github {
                     break;
                 }
                 [entry]
-                    if entry.path == component && entry.kind == "tree" && entry.mode == "040000" =>
+                    if entry.path == component
+                        && entry.kind == "tree"
+                        && entry.mode == "040000" =>
                 {
                     sha = entry.sha.clone();
                 }
