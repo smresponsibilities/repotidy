@@ -361,6 +361,57 @@ pub fn capture_rehearsed_report(
     }
 }
 
+/// Acquire one explicitly selected provider observation into a private temporary
+/// source, then use the existing manifest-last encrypted capture and rehearsal.
+/// Caller must supply a trusted private, quiescent scratch root; temporary
+/// plaintext is not secure-erased and crash leftovers remain possible.
+pub fn capture_forge_report(
+    snapshot: [u8; 32],
+    paths: (&Path, &Path, &Path),
+    target: (&crate::github::Github, &crate::inventory::RepoId, &str),
+    save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<serde_json::Value, StreamError> {
+    use std::io::Write;
+    let (destination, scratch, git) = paths;
+    if snapshot == [0; 32] || [destination, scratch, git].iter().any(|path| !path.is_absolute()) {
+        return Err(StreamError::Invalid);
+    }
+    let meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err(StreamError::Invalid);
+    }
+    let (provider, repo, path) = target;
+    let observation = provider.forge_observation(repo, path).map_err(|_| StreamError::Recovery)?;
+    let bytes = Zeroizing::new(serde_json::to_vec(&observation).map_err(|_| StreamError::Invalid)?);
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(StreamError::Oversized);
+    }
+    let mut file = tempfile::NamedTempFile::new_in(scratch).map_err(|_| StreamError::Io)?;
+    file.write_all(&bytes).map_err(|_| StreamError::Io)?;
+    file.as_file().sync_all().map_err(|_| StreamError::Io)?;
+    let plan = serde_json::json!({"schema_version":1,"artifacts":[{
+        "component":"forge_metadata","path":file.path(),"format":"forge_observation_v1"
+    }]});
+    let mut report = capture_rehearsed_report(snapshot, paths, plan.to_string().as_bytes(), save, load)?;
+    file.close().map_err(|_| StreamError::Io)?;
+    report["provider_acquisition_observed_this_session"] = true.into();
+    report["provider_repository_id"] = repo.provider_id().into();
+    report["provider_provenance_verified"] = false.into();
+    report["provider_metadata_atomic"] = false.into();
+    Ok(report)
+}
+
 /// The journal is a non-authoritative local attempt record and same-scratch
 /// exclusive claim. It is not a key-store transaction or a global lock.
 struct CaptureJournal {
