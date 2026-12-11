@@ -152,8 +152,8 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
         || omissions.len() != observation.omitted.len()
         || omissions.len() > 64
         || OMITTED.iter().any(|item| {
-            !(expanded && matches!(*item, "issue comments" | "PR reviews and threads"))
-                && !omissions.contains(item)
+            !(omissions.contains(item)
+                || expanded && matches!(*item, "issue comments" | "PR reviews and threads"))
         })
         || (expanded && !omissions.contains("PR thread resolution and complete PR details"))
     {
