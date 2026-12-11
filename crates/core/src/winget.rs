@@ -824,12 +824,15 @@ pub fn brew_multi_preview(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
             || !digests.insert(&asset.artifact.sha256)
             || !asset.path.is_absolute()
             || asset.asset_name.len() > 128
-            || !asset.asset_name.ends_with(&format!("-{}.tar.gz", asset.target))
+            || !asset
+                .asset_name
+                .ends_with(&format!("-{}.tar.gz", asset.target))
             || asset.asset_name.starts_with('.')
             || asset.asset_name.contains("..")
-            || !asset.asset_name.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
-            })
+            || !asset
+                .asset_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         {
             return Err(Failure::Malformed);
         }
@@ -1328,6 +1331,115 @@ impl Github {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct MultiReleasePlan {
+    schema_version: u32,
+    asset_ids: std::collections::BTreeMap<String, u64>,
+    preview: serde_json::Value,
+}
+
+fn multi_release_ids(plan: &MultiReleasePlan, input: &BrewMulti) -> Result<(), Failure> {
+    let ids: std::collections::BTreeSet<_> = plan.asset_ids.values().copied().collect();
+    if plan.schema_version != 1
+        || !(2..=4).contains(&input.platforms.len())
+        || plan.asset_ids.len() != input.platforms.len()
+        || ids.len() != plan.asset_ids.len()
+        || ids.contains(&0)
+        || input
+            .platforms
+            .iter()
+            .any(|p| !plan.asset_ids.contains_key(&p.target))
+    {
+        return Err(Failure::Malformed);
+    }
+    Ok(())
+}
+
+fn multi_release_binding(
+    release: &serde_json::Value,
+    evidence: &serde_json::Value,
+    name: &str,
+    id: u64,
+) -> Result<(), Failure> {
+    if release["release"] != evidence["release"]
+        || release["repository"] != evidence["repository"]
+        || release["repository_path"] != evidence["repository_path"]
+        || evidence["asset"]["id"].as_u64() != Some(id)
+        || evidence["asset"]["name"].as_str() != Some(name)
+        || !release["assets"]
+            .as_array()
+            .is_some_and(|rows| rows.contains(&evidence["asset"]))
+    {
+        return Err(Failure::EvidenceChanged);
+    }
+    let checksum = release["assets"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == "SHA256SUMS.txt"))
+        .ok_or(Failure::EvidenceChanged)?;
+    if evidence["checksums_asset_id"] != checksum["id"]
+        || evidence["checksums_digest"] != checksum["digest"]
+    {
+        return Err(Failure::EvidenceChanged);
+    }
+    Ok(())
+}
+
+impl Github {
+    /// Authenticate all platform artifacts against one release observation.
+    pub fn verified_brew_multi(
+        &self,
+        release_id: u64,
+        sums: &std::path::Path,
+        bytes: &[u8],
+    ) -> Result<serde_json::Value, Failure> {
+        if bytes.len() > 512 * 1024 || release_id == 0 || !sums.is_absolute() {
+            return Err(Failure::Malformed);
+        }
+        let plan: MultiReleasePlan =
+            serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        let config = serde_json::to_vec(&plan.preview).map_err(|_| Failure::Malformed)?;
+        let input: BrewMulti = serde_json::from_slice(&config).map_err(|_| Failure::Malformed)?;
+        multi_release_ids(&plan, &input)?;
+        let preview = brew_multi_preview(&config)?;
+        let before = self.release_report(&input.product, &input.repository, release_id)?;
+        let mut evidence_rows = Vec::new();
+        for asset in &input.platforms {
+            let asset_id = plan.asset_ids[&asset.target];
+            let evidence = self.release_asset_report(
+                &input.product,
+                &input.repository,
+                release_id,
+                asset_id,
+                &asset.asset_name,
+                (&asset.path, sums),
+            )?;
+            let binding = serde_json::json!({
+                "product":input.product,"repository":input.repository,
+                "version":input.version,"local_artifact":asset.artifact
+            });
+            validate_preview_binding(&binding, &evidence)?;
+            multi_release_binding(&before, &evidence, &asset.asset_name, asset_id)?;
+            evidence_rows.push(serde_json::json!({
+                "target":asset.target,"evidence":evidence
+            }));
+        }
+        if before != self.release_report(&input.product, &input.repository, release_id)?
+            || preview != brew_multi_preview(&config)?
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,"completeness":"partial","channel":"brew-multi",
+            "preview":preview,"release":before,"platform_evidence":evidence_rows,
+            "release_asset_bindings_verified":true,"release_observations_agree":true,
+            "archive_layout_verified":false,"destination_revalidated":false,
+            "duplicate_absence_proven":false,"installation_verified":false,
+            "submission_authorized":false,"remote_mutation":false
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Destination {
     repository: crate::inventory::RepoId,
     path: String,
@@ -1731,6 +1843,29 @@ mod tests {
         );
         input["existing_sha256"] = "b".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
+    }
+
+    #[test]
+    fn multi_release_binding_rejects_cross_release_and_checksum_drift() {
+        let asset = serde_json::json!({"id":7,"name":"fixture.tar.gz","digest":"sha256:asset"});
+        let sums = serde_json::json!({"id":8,"name":"SHA256SUMS.txt","digest":"sha256:sums"});
+        let release = serde_json::json!({
+            "repository":{"host":"github.com","provider_id":42},
+            "repository_path":"fixture/repo","release":{"id":3,"tag_name":"v1.0.0"},
+            "assets":[asset,sums]
+        });
+        let mut evidence = serde_json::json!({
+            "repository":release["repository"],"repository_path":release["repository_path"],
+            "release":release["release"],"asset":asset,
+            "checksums_asset_id":8,"checksums_digest":"sha256:sums"
+        });
+        assert!(multi_release_binding(&release, &evidence, "fixture.tar.gz", 7).is_ok());
+        assert!(multi_release_binding(&release, &evidence, "fixture.tar.gz", 9).is_err());
+        evidence["release"]["id"] = 4.into();
+        assert!(multi_release_binding(&release, &evidence, "fixture.tar.gz", 7).is_err());
+        evidence["release"] = release["release"].clone();
+        evidence["checksums_digest"] = "sha256:changed".into();
+        assert!(multi_release_binding(&release, &evidence, "fixture.tar.gz", 7).is_err());
     }
 
     #[test]
