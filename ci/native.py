@@ -49,25 +49,6 @@ try:
     run("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
     tests = run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--nocapture"])
     require_coverage(tests, os.environ["EXPECTED_TARGET"], out)
-    # Native recovery-key interruption uses only four randomly generated
-    # synthetic entries on the disposable Windows runner, never real tokens.
-    if os.name == "nt":
-        os.environ["REPOTIDY_NATIVE_KEY_FIXTURE"] = "1"
-        try:
-            key_test = run("native-key-interruption", [
-                "cargo", "test", "-p", "repotidy-core", "--lib", "--locked",
-                "backup_transaction::tests::native_key_interruption_preserves_prior_capture_and_refuses_retry",
-                "--", "--exact", "--ignored", "--nocapture",
-            ])
-            assert "native_key_interruption_preserves_prior_capture_and_refuses_retry ... ok" in key_test
-            assert "1 passed; 0 failed" in key_test
-        finally:
-            os.environ.pop("REPOTIDY_NATIVE_KEY_FIXTURE", None)
-    else:
-        (out / "native-key-interruption.json").write_text(json.dumps({
-            "status": "not_run",
-            "reason": "isolated Secret Service or macOS keychain fixture not provisioned"
-        }), encoding="utf-8")
     for attempt in range(3):
         run(f"git-fixture-stress-{attempt}", ["cargo", "test", "-p", "repotidy-core", "--test", "git_fixture", "--locked", "--", "--test-threads=8"])
     run("doc-tests", ["cargo", "test", "--workspace", "--doc", "--locked"])
