@@ -64,6 +64,7 @@ pub struct Supplemental {
     scope: Option<crate::inventory::Scope>,
     attention: Option<Value>,
     releases: Option<Value>,
+    journal: Option<Value>,
 }
 
 impl Supplemental {
@@ -111,7 +112,29 @@ impl Supplemental {
             scope: Some(scope.clone()),
             attention,
             releases,
+            journal: None,
         })
+    }
+
+    /// Explicit local selection only. The marker has no authenticated
+    /// association with the inventory scope or a verified backup.
+    pub fn with_journal(
+        mut self,
+        snapshot: [u8; 32],
+        scratch: &std::path::Path,
+    ) -> io::Result<Self> {
+        if self.scope.is_none() || !scratch.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "explicit scope and absolute scratch required",
+            ));
+        }
+        self.journal = Some(
+            crate::backup_transaction::capture_journal_report(snapshot, scratch).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid selected journal")
+            })?,
+        );
+        Ok(self)
     }
 
     fn report(&self, snapshot: &Snapshot, name: &str) -> Option<Value> {
@@ -121,6 +144,15 @@ impl Supplemental {
             .is_some_and(|scope| scope != &snapshot.scope)
         {
             return None;
+        }
+        if name == "backup_journal" {
+            return Some(json!({
+                "schema_version":1,"session_scope":snapshot.scope,
+                "journal":self.journal,"journal_scope_authenticated":false,
+                "completeness":if self.journal.is_some() {"unauthenticated_marker"} else {"unknown"},
+                "live_authority":false,"restore_rehearsed":false,
+                "retention_authorized":false,"retry_authorized":false,"remote_mutation":false
+            }));
         }
         let value = match name {
             "attention_history" => &self.attention,
@@ -150,6 +182,7 @@ fn tools() -> Vec<Value> {
         tool(), page_tool(), changes_tool(),
         supplemental_tool("attention_history", "Read the explicitly selected historical attention projection, never current merge authority."),
         supplemental_tool("release_queue", "Read the explicitly selected historical release obligations, never installation or submission authority."),
+        supplemental_tool("backup_journal", "Inspect explicitly selected local journal markers; no authenticated scope, restore, retention or retry authority."),
     ]
 }
 
@@ -180,7 +213,7 @@ fn tool_result(
                 })),
             }
         }
-        Some(name @ ("attention_history" | "release_queue"))
+        Some(name @ ("attention_history" | "release_queue" | "backup_journal"))
             if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
         {
             supplemental.report(snapshot, name)
@@ -427,7 +460,7 @@ mod tests {
             false
         );
         assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
-        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 6);
         for row in &rows[1..=2] {
             assert_eq!(row["result"]["cacheScope"], "private");
             assert_eq!(row["result"]["ttlMs"], 0);
@@ -467,7 +500,7 @@ mod tests {
     fn supplemental_tools_refuse_unselected_and_cross_scope_evidence() {
         let snapshot = crate::report::demo();
         let empty = Supplemental::default();
-        for name in ["attention_history", "release_queue"] {
+        for name in ["attention_history", "release_queue", "backup_journal"] {
             let result = tool_result(&snapshot, None, &empty, &json!({"name":name})).unwrap();
             assert_eq!(result["completeness"], "unknown");
             assert_eq!(result["live_authority"], false);
@@ -483,6 +516,42 @@ mod tests {
         other.selection += 1;
         let wrong = Supplemental::load(&other, None, None, 1).unwrap();
         assert!(serve_with_evidence(b"".as_slice(), Vec::new(), &snapshot, None, &wrong).is_err());
+    }
+
+    #[test]
+    fn journal_tool_pins_untrusted_markers_without_scope_or_restore_authority() {
+        let snapshot = crate::report::demo();
+        let root = tempfile::tempdir().unwrap();
+        let id = [8; 32];
+        let journal = root.path().join(format!("repotidy-capture-{}", "08".repeat(32)));
+        std::fs::create_dir(&journal).unwrap();
+        for phase in ["staged", "captured", "verified"] {
+            std::fs::write(journal.join(phase), b"repotidy-capture-journal-v1\n").unwrap();
+        }
+        let selected = Supplemental::load(&snapshot.scope, None, None, 1)
+            .unwrap()
+            .with_journal(id, root.path())
+            .unwrap();
+        std::fs::remove_file(journal.join("verified")).unwrap();
+        let report = tool_result(
+            &snapshot,
+            None,
+            &selected,
+            &json!({"name":"backup_journal"}),
+        )
+        .unwrap();
+        assert_eq!(report["journal"]["journal_state"], "verified_marker_observed");
+        for key in [
+            "journal_scope_authenticated", "live_authority", "restore_rehearsed",
+            "retention_authorized", "retry_authorized", "remote_mutation",
+        ] {
+            assert_eq!(report[key], false);
+        }
+        assert!(Supplemental::default().with_journal(id, root.path()).is_err());
+        assert!(Supplemental::load(&snapshot.scope, None, None, 1)
+            .unwrap()
+            .with_journal([0; 32], root.path())
+            .is_err());
     }
 
     #[test]
