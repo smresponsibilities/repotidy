@@ -76,6 +76,7 @@
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
       "git_capture::remote_tests::selected_remote_mirror_roundtrips_refs_and_head_without_source",
+      "encrypted_bound_lfs_rehearses_without_source_and_refuses_missing_objects",
       "encrypted_git_pair_rehearsal_requires_trusted_git"
     ],
     "git_evidence": [

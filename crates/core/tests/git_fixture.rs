@@ -527,3 +527,79 @@ fn e2e_encrypted_repository_lifecycle() {
     fs::write(tampered, bytes).unwrap();
     assert!(rehearse_selected_with_git(snapshot, &destination, &root, &git, load).is_err());
 }
+
+#[test]
+fn encrypted_bound_lfs_rehearses_without_source_and_refuses_missing_objects() {
+    use repotidy_core::backup_manifest::Component;
+    use repotidy_core::backup_stream::StreamError;
+    use repotidy_core::backup_transaction::{capture_rehearsed_report, rehearse_selected_with_git};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use zeroize::Zeroizing;
+
+    let fixture = Fixture::new();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let asset = root.join("asset");
+    fs::write(&asset, b"lfs fixture").unwrap();
+    let digest = repotidy_core::backup::hash_artifact(&asset, 1024).unwrap();
+    let oid = digest.sha256;
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n",
+        digest.bytes
+    );
+    fixture.commit("pointer", &pointer);
+    let objects = root.join("objects");
+    let folder = objects.join(&oid[..2]).join(&oid[2..4]);
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(&oid);
+    let keys = RefCell::new(BTreeMap::new());
+    let save = |id: &[u8; 32], key: &[u8; 32]| {
+        keys.borrow_mut().insert(*id, Zeroizing::new(*key));
+        Ok(())
+    };
+    let load = |id: &[u8; 32]| {
+        keys.borrow()
+            .get(id)
+            .map(|key| Zeroizing::new(**key))
+            .ok_or(StreamError::Recovery)
+    };
+    let plan = serde_json::json!({"schema_version":1,"artifacts":[
+        {"component":"git_objects","path":source,"format":"git_bundle"},
+        {"component":"lfs","path":objects,"format":"lfs_bound_objects"}
+    ]})
+    .to_string();
+    let missing = root.join("missing");
+    assert!(capture_rehearsed_report(
+        [50; 32],
+        (&missing, &root, &git),
+        plan.as_bytes(),
+        save,
+        load,
+    )
+    .is_err());
+    assert!(!missing.exists());
+    assert!(keys.borrow().is_empty());
+    fs::copy(&asset, &file).unwrap();
+    let destination = root.join("bound");
+    let snapshot = [54; 32];
+    let report = capture_rehearsed_report(
+        snapshot,
+        (&destination, &root, &git),
+        plan.as_bytes(),
+        save,
+        load,
+    )
+    .unwrap();
+    assert_eq!(report["selected_git_lfs_pointer_set_verified"], true);
+    assert_eq!(report["retention_authorized"], false);
+    fs::rename(source, root.join("offline-source")).unwrap();
+    fs::remove_dir_all(objects).unwrap();
+    let recovered = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
+    assert!(recovered.semantic_components.contains(&Component::Lfs));
+}
