@@ -87,6 +87,22 @@ def installed_cli(binary, name, out):
         assert page["repositories"] == history["repositories"]
         assert page["live_authority"] is False and page["next_offset"] is None
         assert responses[4]["error"]["code"] == -32602
+        modern_meta = {"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                       "io.modelcontextprotocol/clientCapabilities":{}}
+        modern_messages = [
+            {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":modern_meta}},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":modern_meta,"name":"inventory_summary"}},
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":modern_meta,"name":"inventory_page","arguments":{"offset":0,"limit":1}}},
+        ]
+        modern = [json.loads(line) for line in run("mcp_modern",["mcp","--db",db,"--actor","1","--selection","2"],2,"".join(json.dumps(m)+"\n" for m in modern_messages)).splitlines()]
+        assert modern[0]["result"]["supportedVersions"][0] == "2026-07-28"
+        assert modern[1]["result"]["structuredContent"] == groups
+        assert modern[2]["result"]["structuredContent"] == page
+        screen = run("tui_render",["tui","--db",db,"--actor","1","--selection","2","--render","100","18"],2)
+        assert "fixture/historical-repo" in screen and "NOT LIVE AUTHORITY" in screen
+        (out / f"terminal-{name}.txt").write_text(screen, encoding="utf-8")
+        assert "Resize" in run("tui_small",["tui","--demo","--render","10","4"],2)
+        run("tui_noninteractive_refusal",["tui","--demo"],4)
         assert hashlib.sha256(db.read_bytes()).hexdigest() == before
         report = root / "historical.html"
         report_args = ["report","--db",db,"--actor","1","--selection","2","--output",report]

@@ -133,6 +133,9 @@
       "snapshots::tests::historical_changes_preserve_partial_missing_and_stable_identity",
       "snapshots::tests::historical_pages_and_changes_bound_output"
     ],
+    "tui": [
+      "tui::tests::terminal_buffer_navigation_search_and_unknowns"
+    ],
     "winget": [
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",
       "winget::tests::blob_identity_and_scoop_metadata_are_bounded_and_inert",
@@ -167,6 +170,7 @@
     ],
     "cli": [
       "version_and_help",
+      "tui_render_is_read_only_and_invalid_dimensions_are_refused",
       "live_scan_is_blocked_in_ci_without_reading_credentials",
       "report_creates_new_file_without_overwriting",
       "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci",

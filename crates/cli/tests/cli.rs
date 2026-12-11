@@ -765,3 +765,16 @@ fn portable_export_rejects_invalid_snapshot_before_reading_key() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn tui_render_is_read_only_and_invalid_dimensions_are_refused() {
+    let screen = invoke(&["tui", "--demo", "--render", "100", "18"]);
+    assert_eq!(screen.status.code(), Some(2));
+    let text = String::from_utf8(screen.stdout).unwrap();
+    assert!(text.contains("HISTORICAL"));
+    assert!(text.contains("NOT LIVE AUTHORITY"));
+    let invalid = invoke(&["tui", "--demo", "--render", "0", "18"]);
+    assert_eq!(invalid.status.code(), Some(4));
+    let non_terminal = invoke(&["tui", "--demo"]);
+    assert_eq!(non_terminal.status.code(), Some(4));
+}

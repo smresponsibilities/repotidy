@@ -31,6 +31,7 @@ pub mod required_checks;
 pub mod retention;
 pub mod semantic_backup;
 pub mod snapshots;
+pub mod tui;
 pub mod winget;
 
 /// Evidence for an applicable safety condition.

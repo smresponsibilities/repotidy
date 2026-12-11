@@ -1,0 +1,274 @@
+//! Read-only terminal view of the same scoped historical models as CLI/MCP.
+use crate::snapshots::Snapshot;
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
+use ratatui::backend::{CrosstermBackend, TestBackend};
+use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::style::{Modifier, Style};
+use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
+use ratatui::{Frame, Terminal};
+use serde_json::Value;
+use std::io;
+
+const TABS: [&str; 7] = [
+    "Inventory", "Changes", "Groups", "Knowledge", "Releases", "Attention", "Backup",
+];
+
+/// Control characters and non-ASCII formatting are never emitted to the terminal.
+fn inert(value: &str) -> String {
+    value
+        .chars()
+        .take(512)
+        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+        .collect()
+}
+
+fn json_rows(value: Option<&Value>, field: &str) -> Vec<String> {
+    value
+        .and_then(|report| report[field].as_array())
+        .map(|rows| rows.iter().take(1000).map(|row| inert(&row.to_string())).collect())
+        .unwrap_or_else(|| vec!["UNKNOWN: no selected historical evidence".into()])
+}
+
+pub struct Dashboard {
+    heading: String,
+    rows: [Vec<String>; 7],
+    tab: usize,
+    cursor: usize,
+    query: String,
+    searching: bool,
+}
+
+impl Dashboard {
+    pub fn new(
+        snapshot: &Snapshot,
+        changes: Option<&Value>,
+        knowledge: Option<&Value>,
+        releases: Option<&Value>,
+    ) -> Self {
+        let mut repos: Vec<_> = snapshot.repositories.iter().collect();
+        repos.sort_by(|a, b| a.id.cmp(&b.id));
+        let inventory = repos
+            .into_iter()
+            .map(|repo| {
+                format!(
+                    "{}  #{}  {} {}",
+                    inert(&repo.path),
+                    repo.id.provider_id(),
+                    if repo.fork { "FORK" } else { "ORIGINAL" },
+                    if repo.archived { "ARCHIVED" } else { "ACTIVE" }
+                )
+            })
+            .collect();
+        let groups = snapshot.group_summary();
+        let group_rows = json_rows(Some(&groups), "groups");
+        let change_rows = match changes {
+            Some(report) => {
+                let mut rows = vec![format!(
+                    "Changed: {} | Newly observed: {} | Not observed: {}",
+                    report["changed_count"], report["newly_observed_count"], report["not_observed_count"]
+                )];
+                for field in ["changed", "newly_observed", "not_observed"] {
+                    rows.extend(json_rows(Some(report), field).into_iter().map(|row| format!("{field}: {row}")));
+                }
+                if report["truncated"] == true {
+                    rows.push("PARTIAL: change list truncated".into());
+                }
+                rows
+            }
+            None => vec!["UNKNOWN: two historical observations required".into()],
+        };
+        Self {
+            heading: format!(
+                "HISTORICAL / STALE | {} | actor {} selection {} | observed {}",
+                if snapshot.failure.is_none() { "source complete then" } else { "PARTIAL source" },
+                snapshot.scope.actor.provider_id(),
+                snapshot.scope.selection,
+                snapshot.observed_at
+            ),
+            rows: [
+                inventory, change_rows, group_rows,
+                json_rows(knowledge, "upstreams"),
+                json_rows(releases, "rows"),
+                vec!["UNKNOWN: no persisted attention queue supplied; no live scan".into()],
+                vec!["UNKNOWN: no authenticated recovery manifest supplied".into()],
+            ],
+            tab: 0,
+            cursor: 0,
+            query: String::new(),
+            searching: false,
+        }
+    }
+
+    fn filtered(&self) -> Vec<&str> {
+        let query = self.query.to_ascii_lowercase();
+        self.rows[self.tab]
+            .iter()
+            .filter(|row| query.is_empty() || row.to_ascii_lowercase().contains(&query))
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn key(&mut self, key: KeyEvent) -> bool {
+        if key.kind == KeyEventKind::Release {
+            return false;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            return true;
+        }
+        if self.searching {
+            match key.code {
+                KeyCode::Esc | KeyCode::Enter => self.searching = false,
+                KeyCode::Backspace => { self.query.pop(); self.cursor = 0; }
+                KeyCode::Char(c) if c.is_ascii_graphic() || c == ' ' => {
+                    if self.query.len() < 100 {
+                        self.query.push(c);
+                        self.cursor = 0;
+                    }
+                }
+                _ => {}
+            }
+            return false;
+        }
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return true,
+            KeyCode::Tab | KeyCode::Right => {
+                self.tab = (self.tab + 1) % TABS.len();
+                self.cursor = 0;
+                self.query.clear();
+            }
+            KeyCode::BackTab | KeyCode::Left => {
+                self.tab = (self.tab + TABS.len() - 1) % TABS.len();
+                self.cursor = 0;
+                self.query.clear();
+            }
+            KeyCode::Char('/') => self.searching = true,
+            KeyCode::Char('x') => { self.query.clear(); self.cursor = 0; }
+            KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Down => self.cursor = self.cursor.saturating_add(1),
+            KeyCode::PageUp => self.cursor = self.cursor.saturating_sub(10),
+            KeyCode::PageDown => self.cursor = self.cursor.saturating_add(10),
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.cursor = self.filtered().len().saturating_sub(1),
+            _ => {}
+        }
+        self.cursor = self.cursor.min(self.filtered().len().saturating_sub(1));
+        false
+    }
+
+    fn draw(&self, frame: &mut Frame<'_>) {
+        let area = frame.area();
+        if area.width < 20 || area.height < 8 {
+            frame.render_widget(Paragraph::new("Resize terminal. q: quit"), area);
+            return;
+        }
+        let areas = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3), Constraint::Min(1), Constraint::Length(2),
+            ])
+            .split(area);
+        frame.render_widget(
+            Paragraph::new(format!("{}\n[{}]  {}/{}", self.heading, TABS[self.tab], self.tab + 1, TABS.len()))
+                .block(Block::default().borders(Borders::BOTTOM)),
+            areas[0],
+        );
+        let rows = self.filtered();
+        let visible = usize::from(areas[1].height.saturating_sub(2)).max(1);
+        let first = self.cursor.saturating_sub(visible.saturating_sub(1));
+        let items: Vec<_> = if rows.is_empty() {
+            vec![ListItem::new("No matching rows (not absence proof)")]
+        } else {
+            rows.iter()
+                .enumerate()
+                .skip(first)
+                .take(visible)
+                .map(|(index, row)| {
+                    let selected = index == self.cursor;
+                    let marker = if selected { "> " } else { "  " };
+                    let item = ListItem::new(format!("{marker}{row}"));
+                    if selected { item.style(Style::default().add_modifier(Modifier::BOLD)) } else { item }
+                })
+                .collect()
+        };
+        let title = format!("{} of {} | NOT LIVE AUTHORITY", rows.len(), self.rows[self.tab].len());
+        frame.render_widget(List::new(items).block(Block::default().borders(Borders::ALL).title(title)), areas[1]);
+        frame.render_widget(
+            Paragraph::new(format!(
+                "{} / search: {}\nTab/←/→ view | ↑↓ scroll | x clear | q quit",
+                if self.searching { "EDIT" } else { "READ ONLY" }, inert(&self.query)
+            )),
+            areas[2],
+        );
+    }
+}
+
+/// Actual Ratatui buffer rendering, deterministic and independent of TTY.
+pub fn render_text(dashboard: &Dashboard, width: u16, height: u16) -> io::Result<String> {
+    if !(1..=200).contains(&width) || !(1..=100).contains(&height) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "terminal dimensions"));
+    }
+    let mut terminal = Terminal::new(TestBackend::new(width, height))?;
+    terminal.draw(|frame| dashboard.draw(frame))?;
+    let mut text = String::new();
+    for row in terminal.backend().buffer().content.chunks(usize::from(width)) {
+        for cell in row {
+            text.push_str(cell.symbol());
+        }
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+struct Restore;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let _ = terminal::disable_raw_mode();
+        let _ = crossterm::execute!(io::stdout(), LeaveAlternateScreen, crossterm::cursor::Show);
+    }
+}
+
+/// The real terminal is entered only by explicit CLI selection, never by MCP.
+pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
+    terminal::enable_raw_mode()?;
+    let _restore = Restore;
+    let mut stdout = io::stdout();
+    crossterm::execute!(stdout, EnterAlternateScreen, crossterm::cursor::Hide)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    loop {
+        terminal.draw(|frame| dashboard.draw(frame))?;
+        if let Event::Key(key) = event::read()? {
+            if dashboard.key(key) {
+                return Ok(());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_buffer_navigation_search_and_unknowns() {
+        let snapshot = crate::report::demo();
+        let mut dashboard = Dashboard::new(&snapshot, None, None, None);
+        let before = render_text(&dashboard, 100, 18).unwrap();
+        assert!(before.contains("HISTORICAL"));
+        assert!(before.contains("NOT LIVE AUTHORITY"));
+        assert!(render_text(&dashboard, 10, 4).unwrap().contains("Resize"));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(!dashboard.key(key(KeyCode::Tab)));
+        assert!(render_text(&dashboard, 100, 18).unwrap().contains("two historical observations"));
+        for _ in 0..4 {
+            dashboard.key(key(KeyCode::Tab));
+        }
+        assert!(render_text(&dashboard, 100, 18).unwrap().contains("UNKNOWN"));
+        dashboard.key(key(KeyCode::Char('/')));
+        dashboard.key(key(KeyCode::Char('z')));
+        dashboard.key(key(KeyCode::Enter));
+        assert!(render_text(&dashboard, 100, 18).unwrap().contains("not absence proof"));
+        assert!(dashboard.key(key(KeyCode::Char('q'))));
+        assert_eq!(inert("abc\u{1b}[31m"), "abc?[31m");
+    }
+}
