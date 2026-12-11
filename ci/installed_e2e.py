@@ -259,6 +259,28 @@ def installed_cli(binary, name, out):
         queue = json.loads(run("release_queue",["release","queue","--db",release_db,"--actor","1","--selection","2","--json"],2))
         assert len(queue["rows"]) == 1 and queue["rows"][0]["decision"]["state"] == "unknown"
         assert queue["submission_authorized"] is False
+        selected_mcp = ["mcp","--db",db,"--actor","1","--selection","2",
+                        "--attention-db",attention_db,"--releases",release_db]
+        evidence_calls = [
+            {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":modern_meta,"name":"attention_history"}},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":modern_meta,"name":"release_queue"}},
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":modern_meta,"name":"release_queue","arguments":{"db":"forbidden"}}},
+        ]
+        evidence_input = "".join(json.dumps(m)+"\n" for m in evidence_calls)
+        evidence = [json.loads(line) for line in run("mcp_selected_evidence",selected_mcp,2,evidence_input).splitlines()]
+        assert evidence[0]["result"]["structuredContent"] == stored
+        selected_queue = evidence[1]["result"]["structuredContent"]
+        # The independent CLI and MCP sessions may start in different seconds.
+        assert selected_queue["scope"] == queue["scope"]
+        assert selected_queue["rows"][0]["decision"] == queue["rows"][0]["decision"]
+        assert selected_queue["submission_authorized"] is False
+        assert evidence[2]["error"]["code"] == -32602
+        missing = [json.loads(line) for line in run("mcp_unselected_evidence",selected_mcp[:7],2,evidence_input).splitlines()]
+        for row in missing[:2]:
+            assert row["result"]["structuredContent"]["completeness"] == "unknown"
+        absent_evidence = root / "never-created-attention.db"
+        run("mcp_missing_evidence",selected_mcp[:7]+["--attention-db",absent_evidence],5)
+        assert not absent_evidence.exists()
         other = json.loads(run("release_queue_other_scope",["release","queue","--db",release_db,"--actor","1","--selection","3","--json"],2))
         assert not other["rows"]
         pref_db = root / "preferences.db"
