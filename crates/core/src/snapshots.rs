@@ -113,6 +113,100 @@ impl Snapshot {
         })
     }
 
+    /// Stable-ID ordered pages of the explicitly selected historical snapshot.
+    pub fn inventory_page(&self, offset: usize, limit: usize) -> Result<serde_json::Value> {
+        if !self.validate() || limit == 0 || limit > 100 || offset > self.repositories.len() {
+            return Err(StoreError::Invalid);
+        }
+        let mut rows: Vec<_> = self.repositories.iter().collect();
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        let end = (offset + limit).min(rows.len());
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":self.scope,
+            "completeness":"historical",
+            "source_complete":self.failure.is_none(),
+            "observed_at_unix":self.observed_at,
+            "warnings":self.failure.into_iter().collect::<Vec<_>>(),
+            "repositories":&rows[offset..end],
+            "total_count":rows.len(),
+            "next_offset":(end < rows.len()).then_some(end),
+            "live_authority":false,
+            "retention_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+
+    /// Compare observations, never infer deletion, creation, or current access.
+    pub fn changes_since(&self, previous: &Self) -> Result<serde_json::Value> {
+        if !self.validate()
+            || !previous.validate()
+            || self.scope != previous.scope
+            || self.observed_at <= previous.observed_at
+        {
+            return Err(StoreError::Invalid);
+        }
+        let old: std::collections::BTreeMap<_, _> = previous
+            .repositories
+            .iter()
+            .map(|repo| (&repo.id, repo))
+            .collect();
+        let new: std::collections::BTreeMap<_, _> =
+            self.repositories.iter().map(|repo| (&repo.id, repo)).collect();
+        let mut changed = Vec::new();
+        let mut newly_observed = Vec::new();
+        let mut not_observed = Vec::new();
+        let mut counts = [0usize; 4];
+        for (id, repo) in &new {
+            match old.get(id) {
+                Some(before) if before == repo => counts[0] += 1,
+                Some(before) => {
+                    counts[1] += 1;
+                    if changed.len() < 1000 {
+                        changed.push(serde_json::json!({"before":before,"after":repo}));
+                    }
+                }
+                None => {
+                    counts[2] += 1;
+                    if newly_observed.len() < 1000 {
+                        newly_observed.push(*repo);
+                    }
+                }
+            }
+        }
+        for (id, repo) in &old {
+            if !new.contains_key(id) {
+                counts[3] += 1;
+                if not_observed.len() < 1000 {
+                    not_observed.push(*repo);
+                }
+            }
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":self.scope,
+            "completeness":"historical",
+            "previous_observed_at_unix":previous.observed_at,
+            "observed_at_unix":self.observed_at,
+            "previous_source_complete":previous.failure.is_none(),
+            "source_complete":self.failure.is_none(),
+            "previous_warnings":previous.failure.into_iter().collect::<Vec<_>>(),
+            "warnings":self.failure.into_iter().collect::<Vec<_>>(),
+            "unchanged_count":counts[0],
+            "changed_count":counts[1],
+            "newly_observed_count":counts[2],
+            "not_observed_count":counts[3],
+            "changed":changed,
+            "newly_observed":newly_observed,
+            "not_observed":not_observed,
+            "truncated":counts[1..].iter().any(|&count| count > 1000),
+            "absence_proven":false,
+            "live_authority":false,
+            "retention_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+
     fn validate(&self) -> bool {
         let valid_id = |id: &RepoId| RepoId::new(id.host(), id.provider_id()).as_ref() == Some(id);
         self.observed_at > 0
@@ -250,6 +344,28 @@ impl SnapshotStore {
         Ok(())
     }
 
+    /// Both rows are read by one SQLite statement, not two moving latest queries.
+    pub fn latest_changes(&self, scope: &Scope) -> Result<Option<serde_json::Value>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT observed_at,payload FROM snapshot WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY observed_at DESC LIMIT 2",
+        )?;
+        let mut rows = stmt.query(params![
+            scope.actor.host(),
+            scope.actor.provider_id().to_string(),
+            scope.selection.to_string()
+        ])?;
+        let mut observations = Vec::new();
+        while let Some(row) = rows.next()? {
+            let at: i64 = row.get(0)?;
+            let raw: String = row.get(1)?;
+            observations.push(Self::decode(scope, at, &raw)?);
+        }
+        match observations.as_slice() {
+            [latest, previous] => latest.changes_since(previous).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// Historical only: never represents revalidated access or authorization.
     pub fn latest(&self, scope: &Scope) -> Result<Option<Snapshot>> {
         let raw: Option<(i64, String)> = self.conn.query_row(
@@ -260,17 +376,21 @@ impl SnapshotStore {
         let Some((at, raw)) = raw else {
             return Ok(None);
         };
+        Self::decode(scope, at, &raw).map(Some)
+    }
+
+    fn decode(scope: &Scope, at: i64, raw: &str) -> Result<Snapshot> {
         if raw.len() > 32 * 1024 * 1024 {
             return Err(StoreError::Invalid);
         }
-        let data: Snapshot = serde_json::from_str(&raw).map_err(|_| StoreError::Invalid)?;
+        let data: Snapshot = serde_json::from_str(raw).map_err(|_| StoreError::Invalid)?;
         if !data.validate()
             || &data.scope != scope
             || i64::try_from(data.observed_at).ok() != Some(at)
         {
             return Err(StoreError::Invalid);
         }
-        Ok(Some(data))
+        Ok(data)
     }
 }
 
@@ -551,6 +671,71 @@ mod tests {
             .query_row("SELECT count(*) FROM snapshot", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn historical_changes_preserve_partial_missing_and_stable_identity() {
+        let selected = scope(1, 1);
+        let mut db = SnapshotStore::in_memory().unwrap();
+        let first = fixture(selected.clone(), 10);
+        db.record(&first).unwrap();
+        assert!(db.latest_changes(&selected).unwrap().is_none());
+        let mut next = fixture(selected.clone(), 20);
+        next.repositories[0].path = "fixture/renamed".into();
+        next.repositories.push(Repository {
+            id: RepoId::new("github.com", 43).unwrap(),
+            path: "fixture/new".into(),
+            fork: false,
+            archived: false,
+        });
+        db.record(&next).unwrap();
+        db.record(&fixture(scope(2, 1), 25)).unwrap();
+        let changed = db.latest_changes(&selected).unwrap().unwrap();
+        assert_eq!(changed["changed_count"], 1);
+        assert_eq!(changed["newly_observed_count"], 1);
+        assert_eq!(changed["changed"][0]["before"]["path"], "fixture/repo");
+        assert_eq!(changed["changed"][0]["after"]["path"], "fixture/renamed");
+        let mut partial = fixture(selected.clone(), 30);
+        partial.failure = Some(Failure::RateLimited);
+        partial.repositories.clear();
+        db.record(&partial).unwrap();
+        let missing = db.latest_changes(&selected).unwrap().unwrap();
+        assert_eq!(missing["not_observed_count"], 2);
+        assert_eq!(missing["source_complete"], false);
+        assert_eq!(missing["absence_proven"], false);
+        assert_eq!(missing["retention_authorized"], false);
+        assert!(first.changes_since(&next).is_err());
+        assert!(next.changes_since(&fixture(scope(1, 2), 10)).is_err());
+        assert!(db.latest_changes(&scope(1, 2)).unwrap().is_none());
+    }
+
+    #[test]
+    fn historical_pages_and_changes_bound_output() {
+        let selected = scope(1, 1);
+        let first = fixture(selected.clone(), 10);
+        let mut next = fixture(selected, 20);
+        next.repositories = (100..1200)
+            .rev()
+            .map(|id| Repository {
+                id: RepoId::new("github.com", id).unwrap(),
+                path: format!("fixture/repo-{id}"),
+                fork: false,
+                archived: false,
+            })
+            .collect();
+        let page = next.inventory_page(0, 100).unwrap();
+        assert_eq!(page["repositories"][0]["id"]["provider_id"], 100);
+        assert_eq!(page["next_offset"], 100);
+        let tail = next.inventory_page(1099, 100).unwrap();
+        assert_eq!(tail["repositories"].as_array().unwrap().len(), 1);
+        assert!(tail["next_offset"].is_null());
+        assert!(next.inventory_page(1101, 1).is_err());
+        assert!(next.inventory_page(0, 101).is_err());
+        assert!(next.inventory_page(0, 0).is_err());
+        let changes = next.changes_since(&first).unwrap();
+        assert_eq!(changes["newly_observed_count"], 1100);
+        assert_eq!(changes["newly_observed"].as_array().unwrap().len(), 1000);
+        assert_eq!(changes["truncated"], true);
     }
 
     #[test]

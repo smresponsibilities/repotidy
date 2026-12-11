@@ -24,6 +24,28 @@ fn tool() -> Value {
     })
 }
 
+fn page_tool() -> Value {
+    json!({
+        "name":"inventory_page",
+        "description":"Read at most 100 stable-ID-ordered historical repository observations from the fixed snapshot.",
+        "inputSchema":{"type":"object","properties":{
+            "offset":{"type":"integer","minimum":0,"maximum":100000},
+            "limit":{"type":"integer","minimum":1,"maximum":100}
+        },"required":["offset","limit"],"additionalProperties":false},
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}
+    })
+}
+
+fn page(snapshot: &Snapshot, arguments: Option<&Value>) -> Option<Value> {
+    let args = arguments?.as_object()?;
+    if args.len() != 2 {
+        return None;
+    }
+    let offset = usize::try_from(args.get("offset")?.as_u64()?).ok()?;
+    let limit = usize::try_from(args.get("limit")?.as_u64()?).ok()?;
+    snapshot.inventory_page(offset, limit).ok()
+}
+
 /// Fixed allowlist. The client cannot choose a database, scope, URL or command.
 pub fn serve(
     mut reader: impl BufRead,
@@ -75,25 +97,32 @@ pub fn serve(
                             }
                         }
                         Some("ping") => response(id, json!({})),
-                        Some("tools/list") if ready => response(id, json!({"tools":[tool()]})),
+                        Some("tools/list") if ready => {
+                            response(id, json!({"tools":[tool(),page_tool()]}))
+                        }
                         Some("tools/call") if ready => {
                             let params = &message["params"];
                             let arguments = params.get("arguments");
-                            if params["name"] != "inventory_summary"
-                                || arguments
-                                    .is_some_and(|v| !v.as_object().is_some_and(|o| o.is_empty()))
-                            {
-                                error(id, -32602, "Unknown tool or invalid arguments")
-                            } else {
-                                let summary = snapshot.group_summary();
-                                response(
+                            let result = match params["name"].as_str() {
+                                Some("inventory_summary")
+                                    if arguments
+                                        .is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
+                                {
+                                    Some(snapshot.group_summary())
+                                }
+                                Some("inventory_page") => page(snapshot, arguments),
+                                _ => None,
+                            };
+                            match result {
+                                Some(value) => response(
                                     id,
                                     json!({
-                                        "content":[{"type":"text","text":summary.to_string()}],
-                                        "structuredContent":summary,
+                                        "content":[{"type":"text","text":value.to_string()}],
+                                        "structuredContent":value,
                                         "isError":false
                                     }),
-                                )
+                                ),
+                                None => error(id, -32602, "Unknown tool or invalid arguments"),
                             }
                         }
                         _ => error(id, -32601, "Method not available"),
@@ -111,6 +140,24 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_page_rejects_invalid_bounds_and_scope() {
+        let snapshot = crate::report::demo();
+        let result = page(&snapshot, Some(&json!({"offset":0,"limit":1}))).unwrap();
+        assert_eq!(result["next_offset"], 1);
+        assert_eq!(result["source_complete"], false);
+        assert_eq!(result["live_authority"], false);
+        for arguments in [
+            json!({"offset":-1,"limit":1}),
+            json!({"offset":0,"limit":101}),
+            json!({"offset":0,"limit":1,"scope":2}),
+            json!({"offset":0,"limit":"1"}),
+            json!({"offset":3,"limit":1}),
+        ] {
+            assert!(page(&snapshot, Some(&arguments)).is_none());
+        }
+    }
 
     #[test]
     fn fixed_tools_reject_mutation_and_scope_override() {

@@ -54,12 +54,21 @@ def installed_cli(binary, name, out):
                    "repositories":[{"id":{"host":"github.com","provider_id":4},
                                     "path":"fixture/historical-repo","fork":False,"archived":False}]}
         conn.execute("INSERT INTO snapshot VALUES (?,?,?,?,?)", ("github.com","1","2",123,json.dumps(payload)))
+        previous = json.loads(json.dumps(payload))
+        previous["observed_at"] = 100
+        previous["repositories"][0]["path"] = "fixture/old-name"
+        conn.execute("INSERT INTO snapshot VALUES (?,?,?,?,?)", ("github.com","1","2",100,json.dumps(previous)))
         conn.commit()
         conn.close()
         before = hashlib.sha256(db.read_bytes()).hexdigest()
         history = json.loads(run("history", ["history","--db",db,"--actor","1","--selection","2","--json"],2))
         assert history["live_authority"] is False and history["repositories"][0]["path"] == "fixture/historical-repo"
         assert run("wrong_scope_history", ["history","--db",db,"--actor","9","--selection","2","--json"],2) == ""
+        changes = json.loads(run("history_changes", ["history","--db",db,"--actor","1","--selection","2","--changes","--json"],2))
+        assert changes["changed_count"] == 1 and changes["absence_proven"] is False
+        assert changes["changed"][0]["before"]["path"] == "fixture/old-name"
+        assert changes["changed"][0]["after"]["path"] == "fixture/historical-repo"
+        assert run("wrong_scope_changes", ["history","--db",db,"--actor","9","--selection","2","--changes","--json"],2) == ""
         groups = json.loads(run("groups",["groups","--db",db,"--actor","1","--selection","2","--json"],2))
         assert groups["groups"][0]["owner_label"] == "fixture"
         assert groups["transfer_authorized"] is False
@@ -68,10 +77,16 @@ def installed_cli(binary, name, out):
             {"jsonrpc":"2.0","method":"notifications/initialized"},
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inventory_summary"}},
             {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_repo"}},
+            {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inventory_page","arguments":{"offset":0,"limit":1}}},
+            {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"inventory_page","arguments":{"offset":0,"limit":1,"db":"forbidden"}}},
         ]
         responses = [json.loads(line) for line in run("mcp",["mcp","--db",db,"--actor","1","--selection","2"],2,"".join(json.dumps(m)+"\n" for m in messages)).splitlines()]
         assert responses[1]["result"]["structuredContent"] == groups
         assert responses[2]["error"]["code"] == -32602
+        page = responses[3]["result"]["structuredContent"]
+        assert page["repositories"] == history["repositories"]
+        assert page["live_authority"] is False and page["next_offset"] is None
+        assert responses[4]["error"]["code"] == -32602
         assert hashlib.sha256(db.read_bytes()).hexdigest() == before
         report = root / "historical.html"
         report_args = ["report","--db",db,"--actor","1","--selection","2","--output",report]
