@@ -101,3 +101,8 @@ Previous checkpoint 436f7925aab09a1856b20359581c3e574be3ca89 certified in run 48
 ### Selected-artifact capture and multi-platform distribution
 
 Use `backup capture-native SNAPSHOT DEST SCRATCH GIT --stdin --trusted --json` only with a private staging directory and explicit selected artifact JSON. The command encrypts local copies, saves keys to the native store, and independently rehearses the capture. It never authorizes retention. Use `package-plan-multi RELEASE_ID SUMS CONFIG --token-stdin --json` for a read-only multi-platform formula candidate and pinned destination review. See docs/HANDOFF.md for exact schemas and limitations.
+
+
+## Portable recovery package creation candidate
+
+`repotidy backup export-portable SNAPSHOT CAPTURE SCRATCH GIT PACKAGE --key-stdin --trusted --json` accepts an independently generated, uniformly random, unique 32-byte wrapping key via noninteractive stdin. Keep that key in separate offline custody; do not reuse it or use a password. The application does not write or print the key. Explicit absolute private paths are required; the package must be outside capture and scratch. Selected capture is rehearsed using native keys, then the wrapped keys are independently reopened and rehearsal repeated before ciphertext-only no-clobber publication. A failed directory sync may leave the package; inspect before retry. Native credential access is blocked in GitHub Actions. Synthetic roundtrip and no-clobber regression and installed refusal guard authored. Actual native export, Windows ACL/privacy, release/forge semantics, interrupted journals, acquisition, key custody and complete backup remain unverified. No retention authorization. Local Rust and GitHub DNS unavailable; exact-head CI required.

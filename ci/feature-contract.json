@@ -106,7 +106,8 @@
     ],
     "recovery_export": [
       "recovery_export::tests::recover_backup_without_original_key_store",
-      "recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys"
+      "recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys",
+      "recovery_export::tests::portable_export_no_clobber_and_independent_recovery"
     ],
     "required_checks": [
       "required_checks::policy_tests::classic_and_effective_rules_preserve_integration_binding",
@@ -175,6 +176,7 @@
       "release_queue_missing_database_is_not_created",
       "preferences_reject_invalid_scope_before_storage",
       "portable_rehearsal_rejects_invalid_snapshot_before_reading_key",
+      "portable_export_rejects_invalid_snapshot_before_reading_key",
       "retention_preview_rejects_missing_input",
       "eligibility_recheck_validates_identity_before_opening_ledger",
       "guideline_rejects_arbitrary_document_paths",

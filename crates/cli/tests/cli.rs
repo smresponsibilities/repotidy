@@ -747,3 +747,21 @@ fn transfer_preflight_refuses_invalid_target_before_authentication() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn portable_export_rejects_invalid_snapshot_before_reading_key() {
+    let output = invoke(&[
+        "backup",
+        "export-portable",
+        "invalid",
+        "capture",
+        "scratch",
+        "git",
+        "package",
+        "--key-stdin",
+        "--trusted",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+}

@@ -190,6 +190,7 @@ def installed_cli(binary, name, out):
             ("guideline",["knowledge","guideline","fixture/upstream","42","a"*40,"CONTRIBUTING.md","--token-stdin","--json"]),
             ("capture_native",["backup","capture-native","09"*32,root/"never-capture",root/"scratch",root/"git","--stdin","--trusted","--json"]),
             ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
+            ("portable_export",["backup","export-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),
             ("winget_content",["winget-content","Fixture.Package","1.0","--token-stdin","--json"]),
