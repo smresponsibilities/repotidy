@@ -346,7 +346,6 @@ impl Github {
     }
 }
 
-
 fn valid_stack_ref(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
@@ -376,7 +375,10 @@ pub fn stack_graph(pulls: &[PrObservation]) -> serde_json::Value {
         unique &= ids.insert(pull.provider_pr_id) && pull.provider_pr_id != 0;
         if pull.state == PrState::Open {
             if let (Some(repo), Some(binding)) = (&pull.head_repository, &pull.stack_binding) {
-                heads.entry((repo, &binding.head_ref)).or_default().push(pull);
+                heads
+                    .entry((repo, &binding.head_ref))
+                    .or_default()
+                    .push(pull);
             }
         }
     }
@@ -471,16 +473,28 @@ mod stack_tests {
         let report = stack_graph(&[a.clone(), b.clone(), c.clone()]);
         assert_eq!(report["rows"][0]["status"], "parent_not_observed");
         assert_eq!(report["rows"][1]["status"], "observed_exact_dependency");
-        assert_eq!(report["rows"][1]["candidate_parent_ids"], serde_json::json!([1]));
+        assert_eq!(
+            report["rows"][1]["candidate_parent_ids"],
+            serde_json::json!([1])
+        );
         assert_eq!(report["rows"][2]["status"], "branch_commit_mismatch");
         assert_eq!(report["complete"], false);
         assert_eq!(report["merge_authorized"], false);
         c.stack_binding.as_mut().unwrap().head_ref = "one".into();
-        assert_eq!(stack_graph(&[a, b, c])["rows"][1]["status"], "ambiguous_parent");
+        assert_eq!(
+            stack_graph(&[a, b, c])["rows"][1]["status"],
+            "ambiguous_parent"
+        );
         let x = pull(4, "y", "x", 'd', 'c');
         let y = pull(5, "x", "y", 'c', 'd');
-        assert_eq!(stack_graph(&[x.clone(), y])["rows"][0]["status"], "dependency_cycle");
-        assert_eq!(stack_graph(&[x.clone(), x])["rows"][0]["status"], "duplicate_identity");
+        assert_eq!(
+            stack_graph(&[x.clone(), y])["rows"][0]["status"],
+            "dependency_cycle"
+        );
+        assert_eq!(
+            stack_graph(&[x.clone(), x])["rows"][0]["status"],
+            "duplicate_identity"
+        );
         assert!(!valid_stack_ref("../malicious"));
         assert!(!valid_stack_ref("bad\\ref"));
     }

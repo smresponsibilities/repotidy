@@ -21,6 +21,7 @@ jobs:
           cargo add --package repotidy-core ratatui@=0.30.2 --no-default-features --features crossterm
           cargo add --package repotidy-core crossterm@=0.29.0
           cargo update -p lru --precise 0.18.2
+          # Check the newer backend's infallible rendering API before exporting.
           cargo check --workspace --locked
           mkdir -p evidence
           cp Cargo.lock evidence/Cargo.lock

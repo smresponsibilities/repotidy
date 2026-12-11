@@ -266,8 +266,11 @@ pub fn render_text(dashboard: &Dashboard, width: u16, height: u16) -> io::Result
             "terminal dimensions",
         ));
     }
-    let mut terminal = Terminal::new(TestBackend::new(width, height))?;
-    terminal.draw(|frame| dashboard.draw(frame))?;
+    let mut terminal = Terminal::new(TestBackend::new(width, height))
+        .expect("bounded in-memory terminal initialization");
+    terminal
+        .draw(|frame| dashboard.draw(frame))
+        .expect("bounded in-memory terminal rendering");
     let mut text = String::new();
     for row in terminal
         .backend()
