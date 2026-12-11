@@ -298,3 +298,8 @@ Run `repotidy tui --db PATH --actor ID --selection ID [--ledger PATH] [--release
 ### Observed authored PR stack graph
 
 Authored PR discovery and attention reports now include exact repository/ref/SHA-bound candidate parent relationships, missing bindings, unobserved parents, commit mismatch, ambiguity, duplicate IDs and cycles. The graph is limited to observed open authored PRs: absence is never proof of independence, and neither a stack edge nor an apparently clear row authorizes merging or mutation. Existing exact-head evidence rejects changed branch bindings. Mandatory regression authored; exact-head CI required. Cross-actor dependency discovery, independent provider graph coverage and approval remain open.
+
+
+### Terminal dependency security remediation
+
+The 209ef4f Linux candidate passed 226 tests and real terminal integration, but full CI 48787631574 security/audit failed on RUSTSEC-2024-0436 (paste unmaintained), RUSTSEC-2026-0002 and RUSTSEC-2026-0253 (lru unsoundness). No ignore or policy changes. Ratatui 0.30.2/Crossterm 0.29.0 and lru 0.18.2 were resolved with Rust 1.90; obsolete paste is absent from the generated lock. Resolver 48789263548 passed cargo check --workspace --locked after adapting the in-memory backend API; artifact 16525265116. Exact exported lock and manifest SHA256 independently checked: fdb4ed83f948331b01e9d9b09cb1dda5614f56d21dbbb99ecf5abf1a322e2fa2 and a3e68c46c7e016b16f83a356fe4384b1efe2c0191ae0607287fc9e01e7f1c353. Full exact-head tests and unchanged security audit remain mandatory. Official references: https://ratatui.rs/installation/ and https://rustsec.org/advisories/RUSTSEC-2026-0253.html .
