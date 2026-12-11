@@ -129,6 +129,8 @@ def installed_cli(binary, name, out):
             {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inventory_page","arguments":{"offset":0,"limit":1}}},
             {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"inventory_page","arguments":{"offset":0,"limit":1,"db":"forbidden"}}},
         ]
+        messages.append({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"inventory_changes"}})
+        messages.append({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"inventory_changes","scope":9}})
         responses = [json.loads(line) for line in run("mcp",["mcp","--db",db,"--actor","1","--selection","2"],2,"".join(json.dumps(m)+"\n" for m in messages)).splitlines()]
         assert responses[1]["result"]["structuredContent"] == groups
         assert responses[2]["error"]["code"] == -32602
@@ -136,6 +138,14 @@ def installed_cli(binary, name, out):
         assert page["repositories"] == history["repositories"]
         assert page["live_authority"] is False and page["next_offset"] is None
         assert responses[4]["error"]["code"] == -32602
+        assert responses[5]["result"]["structuredContent"] == changes
+        assert responses[6]["error"]["code"] == -32602
+        cli_page = json.loads(run("inventory_page",[
+            "inventory-page","--db",db,"--actor","1","--selection","2","0","1","--json"],2))
+        assert cli_page == page
+        run("inventory_page_invalid_limit",[
+            "inventory-page","--db",root/"missing-page.db","--actor","1","--selection","2","0","101","--json"],4)
+        assert not (root/"missing-page.db").exists()
         modern_meta = {"io.modelcontextprotocol/protocolVersion":"2026-07-28",
                        "io.modelcontextprotocol/clientCapabilities":{}}
         modern_messages = [
@@ -143,10 +153,16 @@ def installed_cli(binary, name, out):
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":modern_meta,"name":"inventory_summary"}},
             {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":modern_meta,"name":"inventory_page","arguments":{"offset":0,"limit":1}}},
         ]
+        modern_messages.append({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"_meta":modern_meta,"name":"inventory_changes"}})
         modern = [json.loads(line) for line in run("mcp_modern",["mcp","--db",db,"--actor","1","--selection","2"],2,"".join(json.dumps(m)+"\n" for m in modern_messages)).splitlines()]
         assert modern[0]["result"]["supportedVersions"][0] == "2026-07-28"
         assert modern[1]["result"]["structuredContent"] == groups
         assert modern[2]["result"]["structuredContent"] == page
+        assert modern[3]["result"]["structuredContent"] == changes
+        change_screen = run("tui_changes_parity",[
+            "tui","--db",db,"--actor","1","--selection","2","--view","changes","--render","100","18"],2)
+        assert f"Changed: {changes['changed_count']}" in change_screen
+        assert f"Not observed: {changes['not_observed_count']}" in change_screen
         screen = run("tui_render",["tui","--db",db,"--actor","1","--selection","2","--render","100","18"],2)
         assert "fixture/historical-repo" in screen and "NOT LIVE AUTHORITY" in screen
         (out / f"terminal-{name}.txt").write_text(screen, encoding="utf-8")
