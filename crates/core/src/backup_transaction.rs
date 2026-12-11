@@ -419,6 +419,46 @@ pub fn capture_forge_report(
     Ok(report)
 }
 
+/// Acquire and independently rehearse one release's exact asset set. Private
+/// scratch is mandatory; plaintext staging is normally removed, not erased.
+pub fn capture_release_report(
+    snapshot: [u8; 32],
+    paths: (&Path, &Path, &Path),
+    target: (&crate::github::Github, &crate::inventory::RepoId, &str, u64),
+    save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<serde_json::Value, StreamError> {
+    let (destination, scratch, git) = paths;
+    if snapshot == [0;32] || [destination,scratch,git].iter().any(|p| !p.is_absolute())
+        || fs::symlink_metadata(destination).is_ok() {
+        return Err(StreamError::Invalid);
+    }
+    let meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    let staging = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
+    let (provider, repo, path, release_id) = target;
+    provider.acquire_release_set(repo,path,release_id,staging.path()).map_err(|_| StreamError::Recovery)?;
+    let plan = serde_json::json!({"schema_version":1,"artifacts":[
+        {"component":"release_assets","path":staging.path(),"format":"release_set_v1"}
+    ]});
+    let mut report = capture_rehearsed_report(snapshot,paths,plan.to_string().as_bytes(),save,load)?;
+    staging.close().map_err(|_| StreamError::Io)?;
+    report["provider_asset_acquisition_observed_this_session"] = true.into();
+    report["provider_repository_id"] = repo.provider_id().into();
+    report["provider_release_id"] = release_id.into();
+    report["provider_provenance_verified"] = false.into();
+    Ok(report)
+}
+
 /// The journal is a non-authoritative local attempt record and same-scratch
 /// exclusive claim. It is not a key-store transaction or a global lock.
 struct CaptureJournal {

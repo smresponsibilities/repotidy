@@ -303,6 +303,7 @@ def installed_cli(binary, name, out):
             ("attention",["attention","10","--token-stdin","--json"]),
             ("release_inspect",["release","inspect","fixture/repo","42","7","--token-stdin","--json"]),
             ("capture_forge",["backup","capture-forge","09"*32,root/"forge-capture",root,root,"fixture/repo","42","--token-stdin","--trusted","--json"]),
+            ("capture_release",["backup","capture-release","08"*32,root/"release-capture",root,root,"fixture/repo","42","7","--token-stdin","--trusted","--json"]),
             ("scan_graphql",["scan-graphql","--token-stdin","--json"]),
             ("scan_graphql_organizations",["scan-graphql","--organizations","--token-stdin","--json"]),
             ("scan_graphql_org",["scan-graphql","--org","fixture-org","7","--token-stdin","--json"]),

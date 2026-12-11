@@ -1297,6 +1297,70 @@ impl Github {
         }))
     }
 
+    /// Acquire one explicitly selected release into a fresh private staging
+    /// directory. Every asset requires an exact provider size and SHA-256.
+    /// Caller owns the staging directory and is responsible for cleanup.
+    pub(crate) fn acquire_release_set(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        release_id: u64,
+        root: &Path,
+    ) -> Result<(), Failure> {
+        use std::io::Write;
+        let before = self.release_report(repo,path,release_id)?;
+        let assets: Vec<ReleaseAsset> = serde_json::from_value(before["assets"].clone()).map_err(|_| Failure::Malformed)?;
+        if !(1..=99).contains(&assets.len()) {
+            return Err(Failure::Malformed);
+        }
+        let mut total = 0u64;
+        let mut names = BTreeSet::new();
+        for asset in &assets {
+            total = total.checked_add(asset.size).ok_or(Failure::Oversized)?;
+            if total > crate::backup_stream::MAX_ARTIFACT / 2 || asset.state != "uploaded"
+                || !names.insert(asset.name.to_ascii_lowercase())
+                || !asset.digest.as_deref().and_then(|s| s.strip_prefix("sha256:"))
+                    .is_some_and(|s| s.len()==64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(Failure::Malformed);
+            }
+        }
+        for asset in &assets {
+            let file = root.join(format!("asset-{}.bin",asset.id));
+            let mut options = std::fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut output = options.open(&file).map_err(|_| Failure::Unavailable)?;
+            self.download_release_asset(path,asset.id,asset.size,&mut output)?;
+            output.sync_all().map_err(|_| Failure::Unavailable)?;
+            drop(output);
+            asset.verify_file(&file,crate::backup_stream::MAX_ARTIFACT)?;
+        }
+        let after = self.release_report(repo,path,release_id)?;
+        if before["release"] != after["release"] || before["assets"] != after["assets"] {
+            return Err(Failure::EvidenceChanged);
+        }
+        let metadata = serde_json::json!({
+            "schema_version":1,"repository_id":repo.provider_id(),"release_id":release_id,
+            "tag_name":before["release"]["tag_name"],"assets":assets
+        });
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(root.join("release-set.json")).map_err(|_| Failure::Unavailable)?;
+        file.write_all(metadata.to_string().as_bytes()).map_err(|_| Failure::Unavailable)?;
+        file.sync_all().map_err(|_| Failure::Unavailable)?;
+        crate::semantic_backup::verify_release_set(root).map_err(|_| Failure::EvidenceChanged)
+    }
+
     /// One bounded page per family, explicit partial failure on truncation.
     /// Revalidate stable repository identity; not an atomic remote snapshot.
     /// Caller explicitly selects the repository and protects returned text.
