@@ -2323,7 +2323,11 @@ mod tests {
         ] {
             let m = mock(vec![
                 actor(),
-                (200, String::new(), r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into()),
+                (
+                    200,
+                    String::new(),
+                    r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+                ),
                 (200, String::new(), "[]".into()),
                 (200, String::new(), serde_json::json!([issue]).to_string()),
             ]);
