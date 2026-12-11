@@ -204,7 +204,8 @@
       "mcp::tests::modern_discovery_and_stateless_calls_preserve_read_only_scope",
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override",
       "mcp::tests::inventory_page_rejects_invalid_bounds_and_scope",
-      "mcp::tests::historical_changes_matches_snapshot_and_preserves_unknown"
+      "mcp::tests::historical_changes_matches_snapshot_and_preserves_unknown",
+      "mcp::tests::supplemental_tools_refuse_unselected_and_cross_scope_evidence"
     ],
     "mutation_rehearsal": [
       "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry"
