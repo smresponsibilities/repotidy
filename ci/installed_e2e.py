@@ -238,6 +238,30 @@ def installed_cli(binary, name, out):
         run("wrong_scope_report",["report","--db",db,"--actor","9","--selection","2","--output",root/"wrong.html"],2)
         assert not (root/"wrong.html").exists()
         assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+        ledger = root / "knowledge-fixture.db"
+        conn = sqlite3.connect(ledger)
+        conn.executescript("                    CREATE TABLE upstream(host TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(host,id));\n                    CREATE TABLE alias(host TEXT NOT NULL, upstream_id TEXT NOT NULL, path TEXT NOT NULL,\n                        PRIMARY KEY(host,upstream_id,path), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));\n                    CREATE TABLE workspace(host TEXT NOT NULL, id TEXT NOT NULL, upstream_host TEXT NOT NULL,\n                        upstream_id TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),\n                        PRIMARY KEY(host,id), FOREIGN KEY(upstream_host,upstream_id) REFERENCES upstream(host,id));\n                    CREATE TABLE recipe(host TEXT NOT NULL, upstream_id TEXT NOT NULL, name TEXT NOT NULL,\n                        revision INTEGER NOT NULL CHECK(revision>0), body TEXT NOT NULL,\n                        PRIMARY KEY(host,upstream_id,name,revision), FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id));\n\n                    CREATE TABLE contribution(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,\n                        project TEXT NOT NULL, workspace_host TEXT, workspace_id TEXT,\n                        PRIMARY KEY(host,upstream_id,pr),\n                        FOREIGN KEY(host,upstream_id) REFERENCES upstream(host,id),\n                        FOREIGN KEY(workspace_host,workspace_id) REFERENCES workspace(host,id),\n                        CHECK((workspace_host IS NULL) = (workspace_id IS NULL)));\n                    CREATE TABLE contribution_event(host TEXT NOT NULL, upstream_id TEXT NOT NULL, pr TEXT NOT NULL,\n                        event_id TEXT NOT NULL, kind TEXT NOT NULL, head TEXT, observed_at INTEGER NOT NULL,\n                        PRIMARY KEY(host,upstream_id,pr,event_id),\n                        FOREIGN KEY(host,upstream_id,pr) REFERENCES contribution(host,upstream_id,pr));\n                    PRAGMA application_id=1381256276;\n                    PRAGMA user_version=2;\n")
+        conn.execute("INSERT INTO upstream VALUES (?,?,?)", ("github.com","42","fixture/upstream"))
+        conn.execute("INSERT INTO recipe VALUES (?,?,?,?,?)", ("github.com","42","private",1,"fixture-private-recipe-body"))
+        conn.commit()
+        conn.close()
+        if os.name == "posix":
+            ledger.chmod(0o600)
+        ledger_before = hashlib.sha256(ledger.read_bytes()).hexdigest()
+        knowledge = json.loads(run("knowledge_index",["knowledge","list","--db",ledger,"--json"],2))
+        assert knowledge["upstreams"][0]["path"] == "fixture/upstream"
+        knowledge_request = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":modern_meta,"name":"knowledge_index"}}
+        knowledge_mcp = ["mcp","--db",db,"--actor","1","--selection","2"]
+        knowledge_result = json.loads(run("mcp_knowledge",knowledge_mcp+["--ledger",ledger],2,json.dumps(knowledge_request)+"\n"))["result"]["structuredContent"]
+        assert knowledge_result["ledger"] == knowledge
+        assert knowledge_result["ledger_scope_authenticated"] is False
+        assert "fixture-private-recipe-body" not in json.dumps(knowledge_result)
+        knowledge_screen = run("tui_knowledge",["tui","--db",db,"--actor","1","--selection","2","--ledger",ledger,"--view","knowledge","--render","100","18"],2)
+        assert "fixture/upstream" in knowledge_screen
+        assert "fixture-private-recipe-body" not in knowledge_screen
+        assert hashlib.sha256(ledger.read_bytes()).hexdigest() == ledger_before
+        run("mcp_knowledge_missing",knowledge_mcp+["--ledger",root/"missing-ledger.db"],5)
+        assert not (root/"missing-ledger.db").exists()
         run("missing_ledger", ["knowledge","list","--db",root/"missing-ledger.db","--json"],5)
         assert not (root/"missing-ledger.db").exists()
         clone = root/"marker"
