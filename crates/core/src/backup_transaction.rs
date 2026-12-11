@@ -390,7 +390,7 @@ impl CaptureJournal {
         let mut file = options
             .open(self.directory.join(phase))
             .map_err(|_| StreamError::Io)?;
-        file.write_all(b"repotidy-capture-journal-v1\\n")
+        file.write_all(b"repotidy-capture-journal-v1\n")
             .map_err(|_| StreamError::Io)?;
         file.sync_all().map_err(|_| StreamError::Io)?;
         crate::backup_stream::sync_directory(&self.directory)
