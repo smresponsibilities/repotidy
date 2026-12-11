@@ -594,11 +594,7 @@ mod tests {
         assert!(gate.observe(&Event::FocusGained, true, start));
         assert!(!gate.observe(&Event::FocusGained, true, start));
         assert!(!gate.observe(&Event::FocusLost, true, start));
-        assert!(!gate.observe(
-            &Event::FocusGained,
-            true,
-            start + Duration::from_secs(59)
-        ));
+        assert!(!gate.observe(&Event::FocusGained, true, start + Duration::from_secs(59)));
         for attempt in 1..6 {
             let at = start + Duration::from_secs(attempt * 60);
             assert!(!gate.observe(&Event::FocusLost, true, at));
