@@ -1252,7 +1252,11 @@ impl Github {
         };
         let read_release = || -> Result<ReleaseBinding, Failure> {
             let (value, _): (ReleaseBinding, _) = self.get(self.endpoint(&release_path)?)?;
-            if value.id != release_id || value.tag_name.is_empty() || value.tag_name.len() > 512 {
+            if value.id != release_id
+                || value.tag_name.is_empty()
+                || value.tag_name.len() > 512
+                || value.tag_name.chars().any(char::is_control)
+            {
                 return Err(Failure::Malformed);
             }
             Ok(value)
@@ -1266,7 +1270,12 @@ impl Github {
             }
             let mut ids = BTreeSet::new();
             for asset in &assets {
-                if asset.id == 0 || !ids.insert(asset.id) || asset.name.is_empty() {
+                if asset.id == 0
+                    || !ids.insert(asset.id)
+                    || asset.name.is_empty()
+                    || asset.name.len() > 1024
+                    || asset.name.chars().any(char::is_control)
+                {
                     return Err(Failure::Malformed);
                 }
             }
