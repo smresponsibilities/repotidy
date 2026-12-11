@@ -1911,34 +1911,34 @@ fn tui_command(args: &[&str]) -> Outcome {
         None => match live_slot {
             Some(slot) => {
                 let callback = move |cancel: &std::sync::atomic::AtomicBool| {
-                use std::sync::atomic::Ordering;
-                if cancel.load(Ordering::Acquire) {
-                    return Err(Failure::Cancelled);
-                }
-                let store = NativeStore::open().map_err(|_| Failure::Unauthorized)?;
-                let mut provider = Github::connect_from(&store, &slot)?;
-                let scope = provider.scope();
-                let mut scan = ScanSession::new(&mut provider, scope);
-                for _ in 0..100 {
+                    use std::sync::atomic::Ordering;
                     if cancel.load(Ordering::Acquire) {
                         return Err(Failure::Cancelled);
                     }
-                    scan.advance(1);
-                    if !scan.is_paused() {
-                        break;
+                    let store = NativeStore::open().map_err(|_| Failure::Unauthorized)?;
+                    let mut provider = Github::connect_from(&store, &slot)?;
+                    let scope = provider.scope();
+                    let mut scan = ScanSession::new(&mut provider, scope);
+                    for _ in 0..100 {
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(Failure::Cancelled);
+                        }
+                        scan.advance(1);
+                        if !scan.is_paused() {
+                            break;
+                        }
                     }
-                }
-                let inventory = scan.finish();
-                if cancel.load(Ordering::Acquire) {
-                    return Err(Failure::Cancelled);
-                }
-                if !inventory.complete() {
-                    return Err(inventory.failure.unwrap_or(Failure::Unavailable));
-                }
-                let observed = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                Ok(Snapshot::from_inventory(&inventory, observed))
+                    let inventory = scan.finish();
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(Failure::Cancelled);
+                    }
+                    if !inventory.complete() {
+                        return Err(inventory.failure.unwrap_or(Failure::Unavailable));
+                    }
+                    let observed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    Ok(Snapshot::from_inventory(&inventory, observed))
                 };
                 if refresh_on_focus {
                     run_live_on_focus(dashboard, callback)
