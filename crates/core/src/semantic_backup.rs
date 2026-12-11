@@ -3,8 +3,7 @@
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
     valid_commit_metadata, valid_discussion_rows, valid_pull_details, valid_thread_membership,
-    valid_thread_snapshot,
-    Discussion, Issue, Release, ReleaseAsset, FORGE_ROW_LIMIT,
+    valid_thread_snapshot, Discussion, Issue, Release, ReleaseAsset, FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
