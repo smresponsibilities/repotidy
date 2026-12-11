@@ -54,6 +54,7 @@
       "github::tests::acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output",
       "github::tests::malformed_forge_provider_observation_never_stages_or_persists_keys",
       "github::tests::release_report_rechecks_asset_inventory",
+      "github::tests::invalid_release_labels_refuse_download_before_staging_bytes",
       "github::tests::release_asset_acquisition_verifies_exact_bytes_and_refuses_hostile_redirect",
       "github::tests::release_asset_stream_never_writes_past_declared_size",
       "github::tests::guideline_is_pinned_to_repo_commit_and_verified_blob",
