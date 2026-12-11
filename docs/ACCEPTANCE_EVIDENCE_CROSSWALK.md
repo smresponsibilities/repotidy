@@ -73,4 +73,13 @@ Evidence baseline: branch `c2e9ef4b7c6bfb2953e83338934000edeac40ecf`, [Linux can
 - Gate 13.1: offline local Cargo source installation/removal step completed before the SDK failure. This is not crates.io publication or install proof.
 - Commit b03e627 adds early destination preflight for provider acquisitions; run 48802330898 stopped at formatting. Commit 7b136fd applies the exact rustfmt diff and 273520e requires the new test.
 
+## Full CI certification — 9a00b04
+
+[Run 48802625752](https://github.com/smresponsibilities/repotidy/actions/runs/48802625752) succeeded in all 18 jobs. The certified checkout was the GitHub PR merge commit `ca39cd842605e57b46c93df78dcc0776ea236fc9`, merging head `9a00b04909deeccc8382588392b7d6dbb628cca2` into base `ca918ff418b4ce237ec36fd91a1ca14a18e205d5`. This is not a merge to main.
+
+- [Candidate job](https://github.com/smresponsibilities/repotidy/actions/runs/48802625752/job/150044434403): 239 tests (47 + 172 + 7 + 10 + 2 + 1), zero failures or ignored; strict formatting/Clippy/build, destination preflight regression, 276-component SBOM, offline Cargo source install/remove, official MCP SDK 2.3.0 interoperability in auto, legacy and explicit modern modes against a synthetic local database.
+- Native Linux x86_64, Windows x86_64, macOS Intel and macOS Apple Silicon, credential fixtures, browser, security and isolated competitor jobs all succeeded. Unsigned local installer fixtures are not public registry installation or release provenance.
+- [Certification job](https://github.com/smresponsibilities/repotidy/actions/runs/48802625752/job/150070735668): all six required families succeeded; artifact 16535976242.
+- Gates 11.2 and 13.1 have additional supporting evidence; complete semantic parity and distribution acceptance remain open. Gate 9.2 now has an additional destination preflight test. Subsequent empty-claim and actual wrong-key changes (b52c0eb, fbba193) require fresh CI.
+
 No compound gate is newly closed. No real account, live remote mutation, signing, publication or consented pilot performed.
