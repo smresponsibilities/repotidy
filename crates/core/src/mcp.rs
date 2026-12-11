@@ -49,7 +49,16 @@ fn page(snapshot: &Snapshot, arguments: Option<&Value>) -> Option<Value> {
     snapshot.inventory_page(offset, limit).ok()
 }
 
-fn tool_result(snapshot: &Snapshot, params: &Value) -> Option<Value> {
+fn changes_tool() -> Value {
+    json!({
+        "name":"inventory_changes",
+        "description":"Compare the two pinned historical observations, or report unknown if no previous observation exists.",
+        "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}
+    })
+}
+
+fn tool_result(snapshot: &Snapshot, previous: Option<&Snapshot>, params: &Value) -> Option<Value> {
     let arguments = params.get("arguments");
     match params["name"].as_str() {
         Some("inventory_summary")
@@ -58,6 +67,19 @@ fn tool_result(snapshot: &Snapshot, params: &Value) -> Option<Value> {
             Some(snapshot.group_summary())
         }
         Some("inventory_page") => page(snapshot, arguments),
+        Some("inventory_changes")
+            if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
+        {
+            match previous {
+                Some(previous) => snapshot.changes_since(previous).ok(),
+                None => Some(json!({
+                    "schema_version":1,"scope":snapshot.scope,
+                    "observed_at_unix":snapshot.observed_at,
+                    "completeness":"unknown","reason":"two historical observations required",
+                    "live_authority":false,"retention_authorized":false,"remote_mutation":false
+                })),
+            }
+        }
         _ => None,
     }
 }
@@ -72,7 +94,12 @@ fn modern_response(id: &Value, mut result: Value) -> Value {
     response(id, result)
 }
 
-fn modern_request(id: &Value, message: &Value, snapshot: &Snapshot) -> Value {
+fn modern_request(
+    id: &Value,
+    message: &Value,
+    snapshot: &Snapshot,
+    previous: Option<&Snapshot>,
+) -> Value {
     let params = &message["params"];
     let meta = &params["_meta"];
     let Some(version) = meta[VERSION_FIELD].as_str() else {
@@ -105,14 +132,14 @@ fn modern_request(id: &Value, message: &Value, snapshot: &Snapshot) -> Value {
         Some("ping") => modern_response(id, json!({})),
         Some("tools/list") => modern_response(
             id,
-            json!({"tools":[tool(),page_tool()],"cacheScope":"private","ttlMs":0}),
+            json!({"tools":[tool(),page_tool(),changes_tool()],"cacheScope":"private","ttlMs":0}),
         ),
         Some("tools/call")
             if fields
                 .keys()
                 .all(|key| matches!(key.as_str(), "_meta" | "name" | "arguments")) =>
         {
-            match tool_result(snapshot, params) {
+            match tool_result(snapshot, previous, params) {
                 Some(value) => modern_response(
                     id,
                     json!({"content":[{"type":"text","text":value.to_string()}],
@@ -128,10 +155,23 @@ fn modern_request(id: &Value, message: &Value, snapshot: &Snapshot) -> Value {
 
 /// Fixed allowlist. The client cannot choose a database, scope, URL or command.
 pub fn serve(
+    reader: impl BufRead,
+    writer: impl Write,
+    snapshot: &Snapshot,
+) -> io::Result<()> {
+    serve_with_previous(reader, writer, snapshot, None)
+}
+
+/// Both observations are selected by the caller, never the MCP client.
+pub fn serve_with_previous(
     mut reader: impl BufRead,
     mut writer: impl Write,
     snapshot: &Snapshot,
+    previous: Option<&Snapshot>,
 ) -> io::Result<()> {
+    if previous.is_some_and(|old| snapshot.changes_since(old).is_err()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid historical pair"));
+    }
     let mut initialized = false;
     let mut ready = false;
     for _ in 0..MAX_MESSAGES {
@@ -163,7 +203,7 @@ pub fn serve(
                     || method == Some("server/discover")
                     || (!initialized && method != Some("initialize"))
                 {
-                    modern_request(id, &message, snapshot)
+                    modern_request(id, &message, snapshot, previous)
                 } else {
                     match method {
                         Some("initialize") if !initialized => {
@@ -183,11 +223,16 @@ pub fn serve(
                         }
                         Some("ping") => response(id, json!({})),
                         Some("tools/list") if ready => {
-                            response(id, json!({"tools":[tool(),page_tool()]}))
+                            response(id, json!({"tools":[tool(),page_tool(),changes_tool()]}))
                         }
                         Some("tools/call") if ready => {
                             let params = &message["params"];
-                            let result = tool_result(snapshot, params);
+                            let result = params
+                                .as_object()
+                                .filter(|fields| {
+                                    fields.keys().all(|key| matches!(key.as_str(), "name" | "arguments"))
+                                })
+                                .and_then(|_| tool_result(snapshot, previous, params));
                             match result {
                                 Some(value) => response(
                                     id,
@@ -255,7 +300,7 @@ mod tests {
             false
         );
         assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
-        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 3);
         for row in &rows[1..=2] {
             assert_eq!(row["result"]["cacheScope"], "private");
             assert_eq!(row["result"]["ttlMs"], 0);
@@ -266,6 +311,34 @@ mod tests {
         assert_eq!(rows[4]["error"]["code"], -32022);
         assert_eq!(rows[5]["error"]["code"], -32602);
         assert_eq!(rows[6]["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn historical_changes_matches_snapshot_and_preserves_unknown() {
+        let mut latest = crate::report::demo();
+        let previous = latest.clone();
+        latest.observed_at += 1;
+        let request = json!({"name":"inventory_changes","arguments":{}});
+        assert_eq!(
+            tool_result(&latest, Some(&previous), &request).unwrap(),
+            latest.changes_since(&previous).unwrap()
+        );
+        let unknown = tool_result(&latest, None, &request).unwrap();
+        assert_eq!(unknown["completeness"], "unknown");
+        assert_eq!(unknown["live_authority"], false);
+        assert!(tool_result(
+            &latest,
+            Some(&previous),
+            &json!({"name":"inventory_changes","arguments":{"scope":7}})
+        )
+        .is_none());
+        assert!(serve_with_previous(
+            b"".as_slice(),
+            Vec::new(),
+            &previous,
+            Some(&latest)
+        )
+        .is_err());
     }
 
     #[test]
