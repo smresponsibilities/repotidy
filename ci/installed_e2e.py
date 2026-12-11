@@ -167,6 +167,17 @@ def installed_cli(binary, name, out):
         attention["scope"]["selection"] = 3
         attention_file.write_text(json.dumps(attention))
         run("tui_attention_wrong_scope",attention_args,4)
+        journal_snapshot = "08"*32
+        journal_args = ["backup","journal",journal_snapshot,root,"--json"]
+        assert json.loads(run("journal_missing",journal_args,2))["journal_state"] == "no_markers_observed"
+        journal = root / ("repotidy-capture-"+journal_snapshot)
+        journal.mkdir()
+        for phase in ("staged","captured","verified"):
+            (journal/phase).write_bytes(b"repotidy-capture-journal-v1\n")
+        result = json.loads(run("journal_verified_marker",journal_args,2))
+        assert result["journal_state"] == "verified_marker_observed" and result["retention_authorized"] is False
+        screen = run("tui_journal",["tui","--db",db,"--actor","1","--selection","2","--journal",journal_snapshot,root,"--view","backup","--render","100","18"],2)
+        assert "UNAUTHENTICATED JOURNAL" in screen and "restore UNKNOWN" in screen
         if os.name == "posix":
             terminal_pty_smoke(binary, root, out, name)
             rows.append({"case":"tui_pty_lifecycle","exit":2,"expected":2})

@@ -136,6 +136,15 @@ impl Dashboard {
         self
     }
 
+    pub fn with_journal(mut self, report: &Value) -> Self {
+        self.rows[6] = vec![
+            "UNAUTHENTICATED JOURNAL: restore UNKNOWN".into(),
+            format!("State: {}", inert(report["journal_state"].as_str().unwrap_or("unknown"))),
+            "No retention or retry authority".into(),
+        ];
+        self
+    }
+
     pub fn select_view(&mut self, name: &str) -> bool {
         let Some(tab) = TABS.iter().position(|tab| tab.eq_ignore_ascii_case(name)) else {
             return false;

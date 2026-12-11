@@ -246,3 +246,8 @@ The 209ef4f Linux candidate passed 226 tests and real terminal integration, but 
 ### Historical attention terminal integration
 
 The terminal accepts an explicitly selected absolute `--attention PATH` report and `--view attention`. Only a bounded, scope-bound projection of known PR identity/action fields is displayed; arbitrary metadata is excluded, prior actor is historical, current actor is unknown, and merge authority is false. Wrong scope and authority claims are rejected. This is an unverified imported observation, not persistent authenticated live task storage; no refresh or remote mutation. Mandatory Rust regression and installed CLI integration authored; exact-head CI pending.
+
+
+### Recovery journal inspection and terminal backup view
+
+`backup journal SNAPSHOT SCRATCH --json` and terminal `--journal SNAPSHOT SCRATCH --view backup` inspect explicit trusted private scratch markers without credentials or restore. Missing, incomplete, failed, verified-marker and inconsistent states remain distinct. Exact marker bytes and file type are checked; symlink/reparse markers are refused. Markers cannot prove authenticated recovery or permit retry/retention. Caller must ensure quiescent private parents; no global scope binding or power-loss proof. Unit and installed fixture authored; exact-head CI pending.

@@ -397,6 +397,85 @@ impl CaptureJournal {
     }
 }
 
+/// Inspect a trusted, quiescent private scratch directory without opening keys,
+/// restoring data or authorizing cleanup. Journal markers are not authenticated.
+pub fn capture_journal_report(snapshot: [u8; 32], scratch: &Path) -> Result<serde_json::Value, StreamError> {
+    use std::io::Read;
+    if snapshot == [0; 32] || !scratch.is_absolute() {
+        return Err(StreamError::Invalid);
+    }
+    let safe_directory = |path: &Path| -> Result<(), StreamError> {
+        let meta = fs::symlink_metadata(path).map_err(|_| StreamError::Io)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(StreamError::Invalid);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(StreamError::Invalid);
+            }
+        }
+        Ok(())
+    };
+    safe_directory(scratch)?;
+    let name: String = snapshot.iter().map(|byte| format!("{byte:02x}")).collect();
+    let dir = scratch.join(format!("repotidy-capture-{name}"));
+    let phases = ["staged", "captured", "verified", "failed"];
+    let mut present = [false; 4];
+    let mut unknown_entry = false;
+    match fs::symlink_metadata(&dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(StreamError::Io),
+        Ok(_) => {
+            safe_directory(&dir)?;
+            for (index, entry) in fs::read_dir(&dir).map_err(|_| StreamError::Io)?.enumerate() {
+                if index >= 4 {
+                    unknown_entry = true;
+                    break;
+                }
+                let entry = entry.map_err(|_| StreamError::Io)?;
+                let filename = entry.file_name();
+                let Some(index) = phases.iter().position(|phase| filename == std::ffi::OsStr::new(phase)) else {
+                    unknown_entry = true;
+                    continue;
+                };
+                let meta = fs::symlink_metadata(entry.path()).map_err(|_| StreamError::Io)?;
+                if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != 28 {
+                    return Err(StreamError::Invalid);
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x400 != 0 {
+                        return Err(StreamError::Invalid);
+                    }
+                }
+                let mut bytes = Vec::new();
+                fs::File::open(entry.path()).map_err(|_| StreamError::Io)?
+                    .take(29).read_to_end(&mut bytes).map_err(|_| StreamError::Io)?;
+                if bytes != b"repotidy-capture-journal-v1\n" {
+                    return Err(StreamError::Invalid);
+                }
+                present[index] = true;
+            }
+        }
+    }
+    let state = match (present, unknown_entry) {
+        ([true, true, true, false], false) => "verified_marker_observed",
+        ([true, _, false, true], false) => "failed_marker_observed",
+        ([true, _, false, false], false) => "incomplete_or_interrupted",
+        ([false, false, false, false], false) => "no_markers_observed",
+        _ => "inconsistent_or_unknown",
+    };
+    Ok(serde_json::json!({
+        "schema_version":1,"snapshot":name,"journal_state":state,
+        "markers":phases.iter().zip(present).filter_map(|(phase, exists)| exists.then_some(phase)).collect::<Vec<_>>(),
+        "journal_authenticated":false,"restore_rehearsed":false,"retention_authorized":false,
+        "retry_authorized":false,"remote_mutation":false
+    }))
+}
+
 fn capture_plan(
     snapshot: [u8; 32],
     paths: (&Path, &Path, &Path),
@@ -560,6 +639,26 @@ fn capture_plan(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn journal_inspection_never_promotes_markers_to_authority() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = [8; 32];
+        let report = |root: &Path| capture_journal_report(snapshot, root).unwrap();
+        assert_eq!(report(root.path())["journal_state"], "no_markers_observed");
+        let journal = CaptureJournal::begin(snapshot, root.path()).unwrap();
+        assert_eq!(report(root.path())["journal_state"], "incomplete_or_interrupted");
+        journal.mark("captured").unwrap();
+        journal.mark("verified").unwrap();
+        let result = report(root.path());
+        assert_eq!(result["journal_state"], "verified_marker_observed");
+        assert_eq!(result["journal_authenticated"], false);
+        assert_eq!(result["retention_authorized"], false);
+        journal.mark("failed").unwrap();
+        assert_eq!(report(root.path())["journal_state"], "inconsistent_or_unknown");
+        fs::write(journal.directory.join("staged"), b"tampered").unwrap();
+        assert!(capture_journal_report(snapshot, root.path()).is_err());
+    }
 
     #[test]
     fn journal_claim_refuses_same_snapshot_and_records_failed_capture() {
