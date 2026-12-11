@@ -347,6 +347,30 @@ pub fn capture_rehearsed_report(
             return Err(StreamError::Invalid);
         }
     }
+    // Resolve the actual destination parent before any journal or staging write.
+    // A backup must never write into a selected source directory.
+    let destination_parent = destination.parent().ok_or(StreamError::Invalid)?;
+    let destination_name = destination.file_name().ok_or(StreamError::Invalid)?;
+    let destination_path = fs::canonicalize(destination_parent)
+        .map_err(|_| StreamError::Io)?
+        .join(destination_name);
+    match fs::symlink_metadata(&destination_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(StreamError::Io),
+        Ok(_) => return Err(StreamError::Invalid),
+    }
+    let scratch_path = fs::canonicalize(scratch).map_err(|_| StreamError::Io)?;
+    for artifact in &plan.artifacts {
+        if !artifact.path.is_absolute() {
+            return Err(StreamError::Invalid);
+        }
+        let source = fs::canonicalize(&artifact.path).map_err(|_| StreamError::Io)?;
+        if source.is_dir()
+            && (destination_path.starts_with(&source) || scratch_path.starts_with(&source))
+        {
+            return Err(StreamError::Invalid);
+        }
+    }
     let journal = CaptureJournal::begin(snapshot, scratch)?;
     let result = capture_plan(snapshot, paths, plan, save, load, &journal);
     match result {
@@ -776,6 +800,47 @@ mod tests {
         );
         fs::write(journal.directory.join("staged"), b"tampered").unwrap();
         assert!(capture_journal_report(snapshot, root.path()).is_err());
+    }
+
+    #[test]
+    fn capture_refuses_destination_or_scratch_inside_source_before_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let nested = source.join("scratch");
+        fs::create_dir(&nested).unwrap();
+        let data = source.join("data");
+        fs::write(&data, b"unchanged").unwrap();
+        let plan = serde_json::json!({"schema_version":1,"artifacts":[
+            {"component":"working_tree","path":source,"format":"working_tree"}
+        ]})
+        .to_string();
+        let inside = source.join("capture");
+        let outside = root.path().join("capture");
+        let snapshot = [24; 32];
+        for (destination, scratch) in [
+            (inside.as_path(), root.path()),
+            (outside.as_path(), nested.as_path()),
+        ] {
+            assert_eq!(
+                capture_rehearsed_report(
+                    snapshot,
+                    (destination, scratch, root.path()),
+                    plan.as_bytes(),
+                    |_, _| panic!("must not persist keys"),
+                    |_| panic!("must not load keys"),
+                ),
+                Err(StreamError::Invalid)
+            );
+            assert!(!destination.exists());
+            assert_eq!(
+                capture_journal_report(snapshot, scratch).unwrap()["journal_state"],
+                "no_markers_observed"
+            );
+        }
+        assert_eq!(fs::read(data).unwrap(), b"unchanged");
+        assert_eq!(fs::read_dir(&source).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&nested).unwrap().count(), 0);
     }
 
     #[test]
