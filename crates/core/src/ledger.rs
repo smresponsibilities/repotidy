@@ -130,6 +130,15 @@ fn open_existing(path: &Path) -> Result<Connection> {
 }
 
 fn backup_to(source: &Connection, path: &Path) -> Result<()> {
+    backup_to_with_progress(source, path, || Ok(()))
+}
+
+// Internal deterministic test seam, called between SQLite backup steps only.
+fn backup_to_with_progress(
+    source: &Connection,
+    path: &Path,
+    mut between_steps: impl FnMut() -> Result<()>,
+) -> Result<()> {
     // Exclusively reserve a new file: no overwrite, including symlink targets.
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -157,7 +166,7 @@ fn backup_to(source: &Connection, path: &Path) -> Result<()> {
             }
             match backup.step(128)? {
                 StepResult::Done => break,
-                StepResult::More => {}
+                StepResult::More => between_steps()?,
                 StepResult::Busy | StepResult::Locked => {
                     std::thread::sleep(Duration::from_millis(10))
                 }
@@ -1071,6 +1080,78 @@ mod tests {
         let copy = Ledger::open(&backup).unwrap();
         assert_eq!(copy.contribution_event_count(&id(1), 1).unwrap(), 1);
         assert_eq!(db.backup(&backup), Err(LedgerError::BackupExists));
+    }
+
+    #[test]
+    fn online_backup_isolates_uncommitted_writes_and_restarts_after_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("live.db");
+        let before = root.path().join("before.db");
+        let after = root.path().join("after.db");
+        let mut reader = Ledger::open(&source).unwrap();
+        reader.observe_upstream(&id(1), "fixture/repo").unwrap();
+        let body = "x".repeat(65536);
+        for revision in 1..=40 {
+            reader
+                .record_recipe(&id(1), "manifest", revision, &body)
+                .unwrap();
+        }
+        let pages: i64 = reader
+            .conn
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        assert!(pages > 128);
+        let mut writer = Ledger::open(&source).unwrap();
+        let fk: i64 = writer
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+        let tx = writer.conn.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO recipe VALUES ('github.com','1','manifest',41,'first')",
+            [],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO recipe VALUES ('github.com','1','manifest',42,'second')",
+            [],
+        )
+        .unwrap();
+        let limit = 8 * 1024 * 1024;
+        let digest = reader.backup_with_digest(&before, limit).unwrap();
+        let copy = Ledger::open_read_only(&before).unwrap();
+        assert_eq!(copy.recipe(&id(1), "manifest", 40).unwrap(), Some(body));
+        assert_eq!(copy.recipe(&id(1), "manifest", 41).unwrap(), None);
+        assert_eq!(copy.recipe(&id(1), "manifest", 42).unwrap(), None);
+        drop(copy);
+
+        // Commit through the second connection while the backup is between
+        // steps, forcing SQLite to account for the committed WAL changes.
+        let mut pending = Some(tx);
+        backup_to_with_progress(&reader.conn, &after, || {
+            if let Some(tx) = pending.take() {
+                tx.commit()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(pending.is_none());
+        let copy = Ledger::open_read_only(&after).unwrap();
+        assert_eq!(
+            copy.recipe(&id(1), "manifest", 41).unwrap().as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            copy.recipe(&id(1), "manifest", 42).unwrap().as_deref(),
+            Some("second")
+        );
+        drop(copy);
+        Ledger::verify_backup(&before, &digest, limit).unwrap();
+        assert_eq!(
+            reader.recipe(&id(1), "manifest", 42).unwrap().as_deref(),
+            Some("second")
+        );
     }
 
     #[test]
