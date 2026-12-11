@@ -72,6 +72,40 @@ pub struct ThreadState {
     pub resolved: bool,
     #[serde(rename = "isOutdated")]
     pub outdated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_ids: Option<Vec<u64>>,
+}
+
+/// Exact REST/GraphQL membership correspondence, not inferred from reply links.
+pub(crate) fn valid_thread_membership(
+    snapshot: &ThreadSnapshot,
+    comments: &[serde_json::Value],
+) -> bool {
+    let mut expected = BTreeSet::new();
+    for comment in comments {
+        let Some(id) = comment["id"].as_u64() else {
+            return false;
+        };
+        if id == 0 || !expected.insert(id) {
+            return false;
+        }
+    }
+    for thread in &snapshot.threads {
+        let Some(ids) = &thread.comment_ids else {
+            return false;
+        };
+        if ids.len() > FORGE_ROW_LIMIT || !ids.iter().all(|id| expected.remove(id)) {
+            return false;
+        }
+    }
+    expected.is_empty()
+}
+
+fn graph_id(value: &serde_json::Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|id| *id != 0)
 }
 
 pub(crate) fn valid_thread_snapshot(row: &ThreadSnapshot, issue: &Issue) -> bool {
@@ -1502,7 +1536,7 @@ impl Github {
             omitted: vec![
                 "release asset bytes",
                 "wiki Git objects",
-                "complete PR details and thread-comment membership",
+                "complete PR details",
                 "permissions and settings",
                 "secrets",
                 "actions artifacts",
@@ -1647,6 +1681,90 @@ impl Github {
         Err(Failure::PageBudget)
     }
 
+    fn forge_thread_comments(
+        &self,
+        repository_id: u64,
+        snapshot: &mut ThreadSnapshot,
+    ) -> Result<(), Failure> {
+        let mut aggregate = BTreeSet::new();
+        for thread in &mut snapshot.threads {
+            let mut ids = BTreeSet::new();
+            let mut cursors = BTreeSet::new();
+            let mut cursor: Option<String> = None;
+            let mut expected = None;
+            let mut complete = false;
+            for _ in 0..20 {
+                let page = self.review_thread_comments_page(&thread.id, cursor.as_deref())?;
+                if page
+                    .get("errors")
+                    .is_some_and(|errors| !errors.as_array().is_some_and(|rows| rows.is_empty()))
+                {
+                    return Err(Failure::SearchIncomplete);
+                }
+                let node = &page["data"]["node"];
+                let pull = &node["pullRequest"];
+                if node["id"].as_str() != Some(thread.id.as_str())
+                    || node["isResolved"].as_bool() != Some(thread.resolved)
+                    || node["isOutdated"].as_bool() != Some(thread.outdated)
+                    || graph_id(&node["repository"]["databaseId"]) != Some(repository_id)
+                    || graph_id(&pull["fullDatabaseId"]) != Some(snapshot.pull_id)
+                    || pull["number"].as_u64() != Some(snapshot.number)
+                    || pull["headRefOid"].as_str() != Some(snapshot.head_sha.as_str())
+                    || pull["state"] != snapshot.state
+                    || pull["isDraft"].as_bool() != Some(snapshot.draft)
+                {
+                    return Err(Failure::EvidenceChanged);
+                }
+                let connection = &node["comments"];
+                let total = connection["totalCount"]
+                    .as_u64()
+                    .ok_or(Failure::Malformed)?;
+                let rows = connection["nodes"].as_array().ok_or(Failure::Malformed)?;
+                if rows.len() > 50
+                    || total > FORGE_ROW_LIMIT as u64
+                    || expected.is_some_and(|old| old != total)
+                {
+                    return Err(Failure::EvidenceChanged);
+                }
+                expected = Some(total);
+                for row in rows {
+                    let id = graph_id(&row["fullDatabaseId"]).ok_or(Failure::Malformed)?;
+                    if !ids.insert(id)
+                        || !aggregate.insert(id)
+                        || aggregate.len() > FORGE_ROW_LIMIT
+                        || graph_id(&row["pullRequest"]["fullDatabaseId"]) != Some(snapshot.pull_id)
+                    {
+                        return Err(Failure::Malformed);
+                    }
+                }
+                let info = &connection["pageInfo"];
+                match info["hasNextPage"].as_bool() {
+                    Some(false) if ids.len() as u64 == total => {
+                        complete = true;
+                        break;
+                    }
+                    Some(false) => return Err(Failure::SearchIncomplete),
+                    Some(true) => {
+                        let next = info["endCursor"].as_str().ok_or(Failure::MissingCursor)?;
+                        if rows.is_empty() || next.is_empty() || next.len() > 2048 {
+                            return Err(Failure::MissingCursor);
+                        }
+                        if !cursors.insert(next.to_owned()) {
+                            return Err(Failure::RepeatedCursor);
+                        }
+                        cursor = Some(next.to_owned());
+                    }
+                    None => return Err(Failure::Malformed),
+                }
+            }
+            if !complete {
+                return Err(Failure::PageBudget);
+            }
+            thread.comment_ids = Some(ids.into_iter().collect());
+        }
+        Ok(())
+    }
+
     fn forge_families(&self, prefix: &str, repository_id: u64) -> Result<ForgeFamilies, Failure> {
         let mut bytes = 0;
         let mut releases: Vec<Release> =
@@ -1711,7 +1829,11 @@ impl Github {
                 review_comments =
                     self.forge_pages(&format!("{pull_path}/comments"), repository_id, &mut bytes)?;
                 let path = prefix.strip_prefix("repos/").ok_or(Failure::InvalidPath)?;
-                let threads = self.forge_threads(path, repository_id, issue)?;
+                let mut threads = self.forge_threads(path, repository_id, issue)?;
+                self.forge_thread_comments(repository_id, &mut threads)?;
+                if !valid_thread_membership(&threads, &review_comments) {
+                    return Err(Failure::EvidenceChanged);
+                }
                 bytes = bytes
                     .checked_add(
                         serde_json::to_vec(&threads)

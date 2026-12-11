@@ -2,7 +2,8 @@
 //! A self-consistent imported observation is not independent provider authority.
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
-    valid_discussion_rows, valid_thread_snapshot, Discussion, Issue, Release, ReleaseAsset,
+    valid_discussion_rows, valid_thread_membership, valid_thread_snapshot, Discussion, Issue,
+    Release, ReleaseAsset,
     FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
@@ -143,7 +144,9 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     let observation: ForgeSnapshot = read_json(path)?;
     let omissions: BTreeSet<_> = observation.omitted.iter().map(String::as_str).collect();
     let expanded = observation.discussions.is_some();
-    let thread_bound = omissions.contains("complete PR details and thread-comment membership");
+    let membership_bound = omissions.contains("complete PR details");
+    let thread_bound = membership_bound
+        || omissions.contains("complete PR details and thread-comment membership");
     let limit = if expanded { FORGE_ROW_LIMIT } else { 99 };
     if observation.repository_id == 0
         || !crate::inventory::valid_path(&observation.full_name)
@@ -225,6 +228,7 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
                 .ok_or(StreamError::Invalid)?;
             if let Some(thread) = &row.thread_snapshot {
                 if !valid_thread_snapshot(thread, issue)
+                    || (membership_bound && !valid_thread_membership(thread, &row.review_comments))
                     || !pull_ids.insert(thread.pull_id)
                     || thread
                         .threads
@@ -285,6 +289,28 @@ mod tests {
         fs::remove_file(root.path().join("unlisted")).unwrap();
         fs::remove_file(asset).unwrap();
         assert!(verify_release_set(root.path()).is_err());
+    }
+
+    #[test]
+    fn thread_membership_requires_exact_rest_comment_set() {
+        let mut snapshot: crate::forge_capture::ThreadSnapshot =
+            serde_json::from_value(serde_json::json!({
+                "pull_id":101,"number":1,"head_sha":"a".repeat(40),"state":"OPEN",
+                "draft":false,"threads":[
+                    {"id":"one","isResolved":true,"isOutdated":false,"comment_ids":[92]},
+                    {"id":"two","isResolved":false,"isOutdated":false,"comment_ids":[93]}
+                ]
+            }))
+            .unwrap();
+        let rows = [serde_json::json!({"id":92}), serde_json::json!({"id":93})];
+        assert!(valid_thread_membership(&snapshot, &rows));
+        assert!(!valid_thread_membership(&snapshot, &rows[..1]));
+        snapshot.threads[1].comment_ids = Some(vec![92]);
+        assert!(!valid_thread_membership(&snapshot, &rows));
+        snapshot.threads[1].comment_ids = Some(vec![93, 94]);
+        assert!(!valid_thread_membership(&snapshot, &rows));
+        snapshot.threads[1].comment_ids = None;
+        assert!(!valid_thread_membership(&snapshot, &rows));
     }
 
     #[test]

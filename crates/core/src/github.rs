@@ -609,6 +609,28 @@ impl Github {
         Ok(data)
     }
 
+    pub(crate) fn review_thread_comments_page(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+    ) -> Result<serde_json::Value, Failure> {
+        const QUERY: &str = "query ReviewThreadComments($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{id isResolved isOutdated repository{databaseId} pullRequest{fullDatabaseId number headRefOid state isDraft} comments(first:50,after:$cursor){totalCount nodes{fullDatabaseId pullRequest{fullDatabaseId}} pageInfo{hasNextPage endCursor}}}}}";
+        if id.is_empty()
+            || id.len() > 512
+            || id.chars().any(char::is_control)
+            || cursor.is_some_and(|c| c.is_empty() || c.len() > 2048)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let body = serde_json::json!({
+            "query":QUERY,
+            "variables":{"id":id,"cursor":cursor}
+        });
+        let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
+        let (data, _) = self.decode(response)?;
+        Ok(data)
+    }
+
     /// Explicit owner-only GraphQL traversal; organization scopes are separate
     /// observations and never inserted into a personal snapshot.
     pub fn graphql_inventory_report(
@@ -1277,7 +1299,13 @@ mod tests {
                             assert!(value["variables"].get("cursor").is_some());
                         }
                         _ => {
-                            assert!(query.starts_with("query ReviewThreads("));
+                            if query.starts_with("query ReviewThreadComments(") {
+                                assert!(matches!(
+                                    value["variables"]["id"].as_str(),
+                                    Some("thread-1" | "thread-2")
+                                ));
+                            } else {
+                                assert!(query.starts_with("query ReviewThreads("));
                             let vars = &value["variables"];
                             assert!(
                                 (vars["owner"] == "upstream"
@@ -1287,6 +1315,7 @@ mod tests {
                                         && vars["name"] == "repo"
                                         && vars["number"] == 1)
                             );
+                            }
                         }
                     }
                 }
@@ -2445,6 +2474,9 @@ mod tests {
         let inline = deep_json(serde_json::json!([{
             "id":92,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
             "body":"inline","pull_request_review_id":91
+        },{
+            "id":93,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
+            "body":"reply","pull_request_review_id":91
         }]));
         let detail = deep_json(serde_json::json!({
             "id":101,"number":1,"state":"open","merged":false,"draft":false,
@@ -2461,6 +2493,19 @@ mod tests {
                 }
             }}}))
         };
+        let membership = |id: &str, next: bool, total: u64, ids: &[u64]| {
+            let nodes: Vec<_> = ids.iter().map(|id| serde_json::json!({
+                "fullDatabaseId":id.to_string(),"pullRequest":{"fullDatabaseId":"101"}
+            })).collect();
+            deep_json(serde_json::json!({"data":{"node":{
+                "id":id,"isResolved":id=="thread-2","isOutdated":false,
+                "repository":{"databaseId":42},
+                "pullRequest":{"fullDatabaseId":"101","number":1,"headRefOid":"a".repeat(40),
+                    "state":"OPEN","isDraft":false},
+                "comments":{"totalCount":total,"nodes":nodes,
+                    "pageInfo":{"hasNextPage":next,"endCursor":"comment-cursor"}}
+            }}}))
+        };
         let pass = vec![
             deep_empty(),
             issue,
@@ -2471,6 +2516,9 @@ mod tests {
             detail,
             thread(true, "thread-1"),
             thread(false, "thread-2"),
+            membership("thread-1", true, 2, &[92]),
+            membership("thread-1", false, 2, &[93]),
+            membership("thread-2", false, 0, &[]),
         ];
         let mut responses = vec![actor(), identity.clone()];
         responses.extend(pass.clone());
@@ -2488,15 +2536,17 @@ mod tests {
         assert_eq!(threads.threads.len(), 2);
         assert!(!threads.threads[0].resolved);
         assert!(threads.threads[1].resolved);
-        assert_eq!(trace.len(), 21);
-        assert_eq!(&trace[2..11], &trace[11..20]);
+        assert_eq!(threads.threads[0].comment_ids.as_deref(), Some(&[92, 93][..]));
+        assert_eq!(threads.threads[1].comment_ids.as_deref(), Some(&[][..]));
+        assert_eq!(trace.len(), 27);
+        assert_eq!(&trace[2..14], &trace[14..26]);
         assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
         assert_eq!(
             trace
                 .iter()
                 .filter(|line| line.starts_with("POST /graphql "))
                 .count(),
-            4
+            10
         );
     }
 
