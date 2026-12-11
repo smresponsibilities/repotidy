@@ -109,6 +109,8 @@
       "ledger::tests::knowledge_read_only_index_and_recipe_preserve_history",
       "ledger::tests::portable_recipe_roundtrip_conflict_and_missing_target",
       "ledger::tests::full_portable_ledger_preserves_all_six_tables_and_rejects_tampering",
+      "ledger::tests::competing_immutable_writers_serialize_and_conflict_without_overwriting",
+      "ledger::tests::portable_read_transaction_pins_all_tables_across_concurrent_commit",
       "ledger::tests::rule_recheck_tracks_relevant_changes_and_never_authorizes_submission"
     ],
     "lib": [
