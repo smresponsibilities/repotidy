@@ -75,7 +75,13 @@ fn run_script(path: &Path, script: &str) -> bool {
         return false;
     }
     let Ok(mut child) = Command::new(exe)
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ])
         .env("REPOTIDY_ACL_TARGET", value)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
