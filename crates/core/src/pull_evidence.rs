@@ -707,7 +707,6 @@ impl Github {
     }
 }
 
-
 #[cfg(test)]
 mod thread_binding_tests {
     use super::*;

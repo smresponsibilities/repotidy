@@ -934,7 +934,9 @@ pub fn valid_transfer_target(owner: &str, name: &str) -> bool {
     owner.len() <= 39
         && !owner.starts_with('-')
         && !owner.ends_with('-')
-        && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         && valid_path(&format!("{owner}/{name}"))
 }
 
@@ -964,7 +966,8 @@ impl Github {
             Ok(row)
         };
         let target_owner = || -> Result<TransferOwner, Failure> {
-            let (row, _): (TransferOwner, _) = self.get(self.endpoint(&format!("users/{owner}"))?)?;
+            let (row, _): (TransferOwner, _) =
+                self.get(self.endpoint(&format!("users/{owner}"))?)?;
             if row.id == 0
                 || !row.login.eq_ignore_ascii_case(owner)
                 || !matches!(row.kind.as_str(), "User" | "Organization")
