@@ -274,6 +274,37 @@ fn portable_rows<T: serde::de::DeserializeOwned>(
     Ok(result)
 }
 
+// The caller controls this private local directory; no protection against
+// a hostile concurrent directory replacement or physical power loss.
+fn portable_destination(path: &Path) -> Result<&Path> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(LedgerError::UnsafePath);
+    }
+    let parent = path.parent().ok_or(LedgerError::UnsafePath)?;
+    let meta = std::fs::symlink_metadata(parent).map_err(|_| LedgerError::UnsafePath)?;
+    if !meta.is_dir() || meta.file_type().is_symlink()
+        || !crate::private_root::backup_root_allowed(parent)
+    {
+        return Err(LedgerError::UnsafePath);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(LedgerError::UnsafePath);
+        }
+    }
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut candidate = path.as_os_str().to_os_string();
+        candidate.push(suffix);
+        match std::fs::symlink_metadata(candidate) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(LedgerError::BackupExists),
+        }
+    }
+    Ok(parent)
+}
+
 impl PortableLedger {
     fn read(conn: &Connection) -> Result<Self> {
         let mut budget = MAX_PORTABLE_LEDGER - 1024;
@@ -303,6 +334,38 @@ impl PortableLedger {
             return Err(LedgerError::Invalid);
         }
         Ok(bytes)
+    }
+
+    /// Explicit private plaintext file, staged and published without overwrite.
+    pub fn write_private(&self, destination: &Path) -> Result<()> {
+        use std::io::Write;
+        let parent = portable_destination(destination)?;
+        let bytes = self.json()?;
+        let mut staged = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|_| LedgerError::BackupFailed)?;
+        staged.write_all(&bytes).map_err(|_| LedgerError::BackupFailed)?;
+        staged.as_file().sync_all().map_err(|_| LedgerError::BackupFailed)?;
+        staged.persist_noclobber(destination).map_err(|_| LedgerError::BackupFailed)?;
+        Ok(())
+    }
+
+    /// Rebuild a new standalone database; never import into or replace an existing ledger.
+    pub fn restore_new(&self, destination: &Path) -> Result<()> {
+        let parent = portable_destination(destination)?;
+        let db = self.rebuild()?;
+        let scratch = tempfile::tempdir_in(parent).map_err(|_| LedgerError::BackupFailed)?;
+        let staged = scratch.path().join("restored.db");
+        let digest = db.backup_with_digest(&staged, 128 * 1024 * 1024)?;
+        let reopened = Ledger::open_read_only(&staged)?;
+        if reopened.export_portable()? != *self {
+            return Err(LedgerError::Integrity);
+        }
+        drop(reopened);
+        Ledger::verify_backup(&staged, &digest, 128 * 1024 * 1024)?;
+        portable_destination(destination)?;
+        std::fs::hard_link(&staged, destination).map_err(|_| LedgerError::BackupFailed)?;
+        scratch.close().map_err(|_| LedgerError::BackupFailed)?;
+        Ledger::verify_backup(destination, &digest, 128 * 1024 * 1024)
     }
 
     /// Independently reconstruct the known schema through normal domain rules.
@@ -1075,6 +1138,22 @@ mod tests {
         let imported = PortableLedger::parse(&bytes).unwrap();
         let restored = imported.rebuild().unwrap();
         assert_eq!(restored.export_portable().unwrap(), exported);
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("restored.db");
+        let private = root.path().join("ledger.json");
+        exported.write_private(&private).unwrap();
+        assert_eq!(std::fs::read(&private).unwrap(), bytes);
+        assert!(exported.write_private(&private).is_err());
+        imported.restore_new(&destination).unwrap();
+        assert_eq!(
+            Ledger::open_read_only(&destination).unwrap().export_portable().unwrap(),
+            exported
+        );
+        assert!(imported.restore_new(&destination).is_err());
+        let blocked = root.path().join("blocked.db");
+        std::fs::write(root.path().join("blocked.db-wal"), b"do not touch").unwrap();
+        assert!(imported.restore_new(&blocked).is_err());
+        assert!(!blocked.exists());
         let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let duplicate = wire["recipes"][0].clone();
         wire["recipes"].as_array_mut().unwrap().push(duplicate);
