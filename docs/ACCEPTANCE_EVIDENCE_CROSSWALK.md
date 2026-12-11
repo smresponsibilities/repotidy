@@ -82,4 +82,12 @@ Evidence baseline: branch `c2e9ef4b7c6bfb2953e83338934000edeac40ecf`, [Linux can
 - [Certification job](https://github.com/smresponsibilities/repotidy/actions/runs/48802625752/job/150070735668): all six required families succeeded; artifact 16535976242.
 - Gates 11.2 and 13.1 have additional supporting evidence; complete semantic parity and distribution acceptance remain open. Gate 9.2 now has an additional destination preflight test. Subsequent empty-claim and actual wrong-key changes (b52c0eb, fbba193) require fresh CI.
 
+## Subsequent recovery and interactive terminal evidence
+
+- [Run 48815532509](https://github.com/smresponsibilities/repotidy/actions/runs/48815532509) on head 5d9c51b: 242 Rust tests passed. Both injected StorageFull cases, empty capture claim, wrong key and concurrent WAL backup passed. The initially cancelled macOS ARM64 job succeeded on rerun; aggregate certification job 150122231703 succeeded.
+- [Candidate job 150120069237](https://github.com/smresponsibilities/repotidy/actions/runs/48823975579/job/150120069237) on head 4296cf6: 243 Rust tests passed, including real subprocess termination before manifest publication. The Linux PTY lifecycle step completed, including normal quit, Ctrl+C cancellation, navigation and terminal restoration. Candidate evidence artifact 16541989048 includes terminal transcripts and lifecycle receipt.
+- Gate 9.2: deterministic storage-full injection, concurrent WAL commit isolation and forced process termination now have successful Linux evidence. Actual filesystem exhaustion, power loss, native key persistence interruption and full RT-C/RT-U mapping are not established.
+- Gate 11.3: real Linux terminal lifecycle and cancellation passed. Interactive Windows/macOS and live focus refresh remain unverified. Offline demo is deliberately not a live refresh.
+- Newer commits require fresh full certification; no previous native result is silently transferred.
+
 No compound gate is newly closed. No real account, live remote mutation, signing, publication or consented pilot performed.
