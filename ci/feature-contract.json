@@ -91,7 +91,8 @@
       "github::tests::required_head_policy_rechecks_identity_app_and_policy",
       "github::tests::required_head_report_is_partial_and_target_bound",
       "github::tests::attention_queue_preserves_unknown_when_policy_unavailable",
-      "github::tests::fixed_review_thread_query_preserves_partial_errors"
+      "github::tests::fixed_review_thread_query_preserves_partial_errors",
+      "pull_evidence::thread_binding_tests::attention_thread_binding_rejects_old_head_and_other_pr"
     ],
     "pulls": [
       "github::tests::authored_external_pr_survives_deleted_head_repository"
@@ -110,11 +111,13 @@
     ],
     "retention": [
       "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale",
-      "retention::tests::manual_preview_never_issues_plan_even_for_all_passes"
+      "retention::tests::manual_preview_never_issues_plan_even_for_all_passes",
+      "retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan"
     ],
     "snapshots": [
       "snapshots::tests::history_survives_reopen_without_scope_leakage",
-      "snapshots::tests::preferences_survive_rename_and_reject_scope_conflict"
+      "snapshots::tests::preferences_survive_rename_and_reject_scope_conflict",
+      "snapshots::tests::historical_views_bound_output_without_losing_counts"
     ],
     "winget": [
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",

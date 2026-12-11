@@ -706,3 +706,33 @@ impl Github {
         }))
     }
 }
+
+
+#[cfg(test)]
+mod thread_binding_tests {
+    use super::*;
+
+    #[test]
+    fn attention_thread_binding_rejects_old_head_and_other_pr() {
+        let pull = PrObservation {
+            upstream: crate::inventory::RepoId::new("github.com", 42).unwrap(),
+            upstream_path: "fixture/repo".into(),
+            number: 7,
+            provider_pr_id: 71,
+            author: crate::inventory::RepoId::new("github.com", 9).unwrap(),
+            head_sha: "a".repeat(40),
+            head_repository: None,
+            state: crate::pulls::PrState::Open,
+            draft: false,
+            mergeable: None,
+            observed_at: 10,
+        };
+        let mut report = serde_json::json!({"pull":pull});
+        assert!(thread_matches_pull(&report, &pull));
+        report["pull"]["head_sha"] = "b".repeat(40).into();
+        assert!(!thread_matches_pull(&report, &pull));
+        report["pull"]["head_sha"] = pull.head_sha.clone().into();
+        report["pull"]["provider_pr_id"] = 72.into();
+        assert!(!thread_matches_pull(&report, &pull));
+    }
+}

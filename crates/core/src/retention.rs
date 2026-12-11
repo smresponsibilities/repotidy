@@ -569,4 +569,46 @@ mod tests {
         );
         assert!(manual_preview(b"{}", 20).is_none());
     }
+
+    #[test]
+    fn every_hard_protection_and_pull_or_obligation_change_invalidates_plan() {
+        let protections = [
+            Protection::ControlRepo,
+            Protection::Database,
+            Protection::Backup,
+            Protection::Infrastructure,
+            Protection::ExplicitRetention,
+            Protection::ActivePull,
+            Protection::UniqueWork,
+            Protection::Dependency,
+            Protection::RecurringObligation,
+        ];
+        let prior = evaluate(&fixture(), 20);
+        for protection in protections {
+            let mut input = fixture();
+            input.protections.insert(protection);
+            assert_eq!(
+                evaluate(&input, 21).classification,
+                Classification::Protected
+            );
+            assert!(!still_matches(&prior, &input, 21));
+        }
+        for gate in [Gate::AllHeadPulls, Gate::RecurringObligations] {
+            let mut input = fixture();
+            let row = input
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
+            row.id = "changed-observation".into();
+            assert!(!still_matches(&prior, &input, 21));
+            let row = input
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
+            row.verdict = Verdict::Unknown;
+            assert!(evaluate(&input, 21).plan_sha256.is_none());
+        }
+    }
 }

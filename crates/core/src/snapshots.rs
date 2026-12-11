@@ -669,4 +669,32 @@ mod tests {
         snapshot.scope = other;
         assert!(saved.view(&snapshot).is_err());
     }
+
+    #[test]
+    fn historical_views_bound_output_without_losing_counts() {
+        let selected = scope(1, 1);
+        let mut snapshot = fixture(selected.clone(), 10);
+        snapshot.repositories = (1..=1100)
+            .map(|id| Repository {
+                id: RepoId::new("github.com", id).unwrap(),
+                path: format!("owner{id}/repo"),
+                fork: false,
+                archived: false,
+            })
+            .collect();
+        let summary = snapshot.group_summary();
+        assert_eq!(summary["group_count"], 1100);
+        assert_eq!(summary["groups"].as_array().unwrap().len(), 1000);
+        assert_eq!(summary["groups_truncated"], true);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version":1,"scope":selected,"revision":1,"entries":[]
+        }))
+        .unwrap();
+        let preferences = Preferences::parse(&selected, &bytes).unwrap();
+        let view = preferences.view(&snapshot).unwrap();
+        assert_eq!(view["visible_count"], 1100);
+        assert_eq!(view["visible"].as_array().unwrap().len(), 1000);
+        assert_eq!(view["truncated"], true);
+        assert_eq!(view["retention_authorized"], false);
+    }
 }

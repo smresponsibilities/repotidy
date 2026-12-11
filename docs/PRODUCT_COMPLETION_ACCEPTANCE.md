@@ -12,8 +12,8 @@ Outstanding: reqwest/octocrab and gix/git2 equivalent runs, remaining competitor
 
 | Acceptance checkbox (from issue) | Initial status |
 |---|---|
-| cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked at same commit. | Open / partial or not yet verified |
-| Native run of built binary --version/--help and fixture smoke on each supported platform; exact compiler, host, lock hash, logs and artifact hashes. | Open / partial or not yet verified |
+| cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked at same commit. | Evidence met at certified checkpoint; latest HEAD re-certification required |
+| Native run of built binary --version/--help and fixture smoke on each supported platform; exact compiler, host, lock hash, logs and artifact hashes. | Evidence met at certified checkpoint; latest HEAD re-certification required |
 | Re-run 14 offline Git/SQLite assertions in Rust; compare equivalent semantics, not speed alone. | Open / partial or not yet verified |
 | No access to real account tokens; HTTP trace proves no remote writes. Publish limitations and evidence grade. | Open / partial or not yet verified |
 | Complete separate P0 evidence checklist before claiming P0 closed; no unsafe test merely to unblock. | Open / partial or not yet verified |
@@ -31,7 +31,7 @@ Outstanding: static GraphQL, nested cursors, resumable checkpoints, persistent p
 | Mock traces: 101 and 1,000 repos, duplicate IDs, renamed paths, missing/repeated cursor, 304 missing cache, 403/429, 200 partial errors, cross-host Link and cancellation. | Open / partial or not yet verified |
 | Successful page followed by error remains partial; positive protection retained; no auth secret leakage, no mutation operations available in read binary. | Open / partial or not yet verified |
 | Explain classification and coverage per scope; stable JSON golden, account switching isolation, cold/warm request counts. | Open / partial or not yet verified |
-| Native smoke runs in CI at exact SHA. No automatic real-account scanning in CI. | Open / partial or not yet verified |
+| Native smoke runs in CI at exact SHA. No automatic real-account scanning in CI. | Evidence met at certified checkpoint; latest HEAD re-certification required |
 
 ## #4 — [E03 / MVP] Fork-independent upstream knowledge, recipes and eligibility ledger
 
@@ -265,3 +265,18 @@ Certified checkpoint: 9de93a793990aa36dcbbe8a55b2601f19c756da7, [run 48670617185
 #6/#10: WinGet package-plan includes bounded package-name PR search across open/closed history, validates actual version path/rename matches against PR identities and head/base before/after, retains merge state, withholds candidate for overlap or reported incomplete search/file lists. Search is not exhaustive; duplicate absence always false. Regression authored. Last complete certification 9de93a7; new runtime pending.
 
 Cross-epic continuation: #5 attaches bounded independent thread coverage to exact-head attention rows, never infers contributor addressee or readiness. #3/#11 bounds historical group output and preference JSON allocation while preserving total counts. #11 adds read-only transfer preflight with repeated source/admin/fork, destination owner and collision evidence; all forks blocked and 404 ambiguous. No remote authorization. Regression and installed guard authored. Runtime pending. Exact WinGet overlap formatter output from 48758904789.
+
+## Verified acceptance evidence (not current HEAD certification)
+
+Run [48670617185](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185) tested merge commit `b576a55146b953e797357864ab024ad9f754c105`, parents `ca918ff418b4ce237ec36fd91a1ca14a18e205d5` and PR head `9de93a793990aa36dcbbe8a55b2601f19c756da7`. Both merge and branch commit have tree `10b216e2a9e9586bf6ec4ccc5356e83ec77e17ac`. 18/18 jobs succeeded; strict candidate 194 tests. Rust 1.90.0. Exact command logs, host/compiler/build/lock hashes and unsigned fixture install/run/remove evidence are in the following uploaded artifacts. These are GitHub-reported ZIP archive digests, not signature claims.
+
+| Artifact | ID | SHA256 |
+|---|---:|---|
+| candidate-validation | [16466548574](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16466548574) | `deaf1e80ad53c470e287ed6c0d06c8c5c7525a3da52ae930259ab3ca837ddbba` |
+| full-certification | [16470775546](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16470775546) | `0980587edf3bae9ada23dc5b2b799e365c710a15e3ed4016eaf85bbfbb1bbaf5` |
+| native-x86_64-unknown-linux-gnu | [16466843672](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16466843672) | `a1a6cb2c3d4926a65305643406de0a061e57364809305e10d0bb54cff982c397` |
+| native-x86_64-pc-windows-msvc | [16468410747](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16468410747) | `e64690fc56b2eb0e3ce46b46e0ff156b1ff10a3d5277fbccfa642639b212b16d` |
+| native-aarch64-apple-darwin | [16467844665](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16467844665) | `e33f583273660b866fc66f61e8a2cd11fd35422cb20a3bbc842bb538946b7d54` |
+| native-x86_64-apple-darwin | [16468882221](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16468882221) | `9a94c1ea5cd536e7c7c7fd8b9800fd81abc89a1ab613ec4e13f7e89feea9dd22` |
+
+Three original CI/fixture criteria have checkpoint evidence; 55 other original criteria remain open, and latest exact-head recertification remains mandatory for all applicable runtime criteria. Native fixture install is not native installation of generated production package manifests. No issue is closed. Added explicit all-protection and PR/obligation invalidation regression, bounded historical output and thread identity regression; new tests not yet executed.
