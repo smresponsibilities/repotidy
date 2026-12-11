@@ -24,6 +24,7 @@ pub mod local_archive;
 pub mod mcp;
 pub mod mutation_rehearsal;
 pub mod obligations;
+pub mod private_root;
 pub mod pull_evidence;
 pub mod pulls;
 pub mod recovery_export;

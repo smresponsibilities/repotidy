@@ -1355,6 +1355,18 @@ fn backup_journal(snapshot: &str, scratch: &str) -> Outcome {
     }
 }
 
+fn backup_roots_allowed(scratch: &Path, output: Option<&Path>) -> bool {
+    let allowed = repotidy_core::private_root::backup_root_allowed(scratch)
+        && output.is_none_or(|path| {
+            path.parent()
+                .is_some_and(repotidy_core::private_root::backup_root_allowed)
+        });
+    if !allowed {
+        eprintln!("Backup blocked: Windows scratch/output parent ACL is not verified private.");
+    }
+    allowed
+}
+
 fn capture_release(
     snapshot: &str,
     paths: (&str, &str, &str),
@@ -1381,6 +1393,9 @@ fn capture_release(
         || [paths.0, paths.1, paths.2].iter().any(|p| !p.is_absolute())
     {
         return Outcome::Invalid;
+    }
+    if !backup_roots_allowed(paths.1, Some(paths.0)) {
+        return Outcome::Blocked;
     }
     let provider = match connect_session() {
         Ok(provider) => provider,
@@ -1433,6 +1448,9 @@ fn capture_provider_backup(
     let paths = (Path::new(paths.0), Path::new(paths.1), Path::new(paths.2));
     if !valid_path(path) || [paths.0, paths.1, paths.2].iter().any(|p| !p.is_absolute()) {
         return Outcome::Invalid;
+    }
+    if !backup_roots_allowed(paths.1, Some(paths.0)) {
+        return Outcome::Blocked;
     }
     let provider = match connect_session() {
         Ok(provider) => provider,
@@ -1501,6 +1519,9 @@ fn capture_native(snapshot: &str, destination: &str, scratch: &str, git: &str) -
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
         return Outcome::Blocked;
     }
+    if !backup_roots_allowed(paths.1, Some(paths.0)) {
+        return Outcome::Blocked;
+    }
     let mut bytes = Vec::new();
     if stdin
         .lock()
@@ -1560,6 +1581,9 @@ fn export_portable(
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
         return Outcome::Blocked;
     }
+    if !backup_roots_allowed(Path::new(scratch), Some(Path::new(package))) {
+        return Outcome::Blocked;
+    }
     let Ok(store) = NativeStore::open() else {
         return Outcome::Blocked;
     };
@@ -1607,6 +1631,9 @@ fn portable_rehearsal(
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
         return Outcome::Blocked;
     }
+    if !backup_roots_allowed(Path::new(scratch), None) {
+        return Outcome::Blocked;
+    }
     match portable_rehearsal_report(
         snapshot,
         Path::new(capture),
@@ -1626,6 +1653,9 @@ fn portable_rehearsal(
 fn rehearse_bundle(git: &Path, capture: &Path, scratch: &Path) -> Outcome {
     if !git.is_absolute() || !capture.is_absolute() || !scratch.is_absolute() {
         return Outcome::Invalid;
+    }
+    if !backup_roots_allowed(scratch, None) {
+        return Outcome::Blocked;
     }
     match repotidy_core::git_capture::rehearsal_report(git, capture, scratch) {
         Ok(report) => {

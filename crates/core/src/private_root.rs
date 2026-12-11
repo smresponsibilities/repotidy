@@ -1,0 +1,158 @@
+//! Fail-closed Windows ACL preflight for production backup scratch/output roots.
+//! Read only: never modifies a user-selected ACL. The caller must prevent
+//! subsequent ACL or path replacement; administrators and SYSTEM are trusted.
+use std::path::Path;
+
+#[cfg(windows)]
+const VERIFY: &str = r#"
+$ErrorActionPreference = 'Stop'
+try {
+    $path = $env:REPOTIDY_ACL_TARGET
+    $item = Get-Item -LiteralPath $path -Force
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = Get-Acl -LiteralPath $path
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 4 }
+    if (-not $acl.AreAccessRulesCanonical) { exit 4 }
+    $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    if ($null -eq $raw.DiscretionaryAcl -or -not ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)) { exit 4 }
+    $allowed = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
+    $full = [int][Security.AccessControl.FileSystemRights]::FullControl
+    $hasInheritedOwnerAccess = $false
+    foreach ($ace in $raw.DiscretionaryAcl) {
+        if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
+            $ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed -or
+            $allowed -notcontains $ace.SecurityIdentifier.Value) { exit 4 }
+        $flags = $ace.AceFlags
+        if ($ace.SecurityIdentifier.Value -eq $sid.Value -and
+            ($ace.AccessMask -band $full) -eq $full -and
+            ($flags -band [Security.AccessControl.AceFlags]::ObjectInherit) -and
+            ($flags -band [Security.AccessControl.AceFlags]::ContainerInherit) -and
+            -not ($flags -band [Security.AccessControl.AceFlags]::InheritOnly) -and
+            -not ($flags -band [Security.AccessControl.AceFlags]::NoPropagateInherit)) {
+            $hasInheritedOwnerAccess = $true
+        }
+    }
+    if (-not $hasInheritedOwnerAccess) { exit 4 }
+    exit 0
+} catch { exit 4 }
+"#;
+
+#[cfg(windows)]
+fn run_script(path: &Path, script: &str) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !path.is_absolute() || !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return false;
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let Some(value) = canonical.to_str() else {
+        return false;
+    };
+    let value = value.strip_prefix(r"\\?\").unwrap_or(value);
+    // Ordinary local drive only; no UNC, device paths or alternate streams.
+    let bytes = value.as_bytes();
+    if bytes.len() < 3
+        || !bytes[0].is_ascii_alphabetic()
+        || bytes[1] != b':'
+        || bytes[2] != b'\\'
+        || bytes[3..].contains(&b':')
+    {
+        return false;
+    }
+    let Some(system) = std::env::var_os("SystemRoot") else {
+        return false;
+    };
+    let exe = Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    if !exe.is_absolute() || !exe.is_file() {
+        return false;
+    }
+    let Ok(mut child) = Command::new(exe)
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+        .env("REPOTIDY_ACL_TARGET", value)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+/// On Windows require a locally owned root with no access grants beyond the
+/// current account, SYSTEM or Administrators, and inheritable owner access.
+/// Other platforms retain their existing private-path contract.
+pub fn backup_root_allowed(path: &Path) -> bool {
+    #[cfg(windows)]
+    return run_script(path, VERIFY);
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_acl_preflight_native_fixture() {
+        let root = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        {
+            let fixture = root.path().join("acl fixture");
+            std::fs::create_dir(&fixture).unwrap();
+            const PRIVATE: &str = r#"
+$ErrorActionPreference = 'Stop'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetOwner($sid)
+$acl.SetAccessRuleProtection($true, $false)
+$rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+$acl.AddAccessRule($rule)
+Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
+"#;
+            assert!(run_script(&fixture, PRIVATE));
+            assert!(backup_root_allowed(&fixture));
+            let child = fixture.join("child");
+            std::fs::create_dir(&child).unwrap();
+            assert!(backup_root_allowed(&child));
+            const BROAD: &str = r#"
+$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET
+$everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+$rule = [Security.AccessControl.FileSystemAccessRule]::new($everyone, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+$acl.AddAccessRule($rule)
+Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
+"#;
+            assert!(run_script(&fixture, BROAD));
+            assert!(!backup_root_allowed(&fixture));
+            assert!(run_script(&fixture, PRIVATE));
+            assert!(!backup_root_allowed(&fixture.join("missing")));
+        }
+        #[cfg(not(windows))]
+        assert!(backup_root_allowed(root.path()));
+    }
+}
