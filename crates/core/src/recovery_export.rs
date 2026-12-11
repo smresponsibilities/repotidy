@@ -219,7 +219,6 @@ pub fn portable_rehearsal_report(
     }))
 }
 
-
 fn read_wrapping_key(mut reader: impl std::io::Read) -> Result<Zeroizing<[u8; 32]>, StreamError> {
     let mut key = Zeroizing::new([0u8; 32]);
     reader
@@ -236,7 +235,12 @@ fn read_wrapping_key(mut reader: impl std::io::Read) -> Result<Zeroizing<[u8; 32
 /// is ciphertext only; the independently provisioned key is never persisted.
 pub fn export_portable_report(
     snapshot: [u8; 32],
-    paths: (&std::path::Path, &std::path::Path, &std::path::Path, &std::path::Path),
+    paths: (
+        &std::path::Path,
+        &std::path::Path,
+        &std::path::Path,
+        &std::path::Path,
+    ),
     key_reader: impl std::io::Read,
     mut load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<serde_json::Value, StreamError> {
@@ -278,13 +282,9 @@ pub fn export_portable_report(
         snapshot, capture, scratch, git, &mut load,
     )?;
     let records = key_records(&manifest, &mut load)?;
-    let bytes = crate::backup_crypto::seal_with_key(
-        records,
-        Purpose::RecoveryKeys,
-        &snapshot,
-        &key,
-    )
-    .map_err(|_| StreamError::Recovery)?;
+    let bytes =
+        crate::backup_crypto::seal_with_key(records, Purpose::RecoveryKeys, &snapshot, &key)
+            .map_err(|_| StreamError::Recovery)?;
     let recovered = RecoveredKeys::open_package(&manifest, &bytes, &key)?;
     let restored = crate::backup_transaction::rehearse_selected_with_git(
         snapshot,
@@ -296,7 +296,9 @@ pub fn export_portable_report(
     if restored != manifest {
         return Err(StreamError::Authentication);
     }
-    let missing = manifest.missing(&snapshot).map_err(|_| StreamError::Invalid)?;
+    let missing = manifest
+        .missing(&snapshot)
+        .map_err(|_| StreamError::Invalid)?;
     let mut staged = tempfile::NamedTempFile::new_in(&parent).map_err(|_| StreamError::Io)?;
     staged.write_all(&bytes).map_err(|_| StreamError::Io)?;
     staged.as_file().sync_all().map_err(|_| StreamError::Io)?;
@@ -330,7 +332,6 @@ mod tests {
     use crate::backup_transaction::{capture_selected, rehearse_selected};
     use std::collections::BTreeMap;
 
-
     #[test]
     fn portable_export_no_clobber_and_independent_recovery() {
         let root = tempfile::tempdir().unwrap();
@@ -358,7 +359,12 @@ mod tests {
                 .map(|key| Zeroizing::new(**key))
                 .ok_or(StreamError::Recovery)
         };
-        let paths = (capture.as_path(), scratch.as_path(), git.as_path(), package.as_path());
+        let paths = (
+            capture.as_path(),
+            scratch.as_path(),
+            git.as_path(),
+            package.as_path(),
+        );
         let wrapping = [7u8; 32];
         assert!(export_portable_report(snapshot, paths, &[0u8; 32][..], load).is_err());
         assert!(export_portable_report(snapshot, paths, &wrapping[..31], load).is_err());
