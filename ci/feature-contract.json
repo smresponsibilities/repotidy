@@ -18,6 +18,7 @@
     ],
     "backup_transaction": [
       "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
+      "backup_transaction::tests::semantic_release_capture_rehearses_selected_files_after_source_loss",
       "backup_transaction::tests::selected_capture_report_checks_rehearsal_and_refuses_existing_destination",
       "e2e_encrypted_repository_lifecycle"
     ],
@@ -118,6 +119,10 @@
       "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale",
       "retention::tests::manual_preview_never_issues_plan_even_for_all_passes",
       "retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan"
+    ],
+    "semantic_backup": [
+      "semantic_backup::tests::release_set_refuses_missing_tampered_and_unlisted_assets",
+      "semantic_backup::tests::forge_snapshot_refuses_missing_omissions_and_duplicate_identity"
     ],
     "snapshots": [
       "snapshots::tests::history_survives_reopen_without_scope_leakage",

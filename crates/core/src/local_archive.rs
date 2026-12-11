@@ -22,6 +22,7 @@ pub enum TreeScope {
     GitDirectory,
     GitCapturePair,
     LfsObjects,
+    ReleaseAssets,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -307,7 +308,7 @@ pub fn pack_tree(
     let git = match scope {
         TreeScope::WorkingTree => Some(root.join(".git")),
         TreeScope::GitDirectory => Some(root.clone()),
-        TreeScope::GitCapturePair | TreeScope::LfsObjects => None,
+        TreeScope::GitCapturePair | TreeScope::LfsObjects | TreeScope::ReleaseAssets => None,
     };
     if let Some(git) = git {
         let meta = fs::symlink_metadata(&git).map_err(|_| TreeError::Invalid)?;

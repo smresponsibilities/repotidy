@@ -61,6 +61,8 @@ pub struct BackupManifest {
     pub version: u32,
     pub snapshot: [u8; 32],
     pub components: Vec<ComponentRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub semantic_components: Vec<Component>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,11 +88,13 @@ impl BackupManifest {
                     },
                 })
                 .collect(),
+            semantic_components: Vec::new(),
         }
     }
 
     pub fn validate(&self, expected_snapshot: &[u8; 32]) -> Result<(), ManifestError> {
-        if self.version != 1
+        if !matches!(self.version, 1 | 2)
+            || (self.version == 2) == self.semantic_components.is_empty()
             || &self.snapshot != expected_snapshot
             || self.snapshot == [0; 32]
             || self.components.len() != COMPONENTS.len()
@@ -112,6 +116,19 @@ impl BackupManifest {
                     return Err(ManifestError::Invalid);
                 }
             }
+        }
+        let expected: Vec<_> = [Component::ReleaseAssets, Component::ForgeMetadata]
+            .into_iter()
+            .filter(|component| self.semantic_components.contains(component))
+            .collect();
+        if expected != self.semantic_components
+            || expected.iter().any(|component| {
+                !self.components.iter().any(|row| {
+                    row.component == *component && matches!(row.coverage, Coverage::Declared { .. })
+                })
+            })
+        {
+            return Err(ManifestError::Invalid);
         }
         Ok(())
     }

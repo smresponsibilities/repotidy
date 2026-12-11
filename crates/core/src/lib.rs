@@ -29,6 +29,7 @@ pub mod registry;
 pub mod report;
 pub mod required_checks;
 pub mod retention;
+pub mod semantic_backup;
 pub mod snapshots;
 pub mod winget;
 
