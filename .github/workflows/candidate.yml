@@ -131,15 +131,16 @@ jobs:
                          "repositories":[{"id":{"host":"github.com","provider_id":4},
                                           "path":"fixture/historical-repo","fork":False,"archived":False}]}
               with sqlite3.connect(db) as conn:
-                  conn.executescript("""
-                      CREATE TABLE snapshot (
-                          host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
-                          observed_at INTEGER NOT NULL, payload TEXT NOT NULL,
-                          PRIMARY KEY(host, actor, selection, observed_at)
-                      );
-                      PRAGMA application_id=1381255507;
-                      PRAGMA user_version=1;
-                  """)
+                  # SQLite schema validation compares stored SQL byte-for-byte.
+                  conn.executescript(
+                      "CREATE TABLE snapshot (\n"
+                      "                        host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,\n"
+                      "                        observed_at INTEGER NOT NULL, payload TEXT NOT NULL,\n"
+                      "                        PRIMARY KEY(host, actor, selection, observed_at)\n"
+                      "                    );\n"
+                      "PRAGMA application_id=1381255507;\n"
+                      "PRAGMA user_version=1;"
+                  )
                   conn.execute("INSERT INTO snapshot VALUES (?,?,?,?,?)",
                                ("github.com","1","2",123,json.dumps(payload)))
               conn.close()
@@ -148,7 +149,7 @@ jobs:
               safe_env = {"HOME":tmp,"PATH":os.environ["PATH"],"GITHUB_ACTIONS":"true"}
               expected = subprocess.run([str(binary),"groups",*scope,"--json"],
                                         env=safe_env,capture_output=True,text=True,timeout=15)
-              assert expected.returncode == 2
+              assert expected.returncode == 2, (expected.returncode, expected.stderr)
               groups = json.loads(expected.stdout)
               async def check(mode, version):
                   server = StdioServerParameters(command=str(binary),
