@@ -203,3 +203,7 @@ Gate 11.2: TUI and MCP pin the latest pair of observations with one SQLite state
 ## Candidate supplemental historical interface parity
 
 Gate 11.2: MCP startup accepts explicitly selected absolute attention and release databases, reads them without creating files, validates selected scope through existing stores, and pins results for the session. Both protocol variants expose attention_history and release_queue with empty arguments only; absent selection produces unknown, not negative evidence. Installed tests compare attention JSON exactly and release decisions/scope against CLI, allowing independently sampled timestamps. No new live credential or mutation access. TUI already consumes the same store projections. Backup journal and other evidence families remain outside this change. Authored, execution pending.
+
+## Candidate backup journal interface parity
+
+Gate 11.2: MCP startup optionally pins explicitly chosen local journal markers using the same read-only inspector as CLI and TUI. The new backup_journal tool takes no arguments; absent selection remains unknown, and no journal marker authenticates its relationship to the selected account or proves recovery. The envelope separately denies scope authentication, restore, retry, retention and remote mutation authority. Mandatory regression checks session pinning after marker changes, forged verified markers, missing selection and scope override. Installed journey compares the underlying report to CLI exactly. Authored, execution pending; not full live-interface parity.
