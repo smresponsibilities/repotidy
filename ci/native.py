@@ -172,6 +172,16 @@ try:
                 assert second_receipt["pkg-version"] == "0.1.1"
                 assert digest(installed)==digest(binary)
                 installed_cli(installed, "pkg-upgrade", out)
+                # Explicit removal and reinstallation of the prior package.
+                # No claim of an atomic downgrade or a prior executable.
+                run("pkg-rollback-remove",["sudo","rm","--",installed])
+                run("pkg-rollback-dir",["sudo","rmdir",installed.parent])
+                run("pkg-rollback-forget",["sudo","pkgutil","--forget",receipt])
+                run("pkg-rollback-install",["sudo","installer","-pkg",pkg,"-target","/"])
+                rollback_receipt = plistlib.loads(run("pkg-rollback-receipt",["pkgutil","--pkg-info-plist",receipt]).encode("utf-8"))
+                assert rollback_receipt["pkg-version"] == "0.1.0"
+                assert digest(installed)==digest(binary)
+                installed_cli(installed, "pkg-rollback", out)
                 upgrade_versions = ["0.1.0", "0.1.1"]
             finally:
                 if installed.exists():
@@ -229,6 +239,15 @@ try:
                 assert installed_msi_versions("msi-upgraded") == ["0.1.1"]
                 assert digest(installed)==digest(binary)
                 installed_cli(installed, "msi-upgrade", out)
+                # WiX intentionally refuses in-place downgrade. Exercise
+                # the supported uninstall-newer/install-older path instead.
+                run("msi-rollback-uninstall",["msiexec.exe","/x",upgraded,"/qn","/norestart","/l*v",(out/"msi-rollback-uninstall.log").resolve()])
+                assert installed_msi_versions("msi-rollback-empty") == []
+                assert not installed.exists()
+                run("msi-rollback-install",["msiexec.exe","/i",msi,"/qn","/norestart","/l*v",(out/"msi-rollback-install.log").resolve()])
+                assert installed_msi_versions("msi-rollback-receipt") == ["0.1.0"]
+                assert digest(installed)==digest(binary)
+                installed_cli(installed, "msi-rollback", out)
                 upgrade_versions = ["0.1.0", "0.1.1"]
             finally:
                 remaining = installed_msi_versions("msi-before-remove")
@@ -267,7 +286,7 @@ try:
         "commit": sha, "source_tree": tree, "target": os.environ["EXPECTED_TARGET"],
         "rustc": rust, "binary_sha256": digest(binary), "lock_sha256": digest("Cargo.lock"),
         "package_versions": upgrade_versions,
-        "rollback": "0.1.1 to 0.1.0 package receipt and installed journey" if os.environ["EXPECTED_TARGET"] == "x86_64-unknown-linux-gnu" else "not exercised",
+        "rollback": "0.1.1 to 0.1.0 package receipt and installed journey; native DEB downgrade or PKG/MSI remove-reinstall",
         "install": "portable ZIP plus native DEB, PKG or MSI fixture install/upgrade/launch/remove; unsigned, not release",
         "upgrade_scope": "package metadata version changes; both packages contain the same exact candidate executable"
     }

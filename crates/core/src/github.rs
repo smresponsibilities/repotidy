@@ -2490,7 +2490,12 @@ mod tests {
             r#"{"id":42,"full_name":"fixture/repo","has_wiki":true}"#.into(),
         );
         let releases = (200, String::new(), "[]".into());
-        let issues = (200, String::new(), r#"[{"id":11,"number":1,"title":"fixture-private-title","body":null,"state":"open"}]"#.into());
+        let issues = (
+            200,
+            String::new(),
+            r#"[{"id":11,"number":1,"title":"fixture-private-title","body":null,"state":"open"}]"#
+                .into(),
+        );
         let m = mock(vec![
             actor(),
             identity.clone(),

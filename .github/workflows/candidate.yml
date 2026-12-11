@@ -55,6 +55,8 @@ jobs:
       - name: Verify feature execution contract
         run: |
           PYTHONPATH=ci python -c 'from pathlib import Path; from installed_e2e import require_coverage; require_coverage(Path("evidence/tests.log").read_text(), "linux-candidate", Path("evidence"))'
+      - name: Real bounded ext4 filesystem exhaustion and prior backup recovery
+        run: bash ci/storage-exhaustion.sh
       - name: Build and execute installed CLI fixture on Linux
         run: |
           cargo build --workspace --release --locked
