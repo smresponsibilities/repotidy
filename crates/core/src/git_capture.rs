@@ -168,6 +168,18 @@ impl Runner {
             .arg("-c")
             .arg(format!("core.hooksPath={hooks}"))
             .args(args);
+        if cwd == self.scratch {
+            // Git otherwise discovers a parent repository even for ls-remote.
+            // Never inherit its URL rewrites, HTTP headers or credential settings.
+            let canonical =
+                fs::canonicalize(cwd).map_err(|_| CaptureError::InvalidSelection)?;
+            let parent = canonical.parent().ok_or(CaptureError::InvalidSelection)?;
+            let ceiling = git_path(parent)?;
+            if ceiling.contains(if cfg!(windows) { ';' } else { ':' }) {
+                return Err(CaptureError::InvalidSelection);
+            }
+            command.env("GIT_CEILING_DIRECTORIES", ceiling);
+        }
         if let Some(header) = authorization {
             // Scope credentials to the exact HTTPS origin. Environment-only
             // config does not persist in the clone or appear in arguments.
@@ -907,9 +919,27 @@ mod remote_tests {
         run(&["tag", "v1"]);
         let scratch = fs::canonicalize(root.path()).unwrap();
         let url = git_path(&fs::canonicalize(&source).unwrap()).unwrap();
+        // A parent repository must not rewrite the selected remote, even
+        // when the user places scratch below that repository.
+        let parent = scratch.join("parent");
+        fs::create_dir(&parent).unwrap();
+        let run_parent = |args: &[&str]| {
+            let output = Command::new(&git)
+                .current_dir(&parent)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.path().join("empty-config"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+        };
+        run_parent(&["init", "-q"]);
+        let absent = git_path(&scratch.join("absent")).unwrap();
+        let rewrite = format!("url.{absent}.insteadOf");
+        run_parent(&["config", &rewrite, &url]);
         let stage = mirror_selected(
             &git,
-            &scratch,
+            &parent,
             &url,
             None,
             64 * 1024 * 1024,
