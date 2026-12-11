@@ -117,11 +117,20 @@ impl BackupManifest {
                 }
             }
         }
-        let expected: Vec<_> = [Component::ReleaseAssets, Component::ForgeMetadata]
+        let expected: Vec<_> = [
+            Component::ReleaseAssets,
+            Component::ForgeMetadata,
+            Component::Lfs,
+        ]
             .into_iter()
             .filter(|component| self.semantic_components.contains(component))
             .collect();
         if expected != self.semantic_components
+            || (expected.contains(&Component::Lfs)
+                && !self.components.iter().any(|row| {
+                    row.component == Component::GitObjects
+                        && matches!(row.coverage, Coverage::Declared { .. })
+                }))
             || expected.iter().any(|component| {
                 !self.components.iter().any(|row| {
                     row.component == *component && matches!(row.coverage, Coverage::Declared { .. })

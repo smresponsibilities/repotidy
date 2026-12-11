@@ -644,6 +644,36 @@ pub fn rehearse_trusted_bundle(
     max_bundle: u64,
     timeout: Duration,
 ) -> Result<BundleEvidence, CaptureError> {
+    rehearse_bundle_inner(git, capture, private_scratch, max_bundle, timeout, false)
+        .map(|(evidence, _)| evidence)
+}
+
+pub(crate) fn rehearse_bundle_lfs(
+    git: &Path,
+    capture: &Path,
+    private_scratch: &Path,
+) -> Result<std::collections::BTreeMap<String, u64>, CaptureError> {
+    rehearse_bundle_inner(
+        git,
+        capture,
+        private_scratch,
+        1024 * 1024 * 1024,
+        Duration::from_secs(120),
+        true,
+    )
+    .map(|(_, pointers)| pointers)
+}
+
+type RehearsedBundle = (BundleEvidence, std::collections::BTreeMap<String, u64>);
+
+fn rehearse_bundle_inner(
+    git: &Path,
+    capture: &Path,
+    private_scratch: &Path,
+    max_bundle: u64,
+    timeout: Duration,
+    scan_lfs: bool,
+) -> Result<RehearsedBundle, CaptureError> {
     if !git.is_absolute()
         || !capture.is_absolute()
         || !private_scratch.is_absolute()
@@ -730,7 +760,12 @@ pub fn rehearse_trusted_bundle(
         .verify_restored(&refs, head_ref, head_oid)
         .and_then(|()| manifest.verify_file(&bundle, max_bundle))
         .map_err(|_| CaptureError::Incomplete)?;
-    Ok(manifest.evidence)
+    let pointers = if scan_lfs {
+        scan_lfs_pointers(&runner, &restore)?
+    } else {
+        std::collections::BTreeMap::new()
+    };
+    Ok((manifest.evidence, pointers))
 }
 
 /// Enumerate small Git blobs in the isolated mirror, not the working tree.
@@ -746,9 +781,15 @@ pub(crate) fn lfs_pointers(
         deadline: Instant::now() + Duration::from_secs(120),
         max_bundle: 1024 * 1024 * 1024,
     };
-    let mirror = stage.join("mirror.git");
+    scan_lfs_pointers(&runner, &stage.join("mirror.git"))
+}
+
+fn scan_lfs_pointers(
+    runner: &Runner,
+    mirror: &Path,
+) -> Result<std::collections::BTreeMap<String, u64>, CaptureError> {
     let listing = runner.run(
-        &mirror,
+        mirror,
         &[
             "cat-file",
             "--batch-all-objects",
@@ -779,7 +820,7 @@ pub(crate) fn lfs_pointers(
         {
             return Err(CaptureError::Oversized);
         }
-        let bytes = runner.run(&mirror, &["cat-file", "blob", fields[0]], None)?;
+        let bytes = runner.run(mirror, &["cat-file", "blob", fields[0]], None)?;
         if bytes.len() as u64 != size {
             return Err(CaptureError::Incomplete);
         }

@@ -75,7 +75,11 @@ fn capture_selected_formats(
         return Err(StreamError::Invalid);
     }
     let mut manifest = BackupManifest::new(snapshot);
-    manifest.semantic_components = [Component::ReleaseAssets, Component::ForgeMetadata]
+    manifest.semantic_components = [
+        Component::ReleaseAssets,
+        Component::ForgeMetadata,
+        Component::Lfs,
+    ]
         .into_iter()
         .filter(|component| semantic.contains(component))
         .collect();
@@ -202,6 +206,8 @@ fn rehearse_impl(
     }
     let bytes = fs::read(&manifest_path).map_err(|_| StreamError::Io)?;
     let manifest = BackupManifest::parse(&bytes, &snapshot).map_err(|_| StreamError::Invalid)?;
+    let bound_lfs = manifest.semantic_components.contains(&Component::Lfs);
+    let mut expected_lfs = None;
     for row in &manifest.components {
         let (label, purpose) = slot(row.component);
         let source = capture.join(format!("{label}.sealed"));
@@ -234,14 +240,31 @@ fn rehearse_impl(
                             .map_err(|_| StreamError::Authentication)?;
                     if matches!(row.component, Component::GitObjects | Component::Wiki) {
                         let git = git.ok_or(StreamError::Invalid)?;
-                        crate::git_capture::rehearse_trusted_bundle(
-                            git,
+                        if bound_lfs && row.component == Component::GitObjects {
+                            expected_lfs = Some(
+                                crate::git_capture::rehearse_bundle_lfs(
+                                    git,
+                                    tree.path(),
+                                    scratch.path(),
+                                )
+                                .map_err(|_| StreamError::Authentication)?,
+                            );
+                        } else {
+                            crate::git_capture::rehearse_trusted_bundle(
+                                git,
+                                tree.path(),
+                                scratch.path(),
+                                MAX_ARTIFACT,
+                                std::time::Duration::from_secs(120),
+                            )
+                            .map_err(|_| StreamError::Authentication)?;
+                        }
+                    }
+                    if bound_lfs && row.component == Component::Lfs {
+                        crate::lfs_capture::verify_object_set(
                             tree.path(),
-                            scratch.path(),
-                            MAX_ARTIFACT,
-                            std::time::Duration::from_secs(120),
-                        )
-                        .map_err(|_| StreamError::Authentication)?;
+                            expected_lfs.as_ref().ok_or(StreamError::Invalid)?,
+                        )?;
                     }
                 }
                 if manifest.semantic_components.contains(&row.component) {
@@ -258,6 +281,7 @@ fn rehearse_impl(
                         Component::ForgeMetadata => {
                             crate::semantic_backup::verify_forge_snapshot(&restored)?;
                         }
+                        Component::Lfs => {} // Already bound to independently restored Git.
                         _ => return Err(StreamError::Invalid),
                     }
                 }
@@ -305,6 +329,7 @@ enum SelectedFormat {
     WorkingTree,
     GitDirectory,
     LfsObjects,
+    LfsBoundObjects,
     LedgerOnline,
 }
 
@@ -543,7 +568,7 @@ pub fn capture_remote_git_report(
     })];
     if lfs_count != 0 {
         artifacts.push(serde_json::json!({
-            "component":"lfs","path":stage.path().join("lfs"),"format":"lfs_objects"
+            "component":"lfs","path":stage.path().join("lfs"),"format":"lfs_bound_objects"
         }));
     }
     let plan = serde_json::json!({"schema_version":1,"artifacts":artifacts});
@@ -853,13 +878,19 @@ fn capture_plan(
             {
                 Some(crate::local_archive::TreeScope::GitDirectory)
             }
-            Some(SelectedFormat::LfsObjects) if artifact.component == Component::Lfs => {
+            Some(SelectedFormat::LfsObjects | SelectedFormat::LfsBoundObjects)
+                if artifact.component == Component::Lfs =>
+            {
+                if artifact.format == Some(SelectedFormat::LfsBoundObjects) {
+                    semantic.push(Component::Lfs);
+                }
                 Some(crate::local_archive::TreeScope::LfsObjects)
             }
             Some(
                 SelectedFormat::WorkingTree
                 | SelectedFormat::GitDirectory
-                | SelectedFormat::LfsObjects,
+                | SelectedFormat::LfsObjects
+                | SelectedFormat::LfsBoundObjects,
             ) => {
                 return Err(StreamError::Invalid);
             }
@@ -951,6 +982,33 @@ fn capture_plan(
         .iter()
         .map(|(component, path)| (*component, path.as_path()))
         .collect();
+    if semantic.contains(&Component::Lfs) {
+        let git_archive = selected
+            .iter()
+            .find(|(component, _)| *component == Component::GitObjects)
+            .ok_or(StreamError::Invalid)?
+            .1;
+        let lfs_archive = selected
+            .iter()
+            .find(|(component, _)| *component == Component::Lfs)
+            .ok_or(StreamError::Invalid)?
+            .1;
+        let git_tree = crate::local_archive::rehearse_tree(
+            git_archive,
+            scratch,
+            crate::local_archive::TreeScope::GitCapturePair,
+        )
+        .map_err(|_| StreamError::Authentication)?;
+        let wanted = crate::git_capture::rehearse_bundle_lfs(git, git_tree.path(), scratch)
+            .map_err(|_| StreamError::Authentication)?;
+        let lfs_tree = crate::local_archive::rehearse_tree(
+            lfs_archive,
+            scratch,
+            crate::local_archive::TreeScope::LfsObjects,
+        )
+        .map_err(|_| StreamError::Authentication)?;
+        crate::lfs_capture::verify_object_set(lfs_tree.path(), &wanted)?;
+    }
     let captured = capture_selected_formats(snapshot, destination, &selected, &semantic, save)?;
     journal.mark("captured")?;
     let recovered = rehearse_selected_with_git(snapshot, destination, scratch, git, load)?;
@@ -968,6 +1026,7 @@ fn capture_plan(
         "local_capture_journal":true,"global_capture_lock_verified":false,
         "selected_release_asset_set_verified":recovered.semantic_components.contains(&Component::ReleaseAssets),
         "selected_forge_metadata_structure_verified":recovered.semantic_components.contains(&Component::ForgeMetadata),
+        "selected_git_lfs_pointer_set_verified":recovered.semantic_components.contains(&Component::Lfs),
         "provider_provenance_verified":false,
         "release_assets_semantic_coverage_verified":false,
         "forge_metadata_semantic_coverage_verified":false,

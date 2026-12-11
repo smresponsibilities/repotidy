@@ -298,9 +298,82 @@ pub(crate) fn download(
     Ok(())
 }
 
+/// Match an independently restored Git pointer inventory to exact LFS bytes.
+/// Called only on a freshly extracted and already validated private archive.
+pub(crate) fn verify_object_set(
+    root: &Path,
+    wanted: &BTreeMap<String, u64>,
+) -> Result<(), StreamError> {
+    let mut expected_dirs = BTreeSet::new();
+    let mut expected_files = BTreeSet::new();
+    for (oid, size) in wanted {
+        if !hex(oid) {
+            return Err(StreamError::Invalid);
+        }
+        let first = root.join(&oid[..2]);
+        let second = first.join(&oid[2..4]);
+        let file = second.join(oid);
+        expected_dirs.insert(first);
+        expected_dirs.insert(second);
+        let digest = crate::backup::hash_artifact(&file, MAX_BYTES)
+            .map_err(|_| StreamError::Authentication)?;
+        if digest.sha256 != *oid || digest.bytes != *size {
+            return Err(StreamError::Authentication);
+        }
+        expected_files.insert(file);
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).map_err(|_| StreamError::Io)? {
+            let entry = entry.map_err(|_| StreamError::Io)?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).map_err(|_| StreamError::Io)?;
+            if meta.file_type().is_symlink() {
+                return Err(StreamError::Invalid);
+            }
+            if meta.is_dir() && expected_dirs.remove(&path) {
+                pending.push(path);
+            } else if !meta.is_file() || !expected_files.remove(&path) {
+                return Err(StreamError::Authentication);
+            }
+        }
+    }
+    if !expected_files.is_empty() || !expected_dirs.is_empty() {
+        return Err(StreamError::Authentication);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_lfs_object_set_refuses_missing_extra_and_size_mismatch() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::write(&source, b"fixture").unwrap();
+        let digest = crate::backup::hash_artifact(&source, 1024).unwrap();
+        let oid = digest.sha256;
+        let objects = root.path().join("objects");
+        let folder = objects.join(&oid[..2]).join(&oid[2..4]);
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(&oid);
+        let wanted = BTreeMap::from([(oid.clone(), digest.bytes)]);
+        assert!(verify_object_set(&objects, &wanted).is_err());
+        fs::copy(&source, &file).unwrap();
+        assert_eq!(verify_object_set(&objects, &wanted), Ok(()));
+        assert!(verify_object_set(
+            &objects,
+            &BTreeMap::from([(oid, digest.bytes + 1)])
+        )
+        .is_err());
+        fs::write(objects.join("extra"), b"extra").unwrap();
+        assert!(verify_object_set(&objects, &wanted).is_err());
+        fs::remove_file(objects.join("extra")).unwrap();
+        fs::write(file, b"corrupt").unwrap();
+        assert!(verify_object_set(&objects, &wanted).is_err());
+    }
 
     #[test]
     fn lfs_pointer_and_batch_refuse_conflicts_and_hostile_destinations() {

@@ -110,7 +110,8 @@
       "tests::exit_codes_are_stable"
     ],
     "lfs_capture": [
-      "lfs_capture::tests::lfs_pointer_and_batch_refuse_conflicts_and_hostile_destinations"
+      "lfs_capture::tests::lfs_pointer_and_batch_refuse_conflicts_and_hostile_destinations",
+      "lfs_capture::tests::exact_lfs_object_set_refuses_missing_extra_and_size_mismatch"
     ],
     "local_archive": [
       "local_archive::tests::working_tree_and_git_directory_are_separate",
