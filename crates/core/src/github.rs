@@ -2315,6 +2315,38 @@ mod tests {
     }
 
     #[test]
+    fn malformed_forge_provider_observation_never_stages_or_persists_keys() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for issue in [
+            serde_json::json!({"id":11,"number":1,"title":"fixture","state":"unknown"}),
+            serde_json::json!({"id":11,"number":1,"title":"fixture","state":"open","pull_request":true}),
+        ] {
+            let m = mock(vec![
+                actor(),
+                (200, String::new(), r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into()),
+                (200, String::new(), "[]".into()),
+                (200, String::new(), serde_json::json!([issue]).to_string()),
+            ]);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let dest = root.path().join("capture");
+            let result = crate::backup_transaction::capture_forge_report(
+                [31; 32],
+                (&dest, root.path(), root.path()),
+                (&provider, &repo, "fixture/repo"),
+                |_, _| panic!("malformed observation must not persist keys"),
+                |_| panic!("malformed observation must not load keys"),
+            );
+            assert!(result.is_err());
+            assert!(!dest.exists());
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output() {
         use crate::backup_stream::StreamError;
         let identity = (
