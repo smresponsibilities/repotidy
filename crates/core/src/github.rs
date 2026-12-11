@@ -2121,4 +2121,54 @@ mod tests {
         assert_eq!(report["merge_state_verified"], false);
         assert_eq!(m.handle.join().unwrap().len(), 6);
     }
+
+    #[test]
+    fn winget_presence_walks_only_pinned_subtrees_and_rejects_truncation() {
+        let commit = "a".repeat(40);
+        let root = "b".repeat(40);
+        let child = "c".repeat(40);
+        let identity = deep_json(serde_json::json!({
+            "id":197275551,"full_name":"microsoft/winget-pkgs","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/master","object":{"type":"commit","sha":commit}
+        }));
+        let binding = deep_json(serde_json::json!({
+            "sha":commit,"tree":{"sha":root}
+        }));
+        let root_tree = deep_json(serde_json::json!({
+            "sha":root,"truncated":false,"tree":[{
+                "path":"manifests","mode":"040000","type":"tree","sha":child
+            }]
+        }));
+        for truncated in [false, true] {
+            let mut responses = vec![
+                actor(),
+                identity.clone(),
+                reference.clone(),
+                binding.clone(),
+                root_tree.clone(),
+                deep_json(serde_json::json!({
+                    "sha":child,"truncated":truncated,"tree":[]
+                })),
+            ];
+            if !truncated {
+                responses.extend([reference.clone(), identity.clone()]);
+            }
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result = client.winget_presence_report("Fixture.Product", "1.0.0");
+            if truncated {
+                assert_eq!(result, Err(Failure::PageBudget));
+            } else {
+                let report = result.unwrap();
+                assert_eq!(report["state"], "version_path_absent_at_pinned_base");
+                assert_eq!(report["stopped_at"], "manifests/f");
+                assert_eq!(report["duplicate_absence_proven"], false);
+            }
+            let trace = m.handle.join().unwrap();
+            assert!(trace.iter().all(|line| !line.contains("recursive")));
+            assert_eq!(trace.len(), if truncated { 6 } else { 8 });
+        }
+    }
 }

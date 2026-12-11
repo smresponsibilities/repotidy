@@ -705,3 +705,15 @@ fn brew_first_add_plan_refuses_relative_paths() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn winget_presence_rejects_invalid_package_before_authentication() {
+    let output = invoke(&[
+        "winget-presence",
+        "../fixture",
+        "1.0.0",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

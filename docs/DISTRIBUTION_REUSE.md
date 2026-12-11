@@ -63,3 +63,5 @@ First-add reconnaissance now joins pinned path and recent historical PR evidence
 Scoop first-add candidate generation now reuses release verification and destination first-add review. Candidate is withheld when known conflicts or incomplete history are observed; no release, license, archive or native install certification beyond the explicitly reported asset evidence.
 
 Homebrew first-add app-bundle cask preview shares Scoop's first-add gating and rejects unsafe Ruby literals. No generated formula or multi-platform artifact, native install or submission claim.
+
+WinGet destination reconnaissance uses the official repository's stable ID and nonrecursive pinned tree descent to avoid the oversized recursive listing, following [GitHub Git trees documentation](https://docs.github.com/en/rest/git/trees). Exact version path presence is separate from publication, overlapping PR search and native validation; no submission authority.

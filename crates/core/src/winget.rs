@@ -63,7 +63,7 @@ impl ManifestObservation {
     }
 }
 
-fn package_path(package: &str, version: &str) -> Option<String> {
+pub(crate) fn package_path(package: &str, version: &str) -> Option<String> {
     if package.len() > 128
         || version.is_empty()
         || version.len() > 128

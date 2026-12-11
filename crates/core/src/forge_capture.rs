@@ -352,6 +352,122 @@ fn tree_sha_valid(sha: &str) -> bool {
 }
 
 impl Github {
+    /// WinGet's huge repository cannot safely be recursively enumerated.
+    /// Walk only the canonical package/version path through bounded nonrecursive
+    /// trees at a pinned commit. A missing exact version path is not publication
+    /// or duplicate-submission absence.
+    pub fn winget_presence_report(
+        &self,
+        package: &str,
+        version: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        const PREFIX: &str = "repos/microsoft/winget-pkgs";
+        const REPO_ID: u64 = 197275551;
+        let path = crate::winget::package_path(package, version).ok_or(Failure::InvalidPath)?;
+        let identity = || -> Result<Identity, Failure> {
+            let (row, _): (Identity, _) = self.get(self.endpoint(PREFIX)?)?;
+            if row.id != REPO_ID || !row.full_name.eq_ignore_ascii_case("microsoft/winget-pkgs") {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let base = || -> Result<String, Failure> {
+            let (row, _): (PackageRef, _) =
+                self.get(self.endpoint(&format!("{PREFIX}/git/ref/heads/master"))?)?;
+            if row.reference != "refs/heads/master"
+                || row.object.kind != "commit"
+                || !tree_sha_valid(&row.object.sha)
+            {
+                return Err(Failure::Malformed);
+            }
+            Ok(row.object.sha)
+        };
+        let before = identity()?;
+        let commit = base()?;
+        let (binding, _): (PackageCommit, _) =
+            self.get(self.endpoint(&format!("{PREFIX}/git/commits/{commit}"))?)?;
+        if binding.sha != commit || !tree_sha_valid(&binding.tree.sha) {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut sha = binding.tree.sha.clone();
+        let mut checked = Vec::new();
+        let mut state = "version_directory_present";
+        let mut stopped_at = None;
+        let mut walked = String::new();
+        for component in path.split('/') {
+            let (tree, headers): (PackageTree, _) =
+                self.get(self.endpoint(&format!("{PREFIX}/git/trees/{sha}"))?)?;
+            if tree.sha != sha {
+                return Err(Failure::EvidenceChanged);
+            }
+            if tree.truncated || headers.contains_key(LINK) || tree.tree.len() > 10_000 {
+                return Err(Failure::PageBudget);
+            }
+            let mut seen = BTreeSet::new();
+            let mut matches = Vec::new();
+            for entry in &tree.tree {
+                if entry.path.is_empty()
+                    || entry.path.contains('/')
+                    || entry.path.len() > 4096
+                    || !tree_sha_valid(&entry.sha)
+                    || !seen.insert(&entry.path)
+                {
+                    return Err(Failure::Malformed);
+                }
+                if entry.path.eq_ignore_ascii_case(component) {
+                    matches.push(entry);
+                }
+            }
+            if !walked.is_empty() {
+                walked.push('/');
+            }
+            walked.push_str(component);
+            checked.push(serde_json::json!({
+                "component":component,"tree_sha":sha,"entry_count":tree.tree.len()
+            }));
+            match matches.as_slice() {
+                [] => {
+                    state = "version_path_absent_at_pinned_base";
+                    stopped_at = Some(walked.clone());
+                    break;
+                }
+                [entry]
+                    if entry.path == component && entry.kind == "tree" && entry.mode == "040000" =>
+                {
+                    sha = entry.sha.clone();
+                }
+                _ => {
+                    state = "path_collision_review_required";
+                    stopped_at = Some(walked.clone());
+                    break;
+                }
+            }
+        }
+        if commit != base()? || before.full_name != identity()?.full_name {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "repository_id":REPO_ID,
+            "repository":before.full_name,
+            "package":package,
+            "version":version,
+            "path":path,
+            "base_commit":commit,
+            "root_tree_sha":binding.tree.sha,
+            "checked_trees":checked,
+            "state":state,
+            "stopped_at":stopped_at,
+            "publication_verified":false,
+            "duplicate_absence_proven":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+impl Github {
     /// Inspect an exact pinned, complete tree, not a 404 response. A missing
     /// path does not establish package-name or historical submission absence.
     pub fn package_presence_report(

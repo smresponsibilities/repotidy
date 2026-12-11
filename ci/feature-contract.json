@@ -42,7 +42,8 @@
       "github::tests::release_asset_verifies_local_bytes_and_checksum_list_against_provider",
       "github::tests::package_presence_distinguishes_missing_path_collision_and_truncation",
       "github::tests::package_history_preserves_closed_rename_hits_and_partial_lists",
-      "forge_capture::package_first_add_tests::first_add_states_preserve_overlap_and_incomplete_evidence"
+      "forge_capture::package_first_add_tests::first_add_states_preserve_overlap_and_incomplete_evidence",
+      "github::tests::winget_presence_walks_only_pinned_subtrees_and_rejects_truncation"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
@@ -172,7 +173,8 @@
       "package_history_rejects_traversal_before_authentication",
       "package_first_add_rejects_traversal_before_authentication",
       "scoop_first_add_plan_refuses_relative_paths",
-      "brew_first_add_plan_refuses_relative_paths"
+      "brew_first_add_plan_refuses_relative_paths",
+      "winget_presence_rejects_invalid_package_before_authentication"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"
