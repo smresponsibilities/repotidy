@@ -733,3 +733,17 @@ fn winget_plan_refuses_relative_paths() {
     ]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+#[test]
+fn transfer_preflight_refuses_invalid_target_before_authentication() {
+    let output = invoke(&[
+        "transfer-preflight",
+        "fixture/source",
+        "42",
+        "../target",
+        "source",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}

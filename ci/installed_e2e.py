@@ -138,6 +138,7 @@ def installed_cli(binary, name, out):
         run("invalid_brew_preview",["package-preview","brew","fixture.tar.gz","--stdin","--json"],4,"{}")
         run("invalid_winget_preview",["package-preview","winget","fixture.zip","--stdin","--json"],4,"{}")
         blocked = [
+            ("transfer_preflight",["transfer-preflight","fixture/source","42","target","source","--token-stdin","--json"]),
             ("winget_plan",["package-plan","winget","7","9",root/"fixture.zip",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),
             ("winget_presence",["winget-presence","Fixture.Product","1.0.0","--token-stdin","--json"]),
             ("brew_first_add_plan",["package-new-brew","7","9",root/"fixture.zip",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),

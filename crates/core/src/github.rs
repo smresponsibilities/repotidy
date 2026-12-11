@@ -2209,4 +2209,42 @@ mod tests {
         assert_eq!(report["duplicate_absence_proven"], false);
         assert_eq!(m.handle.join().unwrap().len(), 6);
     }
+
+    #[test]
+    fn transfer_preflight_blocks_forks_and_preserves_redirect_collision() {
+        let source = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/source","fork":true,"archived":false,
+            "permissions":{"admin":true}
+        }));
+        let owner = deep_json(serde_json::json!({
+            "id":51,"login":"target","type":"Organization"
+        }));
+        let collision = deep_json(serde_json::json!({
+            "id":60,"full_name":"target/renamed","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            source.clone(),
+            owner.clone(),
+            collision.clone(),
+            collision,
+            source,
+            owner,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .transfer_preflight(&repo, "fixture/source", "target", "source")
+            .unwrap();
+        assert_eq!(report["state"], "fork_transfer_blocked");
+        assert_eq!(report["collision_repository_id"], 60);
+        assert_eq!(report["destination_available_proven"], false);
+        assert_eq!(report["transfer_authorized"], false);
+        assert!(m
+            .handle
+            .join()
+            .unwrap()
+            .iter()
+            .all(|line| line.starts_with("GET ")));
+    }
 }

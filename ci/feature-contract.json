@@ -44,7 +44,8 @@
       "github::tests::package_history_preserves_closed_rename_hits_and_partial_lists",
       "forge_capture::package_first_add_tests::first_add_states_preserve_overlap_and_incomplete_evidence",
       "github::tests::winget_presence_walks_only_pinned_subtrees_and_rejects_truncation",
-      "github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search"
+      "github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search",
+      "github::tests::transfer_preflight_blocks_forks_and_preserves_redirect_collision"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
@@ -177,7 +178,8 @@
       "scoop_first_add_plan_refuses_relative_paths",
       "brew_first_add_plan_refuses_relative_paths",
       "winget_presence_rejects_invalid_package_before_authentication",
-      "winget_plan_refuses_relative_paths"
+      "winget_plan_refuses_relative_paths",
+      "transfer_preflight_refuses_invalid_target_before_authentication"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"

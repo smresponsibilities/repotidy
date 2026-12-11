@@ -85,8 +85,10 @@ impl Snapshot {
                 counts[2] += 1;
             }
         }
+        let group_count = groups.len();
         let groups: Vec<_> = groups
             .into_iter()
+            .take(1000)
             .map(|(owner, counts)| {
                 serde_json::json!({
                     "owner_label":owner,
@@ -103,6 +105,8 @@ impl Snapshot {
             "source_complete":self.failure.is_none(),
             "observed_at_unix":self.observed_at,
             "groups":groups,
+            "group_count":group_count,
+            "groups_truncated":group_count>1000,
             "live_authority":false,
             "transfer_authorized":false,
             "remote_mutation":false
@@ -342,29 +346,33 @@ impl Preferences {
             snapshot.repositories.iter().map(|repo| &repo.id).collect();
         let mut visible = Vec::new();
         let mut excluded = Vec::new();
+        let mut visible_count = 0;
+        let mut excluded_count = 0;
         for repo in &snapshot.repositories {
             let preference = labels.get(&repo.id);
+            let is_excluded = preference.is_some_and(|entry| entry.excluded);
+            let (rows, count) = if is_excluded {
+                (&mut excluded, &mut excluded_count)
+            } else {
+                (&mut visible, &mut visible_count)
+            };
+            *count += 1;
+            if rows.len() >= 1000 {
+                continue;
+            }
             let row = serde_json::json!({
                 "repository":repo,
                 "alias":preference.and_then(|entry| entry.alias.as_deref()),
                 "group":preference.and_then(|entry| entry.group.as_deref()),
                 "excluded":preference.is_some_and(|entry| entry.excluded)
             });
-            if preference.is_some_and(|entry| entry.excluded) {
-                excluded.push(row);
-            } else {
-                visible.push(row);
-            }
+            rows.push(row);
         }
         let unmatched = self
             .entries
             .iter()
             .filter(|entry| !observed.contains(&entry.repository))
             .count();
-        let visible_count = visible.len();
-        let excluded_count = excluded.len();
-        visible.truncate(1000);
-        excluded.truncate(1000);
         Ok(serde_json::json!({
             "schema_version":1,
             "scope":snapshot.scope,

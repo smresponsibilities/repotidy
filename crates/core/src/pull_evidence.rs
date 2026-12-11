@@ -469,6 +469,8 @@ impl Github {
             let mut actor = "unknown";
             let mut required = "unknown";
             let mut warnings = Vec::new();
+            let mut thread_report = serde_json::Value::Null;
+            let mut threads_known = false;
             match pr.state {
                 PrState::Merged => {
                     action = "merged";
@@ -497,6 +499,19 @@ impl Github {
                                 action = "observed_head_check_running";
                                 actor = "automation";
                             }
+                            match self.review_threads_report(
+                                &pr.upstream_path,
+                                pr.upstream.provider_id(),
+                                pr.number,
+                                2,
+                            ) {
+                                Ok(report) if thread_matches_pull(&report, pr) => {
+                                    threads_known = report["coverage_complete"] == true;
+                                    thread_report = report;
+                                }
+                                Ok(_) => warnings.push(Failure::EvidenceChanged),
+                                Err(failure) => warnings.push(failure),
+                            }
                         }
                         Err(failure) => warnings.push(failure),
                     }
@@ -509,7 +524,9 @@ impl Github {
                 "actor": actor,
                 "required_head_checks": required,
                 "stack_known": false,
-                "resolved_threads_known": false,
+                "resolved_threads_known": threads_known,
+                "review_thread_evidence": thread_report,
+                "contributor_addressee_known": false,
                 "warnings": warnings,
                 "merge_authorized": false
             }));
@@ -527,6 +544,15 @@ impl Github {
             "remote_mutation": false
         })
     }
+}
+
+fn thread_matches_pull(report: &serde_json::Value, pull: &PrObservation) -> bool {
+    report["pull"]["provider_pr_id"].as_u64() == Some(pull.provider_pr_id)
+        && report["pull"]["head_sha"].as_str() == Some(pull.head_sha.as_str())
+        && report["pull"]["number"].as_u64() == Some(pull.number)
+        && report["pull"]["upstream"]["provider_id"].as_u64() == Some(pull.upstream.provider_id())
+        && report["pull"]["upstream"]["host"].as_str() == Some(pull.upstream.host())
+        && report["pull"]["draft"].as_bool() == Some(pull.draft)
 }
 
 impl Github {

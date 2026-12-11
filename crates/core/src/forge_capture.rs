@@ -908,6 +908,122 @@ impl Github {
     }
 }
 
+#[derive(Deserialize, Eq, PartialEq)]
+struct TransferSource {
+    id: u64,
+    full_name: String,
+    fork: bool,
+    archived: bool,
+    permissions: Option<TransferPermissions>,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct TransferPermissions {
+    admin: bool,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+struct TransferOwner {
+    id: u64,
+    login: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+pub fn valid_transfer_target(owner: &str, name: &str) -> bool {
+    owner.len() <= 39
+        && !owner.starts_with('-')
+        && !owner.ends_with('-')
+        && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && valid_path(&format!("{owner}/{name}"))
+}
+
+impl Github {
+    /// Read-only transfer reconnaissance; a 404 is ambiguous and never proves
+    /// the destination is available. Forks are blocked pending dependency tests.
+    pub fn transfer_preflight(
+        &self,
+        repo: &RepoId,
+        path: &str,
+        owner: &str,
+        name: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if repo.host() != "github.com" || !valid_path(path) || !valid_transfer_target(owner, name) {
+            return Err(Failure::InvalidPath);
+        }
+        let destination = format!("{owner}/{name}");
+        if path.eq_ignore_ascii_case(&destination) {
+            return Err(Failure::InvalidPath);
+        }
+        let source = || -> Result<TransferSource, Failure> {
+            let (row, _): (TransferSource, _) =
+                self.get(self.endpoint(&format!("repos/{path}"))?)?;
+            if row.id != repo.provider_id() || !row.full_name.eq_ignore_ascii_case(path) {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let target_owner = || -> Result<TransferOwner, Failure> {
+            let (row, _): (TransferOwner, _) = self.get(self.endpoint(&format!("users/{owner}"))?)?;
+            if row.id == 0
+                || !row.login.eq_ignore_ascii_case(owner)
+                || !matches!(row.kind.as_str(), "User" | "Organization")
+            {
+                return Err(Failure::EvidenceChanged);
+            }
+            Ok(row)
+        };
+        let collision = || -> Result<Option<Identity>, Failure> {
+            match self.get::<Identity>(self.endpoint(&format!("repos/{destination}"))?) {
+                Ok((row, _)) if row.id != 0 => Ok(Some(row)),
+                Ok(_) => Err(Failure::Malformed),
+                Err(Failure::NotFound) => Ok(None),
+                Err(e) => Err(e),
+            }
+        };
+        let before = source()?;
+        let target = target_owner()?;
+        let existing = collision()?;
+        let after = collision()?;
+        if before != source()?
+            || target != target_owner()?
+            || existing.as_ref().map(|row| (row.id, &row.full_name))
+                != after.as_ref().map(|row| (row.id, &row.full_name))
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let state = if before.fork {
+            "fork_transfer_blocked"
+        } else if existing.is_some() {
+            "destination_collision_or_redirect"
+        } else if !before.permissions.as_ref().is_some_and(|p| p.admin) {
+            "source_admin_permission_unknown_or_missing"
+        } else {
+            "destination_and_dependency_review_required"
+        };
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "completeness":"partial",
+            "source":repo,
+            "source_path":path,
+            "source_is_fork":before.fork,
+            "source_archived":before.archived,
+            "source_admin_observed":before.permissions.map(|p| p.admin),
+            "destination_path":destination,
+            "destination_owner_id":target.id,
+            "destination_owner_type":target.kind,
+            "collision_repository_id":existing.as_ref().map(|row| row.id),
+            "collision_repository_path":existing.as_ref().map(|row| &row.full_name),
+            "state":state,
+            "destination_available_proven":false,
+            "destination_permission_verified":false,
+            "dependency_coverage_complete":false,
+            "transfer_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ForgeObservation {
     pub repository_id: u64,
