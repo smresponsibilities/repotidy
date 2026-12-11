@@ -103,7 +103,8 @@
       "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage"
     ],
     "pulls": [
-      "github::tests::authored_external_pr_survives_deleted_head_repository"
+      "github::tests::authored_external_pr_survives_deleted_head_repository",
+      "pulls::stack_tests::observed_stack_reports_exact_edges_drift_ambiguity_and_cycles"
     ],
     "report": [
       "report::tests::report_escapes_untrusted_text_and_discloses_partial_authority"

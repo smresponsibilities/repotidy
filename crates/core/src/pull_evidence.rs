@@ -207,6 +207,7 @@ impl Github {
             || after.head_sha != pr.head_sha
             || after.state != pr.state
             || after.draft != pr.draft
+            || after.stack_binding != pr.stack_binding
         {
             return Err(Failure::EvidenceChanged);
         }
@@ -540,6 +541,7 @@ impl Github {
             "detail_requests": discovery.detail_requests,
             "search_failure": discovery.failure,
             "rows": rows,
+            "stack_graph": crate::pulls::stack_graph(&discovery.pulls),
             "absence_proven": false,
             "remote_mutation": false
         })
@@ -839,6 +841,7 @@ mod thread_binding_tests {
             author: crate::inventory::RepoId::new("github.com", 9).unwrap(),
             head_sha: "a".repeat(40),
             head_repository: None,
+            stack_binding: None,
             state: crate::pulls::PrState::Open,
             draft: false,
             mergeable: None,

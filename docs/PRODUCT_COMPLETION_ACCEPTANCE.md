@@ -352,3 +352,8 @@ Run `repotidy tui --db PATH --actor ID --selection ID [--ledger PATH] [--release
 ### Explicit static GraphQL inventory candidate
 
 `repotidy scan-graphql [--org LOGIN ID] --token-stdin --json` traverses a fixed GraphQL personal owner or explicitly selected organization repository connection with shared request budget/deadline, stable REST-authenticated viewer identity, explicit organization stable ID, full repository database IDs, owner binding, count/cursor validation and partial error preservation. No arbitrary query or live mutation. Organization results are not persisted into the personal scope. Complete means traversal of the selected credential-visible connection only; no atomic snapshot, all-authorized-scope accounting or retention authority. Nested organization discovery, persistent request-saving sync and broader scale/real API evidence remain open. Mock trace and installed auth guard authored. Official reference: https://docs.github.com/en/graphql/reference/users and https://docs.github.com/en/graphql/reference/repos . Exact-head runtime pending.
+
+
+### Observed authored PR stack graph
+
+Authored PR discovery and attention reports now include exact repository/ref/SHA-bound candidate parent relationships, missing bindings, unobserved parents, commit mismatch, ambiguity, duplicate IDs and cycles. The graph is limited to observed open authored PRs: absence is never proof of independence, and neither a stack edge nor an apparently clear row authorizes merging or mutation. Existing exact-head evidence rejects changed branch bindings. Mandatory regression authored; exact-head CI required. Cross-actor dependency discovery, independent provider graph coverage and approval remain open.
