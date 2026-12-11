@@ -165,7 +165,8 @@
       "semantic_backup::tests::forge_snapshot_refuses_missing_omissions_and_duplicate_identity",
       "semantic_backup::tests::expanded_forge_snapshot_requires_exact_discussion_coverage_and_parent",
       "semantic_backup::tests::thread_bound_snapshot_requires_pull_identity_and_unique_threads",
-      "semantic_backup::tests::thread_membership_requires_exact_rest_comment_set"
+      "semantic_backup::tests::thread_membership_requires_exact_rest_comment_set",
+      "semantic_backup::tests::pull_detail_rejects_truncated_and_duplicate_file_inventory"
     ],
     "snapshots": [
       "snapshots::tests::history_survives_reopen_without_scope_leakage",

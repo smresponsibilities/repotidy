@@ -2,7 +2,8 @@
 //! A self-consistent imported observation is not independent provider authority.
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
-    valid_discussion_rows, valid_thread_membership, valid_thread_snapshot, Discussion, Issue,
+    valid_discussion_rows, valid_pull_details, valid_thread_membership, valid_thread_snapshot,
+    Discussion, Issue,
     Release, ReleaseAsset, FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
@@ -143,7 +144,9 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     let observation: ForgeSnapshot = read_json(path)?;
     let omissions: BTreeSet<_> = observation.omitted.iter().map(String::as_str).collect();
     let expanded = observation.discussions.is_some();
-    let membership_bound = omissions.contains("complete PR details");
+    let detail_bound =
+        omissions.contains("PR file patches, commit metadata and remaining PR details");
+    let membership_bound = detail_bound || omissions.contains("complete PR details");
     let thread_bound =
         membership_bound || omissions.contains("complete PR details and thread-comment membership");
     let limit = if expanded { FORGE_ROW_LIMIT } else { 99 };
@@ -228,6 +231,10 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
             if let Some(thread) = &row.thread_snapshot {
                 if !valid_thread_snapshot(thread, issue)
                     || (membership_bound && !valid_thread_membership(thread, &row.review_comments))
+                    || (detail_bound && thread.detail.is_none())
+                    || thread.detail.as_ref().is_some_and(|detail| {
+                        !valid_pull_details(detail, observation.repository_id)
+                    })
                     || !pull_ids.insert(thread.pull_id)
                     || thread
                         .threads
@@ -288,6 +295,31 @@ mod tests {
         fs::remove_file(root.path().join("unlisted")).unwrap();
         fs::remove_file(asset).unwrap();
         assert!(verify_release_set(root.path()).is_err());
+    }
+
+    #[test]
+    fn pull_detail_rejects_truncated_and_duplicate_file_inventory() {
+        let mut detail: crate::forge_capture::PullDetails =
+            serde_json::from_value(serde_json::json!({
+                "base_repo_id":42,"base_sha":"b".repeat(40),"base_ref":"main",
+                "head_ref":"feature","head_repo_id":43,"commit_count":1,"changed_files":1,
+                "commits":["a".repeat(40)],
+                "files":[{"sha":"c".repeat(40),"filename":"fixture.txt","status":"added",
+                    "additions":1,"deletions":0,"changes":1}]
+            }))
+            .unwrap();
+        assert!(valid_pull_details(&detail, 42));
+        assert!(!valid_pull_details(&detail, 43));
+        detail.changed_files = 2;
+        assert!(!valid_pull_details(&detail, 42));
+        let duplicate = serde_json::from_value(serde_json::to_value(&detail.files[0]).unwrap())
+            .unwrap();
+        detail.files.push(duplicate);
+        assert!(!valid_pull_details(&detail, 42));
+        detail.files.pop();
+        detail.changed_files = 1;
+        detail.commit_count = 251;
+        assert!(!valid_pull_details(&detail, 42));
     }
 
     #[test]

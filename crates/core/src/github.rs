@@ -2480,8 +2480,15 @@ mod tests {
         }]));
         let detail = deep_json(serde_json::json!({
             "id":101,"number":1,"state":"open","merged":false,"draft":false,
-            "base":{"repo":{"id":42}},"head":{"sha":"a".repeat(40)}
+            "base":{"repo":{"id":42},"sha":"b".repeat(40),"ref":"main"},
+            "head":{"sha":"a".repeat(40),"ref":"feature","repo":{"id":43}},
+            "commits":1,"changed_files":1
         }));
+        let commit_rows = deep_json(serde_json::json!([{"sha":"a".repeat(40)}]));
+        let file_rows = deep_json(serde_json::json!([{
+            "sha":"c".repeat(40),"filename":"fixture.txt","status":"added",
+            "additions":1,"deletions":0,"changes":1
+        }]));
         let thread = |next: bool, id: &str| {
             deep_json(serde_json::json!({"data":{"repository":{
                 "databaseId":42,"nameWithOwner":"fixture/repo","pullRequest":{
@@ -2519,6 +2526,8 @@ mod tests {
             reviews,
             inline,
             detail,
+            commit_rows,
+            file_rows,
             thread(true, "thread-1"),
             thread(false, "thread-2"),
             membership("thread-1", true, 2, &[92]),
@@ -2546,8 +2555,11 @@ mod tests {
             Some(&[92, 93][..])
         );
         assert_eq!(threads.threads[1].comment_ids.as_deref(), Some(&[][..]));
-        assert_eq!(trace.len(), 27);
-        assert_eq!(&trace[2..14], &trace[14..26]);
+        let detail = threads.detail.as_ref().unwrap();
+        assert_eq!(detail.commits, vec!["a".repeat(40)]);
+        assert_eq!(detail.files[0].filename, "fixture.txt");
+        assert_eq!(trace.len(), 31);
+        assert_eq!(&trace[2..16], &trace[16..30]);
         assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
         assert_eq!(
             trace

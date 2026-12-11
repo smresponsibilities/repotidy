@@ -62,6 +62,73 @@ pub struct ThreadSnapshot {
     pub state: String,
     pub draft: bool,
     pub threads: Vec<ThreadState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<PullDetails>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullDetails {
+    pub base_repo_id: u64,
+    pub base_sha: String,
+    pub base_ref: String,
+    pub head_ref: String,
+    pub head_repo_id: Option<u64>,
+    pub commit_count: u64,
+    pub changed_files: u64,
+    pub commits: Vec<String>,
+    pub files: Vec<PullFile>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PullFile {
+    pub sha: String,
+    pub filename: String,
+    pub status: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changes: u64,
+    pub previous_filename: Option<String>,
+}
+
+pub(crate) fn valid_pull_details(detail: &PullDetails, repo: u64) -> bool {
+    let mut commits = BTreeSet::new();
+    let mut files = BTreeSet::new();
+    let sha = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    };
+    let label = |value: &str| {
+        !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
+    };
+    detail.base_repo_id == repo
+        && repo != 0
+        && detail.head_repo_id != Some(0)
+        && sha(&detail.base_sha)
+        && label(&detail.base_ref)
+        && label(&detail.head_ref)
+        && detail.commit_count <= 250
+        && detail.commit_count == detail.commits.len() as u64
+        && detail.changed_files <= FORGE_ROW_LIMIT as u64
+        && detail.changed_files == detail.files.len() as u64
+        && detail
+            .commits
+            .iter()
+            .all(|id| sha(id) && commits.insert(id))
+        && detail.files.iter().all(|file| {
+            sha(&file.sha)
+                && label(&file.filename)
+                && files.insert(&file.filename)
+                && matches!(
+                    file.status.as_str(),
+                    "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged"
+                )
+                && file.additions.checked_add(file.deletions) == Some(file.changes)
+                && file.previous_filename.as_deref().is_none_or(label)
+                && (file.status != "renamed" || file.previous_filename.is_some())
+        })
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1536,7 +1603,7 @@ impl Github {
             omitted: vec![
                 "release asset bytes",
                 "wiki Git objects",
-                "complete PR details",
+                "PR file patches, commit metadata and remaining PR details",
                 "permissions and settings",
                 "secrets",
                 "actions artifacts",
@@ -1586,6 +1653,7 @@ impl Github {
         path: &str,
         repository_id: u64,
         issue: &Issue,
+        bytes: &mut usize,
     ) -> Result<ThreadSnapshot, Failure> {
         let (detail, _): (serde_json::Value, _) =
             self.get(self.endpoint(&format!("repos/{path}/pulls/{}", issue.number))?)?;
@@ -1611,10 +1679,52 @@ impl Github {
             state: state.into(),
             draft,
             threads: Vec::new(),
+            detail: None,
         };
         if !valid_thread_snapshot(&result, issue) {
             return Err(Failure::Malformed);
         }
+        let commit_count = detail["commits"].as_u64().ok_or(Failure::Malformed)?;
+        let changed_files = detail["changed_files"].as_u64().ok_or(Failure::Malformed)?;
+        if commit_count > 250 || changed_files > FORGE_ROW_LIMIT as u64 {
+            return Err(Failure::PageBudget);
+        }
+        let pull_path = format!("repos/{path}/pulls/{}", issue.number);
+        let commit_rows: Vec<serde_json::Value> =
+            self.forge_pages(&format!("{pull_path}/commits"), repository_id, bytes)?;
+        let commits = commit_rows
+            .iter()
+            .map(|row| {
+                row["sha"].as_str().map(str::to_owned).ok_or(Failure::Malformed)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut files: Vec<PullFile> =
+            self.forge_pages(&format!("{pull_path}/files"), repository_id, bytes)?;
+        files.sort_by(|a, b| a.filename.cmp(&b.filename));
+        let captured = PullDetails {
+            base_repo_id: repository_id,
+            base_sha: detail["base"]["sha"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
+            base_ref: detail["base"]["ref"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
+            head_ref: detail["head"]["ref"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
+            head_repo_id: detail["head"]["repo"]["id"].as_u64(),
+            commit_count,
+            changed_files,
+            commits,
+            files,
+        };
+        if !valid_pull_details(&captured, repository_id) {
+            return Err(Failure::EvidenceChanged);
+        }
+        result.detail = Some(captured);
         let mut expected = None;
         let mut cursor: Option<String> = None;
         let mut cursors = BTreeSet::new();
@@ -1829,7 +1939,7 @@ impl Github {
                 review_comments =
                     self.forge_pages(&format!("{pull_path}/comments"), repository_id, &mut bytes)?;
                 let path = prefix.strip_prefix("repos/").ok_or(Failure::InvalidPath)?;
-                let mut threads = self.forge_threads(path, repository_id, issue)?;
+                let mut threads = self.forge_threads(path, repository_id, issue, &mut bytes)?;
                 self.forge_thread_comments(repository_id, &mut threads)?;
                 if !valid_thread_membership(&threads, &review_comments) {
                     return Err(Failure::EvidenceChanged);
