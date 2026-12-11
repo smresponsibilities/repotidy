@@ -108,6 +108,76 @@ jobs:
                   (evidence / "cargo-source-steps.json").write_text(
                       json.dumps(records, indent=2), encoding="utf-8")
           PY
+      - name: Independent official MCP Python SDK stdio interoperability
+        run: |
+          set -euo pipefail
+          SDK_ENV="$(mktemp -d)"
+          trap 'rm -rf -- "$SDK_ENV"' EXIT
+          python -m venv "$SDK_ENV/venv"
+          "$SDK_ENV/venv/bin/python" -m pip --isolated install --disable-pip-version-check --only-binary=:all: --report evidence/mcp-sdk-install.json 'mcp==2.3.0'
+          "$SDK_ENV/venv/bin/python" -m pip check
+          "$SDK_ENV/venv/bin/python" -m pip freeze > evidence/mcp-sdk-resolved.txt
+          timeout 120 "$SDK_ENV/venv/bin/python" - <<'PY'
+          import asyncio, hashlib, importlib.metadata, json, os, sqlite3, subprocess, tempfile
+          from pathlib import Path
+          from mcp import Client, StdioServerParameters
+          binary = Path("target/release/repotidy").resolve()
+          evidence = Path("evidence")
+          assert importlib.metadata.version("mcp") == "2.3.0"
+          with tempfile.TemporaryDirectory(prefix="repotidy-sdk-fixture-") as tmp:
+              db = Path(tmp) / "snapshot.db"
+              payload = {"scope":{"actor":{"host":"github.com","provider_id":1},"selection":2},
+                         "observed_at":123,"pages":1,"failure":None,
+                         "repositories":[{"id":{"host":"github.com","provider_id":4},
+                                          "path":"fixture/historical-repo","fork":False,"archived":False}]}
+              with sqlite3.connect(db) as conn:
+                  conn.executescript("""
+                      CREATE TABLE snapshot (
+                          host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
+                          observed_at INTEGER NOT NULL, payload TEXT NOT NULL,
+                          PRIMARY KEY(host, actor, selection, observed_at)
+                      );
+                      PRAGMA application_id=1381255507;
+                      PRAGMA user_version=1;
+                  """)
+                  conn.execute("INSERT INTO snapshot VALUES (?,?,?,?,?)",
+                               ("github.com","1","2",123,json.dumps(payload)))
+              conn.close()
+              before = hashlib.sha256(db.read_bytes()).hexdigest()
+              scope = ["--db",str(db),"--actor","1","--selection","2"]
+              safe_env = {"HOME":tmp,"PATH":os.environ["PATH"],"GITHUB_ACTIONS":"true"}
+              expected = subprocess.run([str(binary),"groups",*scope,"--json"],
+                                        env=safe_env,capture_output=True,text=True,timeout=15)
+              assert expected.returncode == 2
+              groups = json.loads(expected.stdout)
+              async def check(mode, version):
+                  server = StdioServerParameters(command=str(binary),
+                      args=["mcp",*scope],env=safe_env,cwd=tmp)
+                  async with Client(server, mode=mode, read_timeout_seconds=15) as client:
+                      assert client.protocol_version == version
+                      tools = await client.list_tools()
+                      assert {t.name for t in tools.tools} == {"inventory_summary","inventory_page"}
+                      summary = await client.call_tool("inventory_summary", {})
+                      assert not summary.is_error and summary.structured_content == groups
+                      page = await client.call_tool("inventory_page", {"offset":0,"limit":1})
+                      assert not page.is_error
+                      assert page.structured_content["repositories"] == payload["repositories"]
+                      assert page.structured_content["live_authority"] is False
+                      assert page.structured_content["next_offset"] is None
+                  return {"mode":mode,"negotiated":version,"read_models_match":True}
+              async def main():
+                  return [await check("auto","2026-07-28"),
+                          await check("legacy","2025-11-25"),
+                          await check("2026-07-28","2026-07-28")]
+              results = asyncio.run(main())
+              assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+              (evidence / "mcp-sdk-interop.json").write_text(json.dumps({
+                  "sdk":"mcp==2.3.0","commit":os.environ["GITHUB_SHA"],
+                  "binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
+                  "database_unchanged":True,"results":results,
+                  "scope":"synthetic local stdio, no production account; resolved SDK dependencies in install report"
+              }, indent=2), encoding="utf-8")
+          PY
       - name: Verify source was not changed by validation
         run: git diff --exit-code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
