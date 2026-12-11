@@ -78,7 +78,7 @@ def installed_cli(binary, name, out):
         secret = "SYNTHETIC_CI_SECRET_NOT_A_REAL_TOKEN"
         def run(label, args, expected, stdin=""):
             p = subprocess.run([str(binary), *map(str,args)], cwd=root,
-                               input=stdin, capture_output=True, text=True, timeout=30)
+                               input=stdin, capture_output=True, encoding="utf-8", errors="strict", timeout=30)
             rows.append({"case": label, "exit": p.returncode, "expected": expected})
             assert p.returncode == expected, (label, p.returncode, p.stderr)
             assert secret not in p.stdout + p.stderr
