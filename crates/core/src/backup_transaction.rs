@@ -1124,6 +1124,152 @@ mod tests {
         // successful recovery or automatic cleanup from journal markers.
     }
 
+    // Only explicitly invoked on a disposable Windows CI runner. Random IDs
+    // isolate synthetic native credentials from all actual backup keys.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires disposable Windows native credential store"]
+    fn native_key_interruption_preserves_prior_capture_and_refuses_retry() {
+        use crate::credentials::{CredentialError, NativeStore};
+        use ring::rand::{SecureRandom, SystemRandom};
+        use std::time::{Duration, Instant};
+
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("REPOTIDY_NATIVE_KEY_FIXTURE").as_deref(),
+            Ok("1")
+        );
+        const CHILD: &str = "REPOTIDY_NATIVE_KEY_CHILD";
+        let store = NativeStore::open().expect("native Windows credential store");
+        if let Some(path) = std::env::var_os(CHILD) {
+            let root = std::path::PathBuf::from(path);
+            let snapshot: [u8; 32] = fs::read(root.join("snapshot")).unwrap().try_into().unwrap();
+            let source = root.join("source");
+            let destination = root.join("interrupted");
+            let plan = serde_json::json!({
+                "schema_version":1,"artifacts":[{"component":"release_assets","path":source}]
+            })
+            .to_string();
+            let result = capture_rehearsed_report(
+                snapshot,
+                (&destination, &root, &root),
+                plan.as_bytes(),
+                |id, key| {
+                    store
+                        .save_recovery_key(id, key)
+                        .map_err(|_| StreamError::Recovery)?;
+                    if id == &context(&snapshot, "manifest") {
+                        fs::write(root.join("ready"), b"native key persisted")
+                            .map_err(|_| StreamError::Io)?;
+                        std::thread::sleep(Duration::from_secs(90));
+                        return Err(StreamError::Recovery);
+                    }
+                    Ok(())
+                },
+                |id| store.load_recovery_key(id).map_err(|_| StreamError::Recovery),
+            );
+            panic!("fixture child not killed: {result:?}");
+        }
+
+        struct Cleanup<'a> {
+            store: &'a NativeStore,
+            ids: Vec<[u8; 32]>,
+        }
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                for id in &self.ids {
+                    let _ = self.store.remove_recovery_key(id);
+                }
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let root_path = fs::canonicalize(root.path()).unwrap();
+        let mut prior = [0; 32];
+        let mut snapshot = [0; 32];
+        SystemRandom::new().fill(&mut prior).unwrap();
+        SystemRandom::new().fill(&mut snapshot).unwrap();
+        let ids: Vec<_> = [prior, snapshot]
+            .iter()
+            .flat_map(|id| [context(id, "release-assets"), context(id, "manifest")])
+            .collect();
+        for id in &ids {
+            assert!(matches!(
+                store.load_recovery_key(id),
+                Err(CredentialError::Missing)
+            ));
+        }
+        let _cleanup = Cleanup { store: &store, ids };
+        let source = root_path.join("source");
+        let prior_path = root_path.join("prior");
+        fs::write(&source, b"native fixture").unwrap();
+        fs::write(root_path.join("snapshot"), snapshot).unwrap();
+        capture_selected(
+            prior,
+            &prior_path,
+            &[(Component::ReleaseAssets, &source)],
+            |id, key| store.save_recovery_key(id, key).map_err(|_| StreamError::Recovery),
+        )
+        .unwrap();
+        let load = |id: &[u8; 32]| store.load_recovery_key(id).map_err(|_| StreamError::Recovery);
+        let before = rehearse_selected(prior, &prior_path, &root_path, load).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "backup_transaction::tests::native_key_interruption_preserves_prior_capture_and_refuses_retry",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD, &root_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let ready = loop {
+            if root_path.join("ready").is_file() {
+                break true;
+            }
+            if !matches!(child.try_wait(), Ok(None)) || Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let killed = child.kill();
+        let status = child.wait().unwrap();
+        assert!(ready, "native persistence boundary not reached");
+        killed.unwrap();
+        assert!(!status.success());
+        let interrupted = root_path.join("interrupted");
+        assert!(interrupted.join("release-assets.sealed").is_file());
+        assert!(!interrupted.join("manifest.sealed").exists());
+        let orphan = context(&snapshot, "manifest");
+        let persisted = store.load_recovery_key(&orphan).unwrap();
+        assert_eq!(
+            store.save_recovery_key(&orphan, &[17; 32]),
+            Err(CredentialError::Exists)
+        );
+        assert_eq!(
+            &*store.load_recovery_key(&orphan).unwrap(),
+            &*persisted
+        );
+        let journal = capture_journal_report(snapshot, &root_path).unwrap();
+        assert_eq!(journal["retry_authorized"], false);
+        assert_eq!(journal["retention_authorized"], false);
+        assert!(rehearse_selected(snapshot, &interrupted, &root_path, load).is_err());
+        assert_eq!(
+            rehearse_selected(prior, &prior_path, &root_path, load).unwrap(),
+            before
+        );
+        // Clean only the four unique fixture key IDs, never a production slot.
+        for id in &_cleanup.ids {
+            store.remove_recovery_key(id).unwrap();
+            assert!(matches!(
+                store.load_recovery_key(id),
+                Err(CredentialError::Missing)
+            ));
+        }
+    }
+
     #[test]
     fn acquisition_claim_serializes_contenders_and_never_authorizes_retry() {
         let root = tempfile::tempdir().unwrap();
