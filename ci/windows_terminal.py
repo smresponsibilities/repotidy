@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from winpty import PtyProcess
+from terminal_match import contains_text
 
 if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("Windows CI only")
@@ -43,24 +44,29 @@ with tempfile.TemporaryDirectory(prefix="repotidy-conpty-") as tmp:
 
             def expect(token, start=0):
                 deadline = time.monotonic() + 15
-                while token not in transcript[start:]:
+                while not contains_text(transcript, token, start):
                     assert time.monotonic() < deadline, (name, token, transcript[-3000:])
                     assert pump(), (name, token, "unexpected EOF")
-                    assert child.isalive() or token in transcript[start:]
+                    assert child.isalive() or contains_text(transcript, token, start)
             expect("HISTORICAL")
             start = len(transcript)
             child.write("\t")
             expect("Changes", start)
             start = len(transcript)
-            child.write("/zzzzzzzzzz\r")
+            child.write("/z")
             expect("not absence proof", start)
             start = len(transcript)
+            child.write("\r")
+            expect("READ ONLY", start)
+            start = len(transcript)
             child.setwinsize(6, 100)
-            expect("Resize terminal", start)
+            expect("Resize terminal. q: quit", start)
             start = len(transcript)
             child.setwinsize(24, 100)
             expect("Changes", start)
             expect("not absence proof", start)
+            expect("search: z", start)
+            expect("NOT LIVE AUTHORITY", start)
             child.write(exit_key)
             deadline = time.monotonic() + 15
             while child.isalive():

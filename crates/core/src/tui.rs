@@ -366,10 +366,20 @@ pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     loop {
+        let size = terminal::size()?;
         terminal.draw(|frame| dashboard.draw(frame))?;
-        while !event::poll(std::time::Duration::from_millis(250))? {}
-        if dashboard.handle_event(event::read()?) {
-            return Ok(());
+        loop {
+            if event::poll(std::time::Duration::from_millis(250))? {
+                if dashboard.handle_event(event::read()?) {
+                    return Ok(());
+                }
+                break;
+            }
+            // Some terminals coalesce or omit resize events. Check geometry
+            // without busy-looping, refreshing providers or redrawing unchanged data.
+            if terminal::size()? != size {
+                break;
+            }
         }
     }
 }
