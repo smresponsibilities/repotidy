@@ -89,6 +89,7 @@
     "ledger": [
       "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",
       "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup",
+      "ledger::tests::online_backup_isolates_uncommitted_writes_and_restarts_after_commit",
       "ledger::tests::knowledge_read_only_index_and_recipe_preserve_history",
       "ledger::tests::portable_recipe_roundtrip_conflict_and_missing_target",
       "ledger::tests::rule_recheck_tracks_relevant_changes_and_never_authorizes_submission"
