@@ -106,6 +106,26 @@ pub fn seal_file(
     context: &[u8; 32],
     save_and_verify_key: impl FnOnce(&[u8; 32]) -> Result<(), StreamError>,
 ) -> Result<(), StreamError> {
+    seal_file_with_writer(
+        source,
+        destination,
+        purpose,
+        context,
+        save_and_verify_key,
+        |staged, bytes| staged.write_all(bytes),
+    )
+}
+
+// Private injection seam exercises the same staging and publication path.
+// The public API always uses real filesystem writes.
+fn seal_file_with_writer(
+    source: &Path,
+    destination: &Path,
+    purpose: Purpose,
+    context: &[u8; 32],
+    save_and_verify_key: impl FnOnce(&[u8; 32]) -> Result<(), StreamError>,
+    mut write: impl FnMut(&mut tempfile::NamedTempFile, &[u8]) -> std::io::Result<()>,
+) -> Result<(), StreamError> {
     if !source.is_absolute() || *context == [0; 32] {
         return Err(StreamError::Invalid);
     }
@@ -125,7 +145,7 @@ pub fn seal_file(
     header[9..41].copy_from_slice(context);
     header[41..].copy_from_slice(&size.to_be_bytes());
     let mut staged = staging(destination)?;
-    staged.write_all(&header).map_err(|_| StreamError::Io)?;
+    write(&mut staged, &header).map_err(|_| StreamError::Io)?;
     let mut remaining = size;
     let frames = size.div_ceil(CHUNK as u64).max(1);
     let mut buf = Zeroizing::new(vec![0; CHUNK]);
@@ -137,10 +157,8 @@ pub fn seal_file(
         let tag = cipher
             .seal_in_place_separate_tag(nonce(index), Aad::from(aad(&header, index)), &mut buf[..n])
             .map_err(|_| StreamError::Authentication)?;
-        staged.write_all(&buf[..n]).map_err(|_| StreamError::Io)?;
-        staged
-            .write_all(tag.as_ref())
-            .map_err(|_| StreamError::Io)?;
+        write(&mut staged, &buf[..n]).map_err(|_| StreamError::Io)?;
+        write(&mut staged, tag.as_ref()).map_err(|_| StreamError::Io)?;
         remaining -= n as u64;
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
@@ -239,6 +257,45 @@ mod tests {
             Err(StreamError::Exists)
         );
         assert_eq!(fs::read(&restored).unwrap(), bytes);
+    }
+
+    #[test]
+    fn injected_storage_full_during_sealing_never_publishes_or_persists_key() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let prior = root.path().join("prior");
+        let destination = root.path().join("failed");
+        let bytes = vec![5; CHUNK + 7];
+        fs::write(&source, &bytes).unwrap();
+        seal_file(&source, &prior, Purpose::LocalState, &[1; 32], |_| Ok(())).unwrap();
+        let original = fs::read(&prior).unwrap();
+
+        // Header, first ciphertext, first tag, second ciphertext, second tag.
+        for fail_at in 0..5 {
+            let mut writes = 0;
+            let result = seal_file_with_writer(
+                &source,
+                &destination,
+                Purpose::LocalState,
+                &[2; 32],
+                |_| panic!("key must not be persisted after failed write"),
+                |staged, data| {
+                    let index = writes;
+                    writes += 1;
+                    if index == fail_at {
+                        staged.write_all(&data[..data.len() / 2])?;
+                        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+                    }
+                    staged.write_all(data)
+                },
+            );
+            assert_eq!(result, Err(StreamError::Io));
+            assert_eq!(writes, fail_at + 1);
+            assert!(!destination.exists());
+            assert_eq!(fs::read(&prior).unwrap(), original);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
     }
 
     #[test]
