@@ -733,6 +733,30 @@ pub fn rehearse_trusted_bundle(
     Ok(manifest.evidence)
 }
 
+/// Rehearse only caller-trusted persisted capture, never a live repository.
+/// Returned bytes/ref checks do not authenticate the original capture.
+pub fn rehearsal_report(
+    git: &Path,
+    capture: &Path,
+    scratch: &Path,
+) -> Result<serde_json::Value, CaptureError> {
+    let evidence = rehearse_trusted_bundle(
+        git,
+        capture,
+        scratch,
+        1024 * 1024 * 1024,
+        Duration::from_secs(120),
+    )?;
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "evidence":evidence,
+        "capture_authenticated":false,
+        "complete_backup":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod remote_tests {
     use super::*;
@@ -823,28 +847,4 @@ mod windows_tests {
         assert!(git_path(Path::new(r"\\?\C:\fixture.\bundle")).is_err());
         assert!(git_path(Path::new(r"C:relative")).is_err());
     }
-}
-
-/// Rehearse only caller-trusted persisted capture, never a live repository.
-/// Returned bytes/ref checks do not authenticate the original capture.
-pub fn rehearsal_report(
-    git: &Path,
-    capture: &Path,
-    scratch: &Path,
-) -> Result<serde_json::Value, CaptureError> {
-    let evidence = rehearse_trusted_bundle(
-        git,
-        capture,
-        scratch,
-        1024 * 1024 * 1024,
-        Duration::from_secs(120),
-    )?;
-    Ok(serde_json::json!({
-        "schema_version":1,
-        "evidence":evidence,
-        "capture_authenticated":false,
-        "complete_backup":false,
-        "retention_authorized":false,
-        "remote_mutation":false
-    }))
 }
