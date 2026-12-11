@@ -64,6 +64,7 @@
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
       "github::tests::exact_get_trace_and_101_rows",
       "github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors",
+      "github::tests::organization_memberships_and_nested_repository_pages_preserve_partial_scope",
       "github::tests::successful_last_quota_response_is_preserved_and_stops_further_requests"
     ],
     "inventory": [

@@ -372,3 +372,8 @@ The terminal accepts an explicitly selected absolute `--attention PATH` report a
 ### Recovery journal inspection and terminal backup view
 
 `backup journal SNAPSHOT SCRATCH --json` and terminal `--journal SNAPSHOT SCRATCH --view backup` inspect explicit trusted private scratch markers without credentials or restore. Missing, incomplete, failed, verified-marker and inconsistent states remain distinct. Exact marker bytes and file type are checked; symlink/reparse markers are refused. Markers cannot prove authenticated recovery or permit retry/retention. Caller must ensure quiescent private parents; no global scope binding or power-loss proof. Unit and installed fixture authored; exact-head CI pending.
+
+
+### Bounded nested organization inventory
+
+Explicit `scan-graphql --organizations --token-stdin --json` discovers up to 20 credential-visible memberships in two independent pages, then traverses each observed owner's repository connection up to ten pages with the shared session request/deadline guard. Stable viewer/organization IDs, duplicate membership identities, count and cursor consistency are checked. Each organization retains its own report; partial nested results do not erase previous evidence. Not an atomic snapshot or all-authorized-scope proof; no personal snapshot persistence or retention authorization. Fixed query only; mandatory mock and installed credential refusal authored. Official schema: https://docs.github.com/en/graphql/reference/users and https://docs.github.com/en/graphql/reference/orgs. Exact-head runtime pending.

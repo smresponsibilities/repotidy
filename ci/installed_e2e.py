@@ -293,6 +293,7 @@ def installed_cli(binary, name, out):
             ("attention",["attention","10","--token-stdin","--json"]),
             ("release_inspect",["release","inspect","fixture/repo","42","7","--token-stdin","--json"]),
             ("scan_graphql",["scan-graphql","--token-stdin","--json"]),
+            ("scan_graphql_organizations",["scan-graphql","--organizations","--token-stdin","--json"]),
             ("scan_graphql_org",["scan-graphql","--org","fixture-org","7","--token-stdin","--json"]),
             ("scan",["scan","--token-stdin","--json"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),

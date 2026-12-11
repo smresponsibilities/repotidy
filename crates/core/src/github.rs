@@ -359,6 +359,115 @@ impl Github {
         report
     }
 
+    /// Independently paginate the credential-visible organization connection,
+    /// then each selected owner's repository connection using one request budget.
+    pub fn graphql_organizations_report(&self) -> serde_json::Value {
+        let mut organizations = Vec::new();
+        let mut ids = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut cursors = BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        let mut total = None;
+        let mut failure = Some(Failure::PageBudget);
+        for _ in 0..2 {
+            let page = self.organization_page(cursor.as_deref());
+            let (count, rows, next) = match page {
+                Ok(page) => page,
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            };
+            if total.is_some_and(|previous| previous != count) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            total = Some(count);
+            let mut valid = true;
+            for (id, login) in rows {
+                if !ids.insert(id) || !names.insert(login.to_ascii_lowercase()) {
+                    failure = Some(Failure::DuplicateIdentity);
+                    valid = false;
+                    break;
+                }
+                organizations.push((id, login));
+            }
+            if !valid {
+                break;
+            }
+            if organizations.len() > count || (next.is_none() && organizations.len() != count) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            match next {
+                None => {
+                    failure = None;
+                    break;
+                }
+                Some(next) if organizations.len() < count && cursors.insert(next.clone()) => {
+                    cursor = Some(next);
+                }
+                Some(_) => {
+                    failure = Some(Failure::RepeatedCursor);
+                    break;
+                }
+            }
+        }
+        let mut results = Vec::new();
+        for (id, login) in &organizations {
+            results.push(self.graphql_inventory_report(Some((login, *id)), 10));
+        }
+        let complete = failure.is_none()
+            && results.iter().all(|report| report["completeness"] == "complete");
+        serde_json::json!({
+            "schema_version":1,"scope":self.scope(),
+            "coverage":"bounded credential-visible organization memberships and owned repositories",
+            "completeness":if complete {"complete"} else {"partial"},
+            "organization_discovery_failure":failure,"provider_organization_total":total,
+            "observed_organizations":organizations.len(),"organizations":results,
+            "request_progress":self.request_progress_json(),"atomic_snapshot":false,
+            "all_authorized_scopes_accounted":false,"retention_authorized":false,"remote_mutation":false
+        })
+    }
+
+    fn organization_page(&self, cursor: Option<&str>) -> Result<OrganizationPage, Failure> {
+        let body = serde_json::json!({"query":ORGANIZATION_MEMBERSHIPS,"variables":{"cursor":cursor}});
+        let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
+        let (data, _): (serde_json::Value, _) = self.decode(response)?;
+        if data.get("errors").is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty)) {
+            return Err(Failure::SearchIncomplete);
+        }
+        let viewer = &data["data"]["viewer"];
+        if positive_id(&viewer["databaseId"]) != Some(self.scope.actor.provider_id())
+            || !viewer["login"].as_str().zip(self.actor_login.as_deref())
+                .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let connection = &viewer["organizations"];
+        let total = connection["totalCount"].as_u64().and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n <= 100_000).ok_or(Failure::Malformed)?;
+        let nodes = connection["nodes"].as_array().ok_or(Failure::Malformed)?;
+        if nodes.len() > 10 {
+            return Err(Failure::Malformed);
+        }
+        let mut rows = Vec::new();
+        for node in nodes {
+            let id = positive_id(&node["databaseId"]).ok_or(Failure::Malformed)?;
+            let login = node["login"].as_str().filter(|login| crate::inventory::valid_path(&format!("{login}/repo")))
+                .ok_or(Failure::InvalidPath)?;
+            rows.push((id, login.to_owned()));
+        }
+        let next = match connection["pageInfo"]["hasNextPage"].as_bool() {
+            Some(false) => None,
+            Some(true) if !rows.is_empty() => Some(connection["pageInfo"]["endCursor"].as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 2048 && !s.chars().any(char::is_control))
+                .ok_or(Failure::MissingCursor)?.to_owned()),
+            _ => return Err(Failure::MissingCursor),
+        };
+        Ok((total, rows, next))
+    }
+
     fn decode<T: DeserializeOwned>(
         &self,
         response: reqwest::blocking::Response,
@@ -544,6 +653,8 @@ impl ReadPages for Github {
     }
 }
 
+type OrganizationPage = (usize, Vec<(u64, String)>, Option<String>);
+const ORGANIZATION_MEMBERSHIPS: &str = "query Memberships($cursor:String){viewer{databaseId login organizations(first:10,after:$cursor){totalCount nodes{databaseId login} pageInfo{hasNextPage endCursor}}}}";
 const PERSONAL_INVENTORY: &str = "query OwnedInventory($cursor:String){viewer{databaseId login repositories(first:100,after:$cursor,ownerAffiliations:[OWNER],affiliations:[OWNER],orderBy:{field:NAME,direction:ASC}){totalCount nodes{fullDatabaseId nameWithOwner isFork isArchived} pageInfo{hasNextPage endCursor}}}}";
 const ORGANIZATION_INVENTORY: &str = "query OrganizationInventory($login:String!,$cursor:String){viewer{databaseId login} organization(login:$login){databaseId login repositories(first:100,after:$cursor,ownerAffiliations:[OWNER],affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],orderBy:{field:NAME,direction:ASC}){totalCount nodes{fullDatabaseId nameWithOwner isFork isArchived} pageInfo{hasNextPage endCursor}}}}";
 
@@ -776,12 +887,12 @@ mod tests {
                     let query = value["query"].as_str().unwrap();
                     assert!(!query.contains("mutation"));
                     match query {
-                        PERSONAL_INVENTORY => {
+                        PERSONAL_INVENTORY | ORGANIZATION_MEMBERSHIPS => {
                             assert!(value["variables"].as_object().unwrap().len() == 1);
                             assert!(value["variables"].get("cursor").is_some());
                         }
                         ORGANIZATION_INVENTORY => {
-                            assert_eq!(value["variables"]["login"], "fixture-org");
+                            assert!(matches!(value["variables"]["login"].as_str(), Some("fixture-org" | "fixture-other")));
                             assert!(value["variables"].get("cursor").is_some());
                         }
                         _ => {
@@ -879,6 +990,36 @@ mod tests {
         assert_eq!(report["organization"]["provider_id"], 7);
         assert_eq!(report["retention_authorized"], false);
         assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn organization_memberships_and_nested_repository_pages_preserve_partial_scope() {
+        let membership = |id, login, next: bool| serde_json::json!({"data":{"viewer":{
+            "databaseId":42,"login":"fixture","organizations":{
+                "totalCount":2,"nodes":[{"databaseId":id,"login":login}],
+                "pageInfo":{"hasNextPage":next,"endCursor":if next {Some("org-next")}else{None}}
+            }}}});
+        let org = |repos| serde_json::json!({"data":{
+            "viewer":{"databaseId":42,"login":"fixture"},
+            "organization":{"databaseId":7,"login":"fixture-org","repositories":repos}
+        }});
+        let response = |v: serde_json::Value| (200,String::new(),v.to_string());
+        let m = mock(vec![
+            actor(),response(membership(7,"fixture-org",true)),
+            response(membership(8,"fixture-other",false)),
+            response(org(graphql_fixture("fixture-org",1,100,101,true))),
+            response(org(graphql_fixture("fixture-org",101,1,101,false))),
+            response(serde_json::json!({"errors":[{"message":"permission"}]}))
+        ]);
+        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+        let report = provider.graphql_organizations_report();
+        assert_eq!(report["observed_organizations"],2);
+        assert_eq!(report["organization_discovery_failure"],serde_json::Value::Null);
+        assert_eq!(report["organizations"][0]["repositories"].as_array().unwrap().len(),101);
+        assert_eq!(report["organizations"][1]["completeness"],"partial");
+        assert_eq!(report["completeness"],"partial");
+        assert_eq!(report["all_authorized_scopes_accounted"],false);
+        assert_eq!(m.handle.join().unwrap().len(),6);
     }
 
     #[test]
