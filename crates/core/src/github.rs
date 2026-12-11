@@ -2200,7 +2200,9 @@ mod tests {
             page,
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
-        let report = client.winget_overlap_report("Fixture.Product", "1.0.0").unwrap();
+        let report = client
+            .winget_overlap_report("Fixture.Product", "1.0.0")
+            .unwrap();
         assert_eq!(report["matching_pulls"][0]["number"], 7);
         assert_eq!(report["matching_pulls"][0]["merged"], true);
         assert_eq!(report["search_incomplete"], true);

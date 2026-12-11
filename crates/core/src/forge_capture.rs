@@ -414,7 +414,8 @@ impl Github {
                 || page.items.iter().any(|row| {
                     row.number == 0
                         || !seen.insert(row.number)
-                        || row.repository_url != "https://api.github.com/repos/microsoft/winget-pkgs"
+                        || row.repository_url
+                            != "https://api.github.com/repos/microsoft/winget-pkgs"
                         || !row.pull_request.is_object()
                 })
             {
