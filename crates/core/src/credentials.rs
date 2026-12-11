@@ -96,6 +96,7 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<std::fs::File, Credentia
     let profile = fs::canonicalize(profile).map_err(|_| CredentialError::Unavailable)?;
     let directory = profile.join(".repotidy-credential-lock-v1");
     let mut builder = DirBuilder::new();
+    builder.recursive(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -353,8 +354,15 @@ mod tests {
     fn profile_writer_lock_excludes_other_process_and_releases_on_exit() {
         const CHILD: &str = "REPOTIDY_TEST_PROFILE_LOCK_CHILD";
         if let Some(path) = std::env::var_os(CHILD) {
+            let path = std::path::Path::new(&path);
+            if std::env::var_os("REPOTIDY_TEST_PROFILE_LOCK_HOLDER").is_some() {
+                let _guard = lock_in_profile(path).unwrap();
+                std::fs::write(path.join("holder-ready"), b"locked").unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(90));
+                panic!("holder was not terminated");
+            }
             assert!(matches!(
-                lock_in_profile(std::path::Path::new(&path)),
+                lock_in_profile(path),
                 Err(CredentialError::Locked)
             ));
             return;
@@ -383,6 +391,32 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         drop(guard);
+        assert!(lock_in_profile(root.path()).is_ok());
+        let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "credentials::tests::profile_writer_lock_excludes_other_process_and_releases_on_exit",
+            ])
+            .env(CHILD, root.path())
+            .env("REPOTIDY_TEST_PROFILE_LOCK_HOLDER", "1")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let ready = loop {
+            if root.path().join("holder-ready").is_file() {
+                break true;
+            }
+            if !matches!(holder.try_wait(), Ok(None)) || std::time::Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let blocked = matches!(lock_in_profile(root.path()), Err(CredentialError::Locked));
+        let killed = holder.kill();
+        let status = holder.wait().unwrap();
+        assert!(ready && blocked);
+        killed.unwrap();
+        assert!(!status.success());
         assert!(lock_in_profile(root.path()).is_ok());
         assert!(root
             .path()
