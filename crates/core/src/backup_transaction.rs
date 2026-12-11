@@ -36,6 +36,8 @@ fn private_directory(path: &Path) -> Result<(), StreamError> {
     if !path.is_absolute() {
         return Err(StreamError::Invalid);
     }
+    let parent = path.parent().ok_or(StreamError::Invalid)?;
+    crate::private_root::require_backup_root(parent)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -179,6 +181,7 @@ fn rehearse_impl(
     if private_scratch.starts_with(&capture) {
         return Err(StreamError::Invalid);
     }
+    crate::private_root::require_backup_root(&private_scratch)?;
     let scratch = tempfile::tempdir_in(private_scratch).map_err(|_| StreamError::Io)?;
     let manifest_path = scratch.path().join("manifest.json");
     let id = context(&snapshot, "manifest");
@@ -350,6 +353,7 @@ fn vacant_destination(destination: &Path) -> Result<std::path::PathBuf, StreamEr
     let path = fs::canonicalize(parent)
         .map_err(|_| StreamError::Io)?
         .join(name);
+    crate::private_root::require_backup_root(parent)?;
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
         Err(_) => Err(StreamError::Io),
@@ -658,6 +662,7 @@ impl CaptureClaim {
     }
 
     fn begin(snapshot: [u8; 32], scratch: &Path) -> Result<Self, StreamError> {
+        crate::private_root::require_backup_root(scratch)?;
         refuse_existing_capture_claim(snapshot, scratch)?;
         let directory = Self::path(snapshot, scratch);
         let mut builder = fs::DirBuilder::new();

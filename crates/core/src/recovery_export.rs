@@ -182,6 +182,7 @@ pub fn portable_rehearsal_report(
     if !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
         return Err(StreamError::Invalid);
     }
+    crate::private_root::require_backup_root(scratch)?;
     let package = read_package(package)?;
     let mut key = Zeroizing::new([0u8; 32]);
     key_reader
@@ -269,6 +270,8 @@ pub fn export_portable_report(
             return Err(StreamError::Invalid);
         }
     }
+    crate::private_root::require_backup_root(parent)?;
+    crate::private_root::require_backup_root(scratch)?;
     let parent = std::fs::canonicalize(parent).map_err(|_| StreamError::Io)?;
     let capture_dir = std::fs::canonicalize(capture).map_err(|_| StreamError::Io)?;
     let scratch_dir = std::fs::canonicalize(scratch).map_err(|_| StreamError::Io)?;

@@ -119,6 +119,14 @@ pub fn backup_root_allowed(path: &Path) -> bool {
     }
 }
 
+pub(crate) fn require_backup_root(path: &Path) -> Result<(), crate::backup_stream::StreamError> {
+    if backup_root_allowed(path) {
+        Ok(())
+    } else {
+        Err(crate::backup_stream::StreamError::Invalid)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +163,19 @@ Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
 "#;
             assert!(run_script(&fixture, BROAD));
             assert!(!backup_root_allowed(&fixture));
+            let source = root.path().join("source");
+            std::fs::write(&source, b"fixture").unwrap();
+            let destination = fixture.join("capture");
+            assert_eq!(
+                crate::backup_transaction::capture_selected(
+                    [61; 32],
+                    &destination,
+                    &[(crate::backup_manifest::Component::ReleaseAssets, &source)],
+                    |_, _| panic!("unsafe parent must not persist keys"),
+                ),
+                Err(crate::backup_stream::StreamError::Invalid)
+            );
+            assert!(!destination.exists());
             assert!(run_script(&fixture, PRIVATE));
             assert!(!backup_root_allowed(&fixture.join("missing")));
         }

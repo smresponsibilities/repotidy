@@ -67,6 +67,7 @@ fn staging(destination: &Path) -> Result<tempfile::NamedTempFile, StreamError> {
         _ => return Err(StreamError::Exists),
     }
     let parent = destination.parent().ok_or(StreamError::Invalid)?;
+    crate::private_root::require_backup_root(parent)?;
     tempfile::NamedTempFile::new_in(parent).map_err(|_| StreamError::Io)
 }
 

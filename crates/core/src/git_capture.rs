@@ -392,6 +392,9 @@ fn mirror_selected(
     if !ordinary(&git, false) {
         return Err(CaptureError::InvalidSelection);
     }
+    if !crate::private_root::backup_root_allowed(scratch) {
+        return Err(CaptureError::InvalidSelection);
+    }
     let stage = tempfile::Builder::new()
         .prefix("remote-mirror-")
         .tempdir_in(scratch)
@@ -513,8 +516,11 @@ pub fn capture_trusted_bundle(
     {
         return Err(CaptureError::Incomplete);
     }
-    let parent = fs::canonicalize(destination.parent().ok_or(CaptureError::InvalidSelection)?)
-        .map_err(|_| CaptureError::InvalidSelection)?;
+    let parent = destination.parent().ok_or(CaptureError::InvalidSelection)?;
+    if !crate::private_root::backup_root_allowed(parent) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let parent = fs::canonicalize(parent).map_err(|_| CaptureError::InvalidSelection)?;
     let dest = parent.join(
         destination
             .file_name()
@@ -696,6 +702,9 @@ fn rehearse_bundle_inner(
     let manifest_path = capture.join("capture.json");
     let source_bundle = capture.join("repository.bundle");
     if !ordinary(&manifest_path, false) || !ordinary(&source_bundle, false) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    if !crate::private_root::backup_root_allowed(&private_scratch) {
         return Err(CaptureError::InvalidSelection);
     }
     let deadline = Instant::now() + timeout;

@@ -300,6 +300,9 @@ pub fn pack_tree(
     if !ordinary(&meta) || !meta.is_dir() {
         return Err(TreeError::Invalid);
     }
+    if !crate::private_root::backup_root_allowed(private_scratch) {
+        return Err(TreeError::Invalid);
+    }
     let root = fs::canonicalize(source).map_err(|_| TreeError::Io)?;
     let scratch = fs::canonicalize(private_scratch).map_err(|_| TreeError::Io)?;
     if scratch.starts_with(&root) {
@@ -380,6 +383,9 @@ pub fn rehearse_tree(
         return Err(TreeError::Invalid);
     }
     validate(&manifest)?;
+    if !crate::private_root::backup_root_allowed(private_scratch) {
+        return Err(TreeError::Invalid);
+    }
     let output = tempfile::tempdir_in(private_scratch).map_err(|_| TreeError::Io)?;
     for row in &manifest.entries {
         let path = output.path().join(&row.path);
