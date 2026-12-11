@@ -1499,11 +1499,7 @@ impl Github {
         Err(Failure::PageBudget)
     }
 
-    fn forge_families(
-        &self,
-        prefix: &str,
-        repository_id: u64,
-    ) -> Result<ForgeFamilies, Failure> {
+    fn forge_families(&self, prefix: &str, repository_id: u64) -> Result<ForgeFamilies, Failure> {
         let mut bytes = 0;
         let mut releases: Vec<Release> =
             self.forge_pages(&format!("{prefix}/releases"), repository_id, &mut bytes)?;
@@ -1556,24 +1552,15 @@ impl Github {
             let pull_path = format!("{prefix}/pulls/{}", issue.number);
             let issue_parent = format!("https://api.github.com/{issue_path}");
             let pull_parent = format!("https://api.github.com/{pull_path}");
-            let mut comments = self.forge_pages(
-                &format!("{issue_path}/comments"),
-                repository_id,
-                &mut bytes,
-            )?;
+            let mut comments =
+                self.forge_pages(&format!("{issue_path}/comments"), repository_id, &mut bytes)?;
             let mut reviews = Vec::new();
             let mut review_comments = Vec::new();
             if issue.pull_request.is_some() {
-                reviews = self.forge_pages(
-                    &format!("{pull_path}/reviews"),
-                    repository_id,
-                    &mut bytes,
-                )?;
-                review_comments = self.forge_pages(
-                    &format!("{pull_path}/comments"),
-                    repository_id,
-                    &mut bytes,
-                )?;
+                reviews =
+                    self.forge_pages(&format!("{pull_path}/reviews"), repository_id, &mut bytes)?;
+                review_comments =
+                    self.forge_pages(&format!("{pull_path}/comments"), repository_id, &mut bytes)?;
             }
             if !valid_discussion_rows(&comments, &issue_parent, "issue_url", &mut comment_ids)
                 || !valid_discussion_rows(

@@ -303,15 +303,16 @@ mod tests {
                         "https://api.github.com/repos/other/repo/issues/1".into()
                 }
                 2 => {
-                    changed["discussions"][0]["reviews"] =
-                        data["discussions"][1]["reviews"].clone()
+                    changed["discussions"][0]["reviews"] = data["discussions"][1]["reviews"].clone()
                 }
                 3 => changed["discussions"] = serde_json::json!([]),
                 4 => changed["discussions"] = serde_json::Value::Null,
-                _ => changed["discussions"][0]["comments"] = serde_json::json!([
-                    data["discussions"][0]["comments"][0],
-                    data["discussions"][0]["comments"][0]
-                ]),
+                _ => {
+                    changed["discussions"][0]["comments"] = serde_json::json!([
+                        data["discussions"][0]["comments"][0],
+                        data["discussions"][0]["comments"][0]
+                    ])
+                }
             }
             assert_eq!(verify(&changed), Err(StreamError::Invalid), "{scenario}");
         }
