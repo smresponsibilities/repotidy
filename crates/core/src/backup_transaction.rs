@@ -315,6 +315,23 @@ struct CapturePlan {
     artifacts: Vec<SelectedArtifact>,
 }
 
+// Validate the output parent before provider acquisition or local staging.
+fn vacant_destination(destination: &Path) -> Result<std::path::PathBuf, StreamError> {
+    if !destination.is_absolute() {
+        return Err(StreamError::Invalid);
+    }
+    let parent = destination.parent().ok_or(StreamError::Invalid)?;
+    let name = destination.file_name().ok_or(StreamError::Invalid)?;
+    let path = fs::canonicalize(parent)
+        .map_err(|_| StreamError::Io)?
+        .join(name);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
+        Err(_) => Err(StreamError::Io),
+        Ok(_) => Err(StreamError::Invalid),
+    }
+}
+
 /// Explicitly selected, quiescent local artifacts only. The key callbacks
 /// must independently persist and recover each generated key. No rollback
 /// deletes ciphertext or keys after a failed rehearsal.
@@ -349,16 +366,7 @@ pub fn capture_rehearsed_report(
     }
     // Resolve the actual destination parent before any journal or staging write.
     // A backup must never write into a selected source directory.
-    let destination_parent = destination.parent().ok_or(StreamError::Invalid)?;
-    let destination_name = destination.file_name().ok_or(StreamError::Invalid)?;
-    let destination_path = fs::canonicalize(destination_parent)
-        .map_err(|_| StreamError::Io)?
-        .join(destination_name);
-    match fs::symlink_metadata(&destination_path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(StreamError::Io),
-        Ok(_) => return Err(StreamError::Invalid),
-    }
+    let destination_path = vacant_destination(destination)?;
     let scratch_path = fs::canonicalize(scratch).map_err(|_| StreamError::Io)?;
     for artifact in &plan.artifacts {
         if !artifact.path.is_absolute() {
@@ -416,9 +424,7 @@ pub fn capture_forge_report(
             return Err(StreamError::Invalid);
         }
     }
-    if fs::symlink_metadata(destination).is_ok() {
-        return Err(StreamError::Invalid);
-    }
+    vacant_destination(destination)?;
     let (provider, repo, path) = target;
     let observation = provider
         .forge_observation(repo, path)
@@ -455,7 +461,6 @@ pub fn capture_release_report(
     let (destination, scratch, git) = paths;
     if snapshot == [0; 32]
         || [destination, scratch, git].iter().any(|p| !p.is_absolute())
-        || fs::symlink_metadata(destination).is_ok()
     {
         return Err(StreamError::Invalid);
     }
@@ -470,6 +475,7 @@ pub fn capture_release_report(
             return Err(StreamError::Invalid);
         }
     }
+    vacant_destination(destination)?;
     let staging = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
     let (provider, repo, path, release_id) = target;
     provider
@@ -800,6 +806,22 @@ mod tests {
         );
         fs::write(journal.directory.join("staged"), b"tampered").unwrap();
         assert!(capture_journal_report(snapshot, root.path()).is_err());
+    }
+
+    #[test]
+    fn destination_preflight_refuses_existing_or_missing_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let existing = root.path().join("existing");
+        fs::write(&existing, b"preserve").unwrap();
+        assert_eq!(vacant_destination(&existing), Err(StreamError::Invalid));
+        assert_eq!(
+            vacant_destination(&root.path().join("missing").join("capture")),
+            Err(StreamError::Io)
+        );
+        let vacant = root.path().join("vacant");
+        assert!(vacant_destination(&vacant).is_ok());
+        assert!(!vacant.exists());
+        assert_eq!(fs::read(existing).unwrap(), b"preserve");
     }
 
     #[test]
