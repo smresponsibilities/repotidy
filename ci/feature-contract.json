@@ -40,7 +40,8 @@
       "e2e_encrypted_repository_lifecycle"
     ],
     "credentials": [
-      "credentials::tests::credential_slots_are_stable_and_separate_accounts_and_selections"
+      "credentials::tests::credential_slots_are_stable_and_separate_accounts_and_selections",
+      "credentials::tests::profile_writer_lock_excludes_other_process_and_releases_on_exit"
     ],
     "db_guard": [
       "db_guard::tests::fresh_file_is_exclusive_and_read_only_does_not_create"
