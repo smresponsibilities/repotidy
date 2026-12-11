@@ -9,6 +9,8 @@ use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
 const TABS: [&str; 7] = [
     "Inventory",
@@ -49,6 +51,8 @@ fn json_rows(value: Option<&Value>, field: &str) -> Vec<String> {
 
 pub struct Dashboard {
     heading: String,
+    snapshot: Snapshot,
+    refresh_status: Option<&'static str>,
     rows: [Vec<String>; 7],
     tab: usize,
     cursor: usize,
@@ -114,6 +118,8 @@ impl Dashboard {
                 snapshot.scope.selection,
                 snapshot.observed_at
             ),
+            snapshot: snapshot.clone(),
+            refresh_status: None,
             rows: [
                 inventory,
                 change_rows,
@@ -157,6 +163,32 @@ impl Dashboard {
         self.tab = tab;
         self.cursor = 0;
         self.query.clear();
+        true
+    }
+
+    fn accept_refresh(&mut self, snapshot: Snapshot) -> bool {
+        if snapshot.scope != self.snapshot.scope
+            || snapshot.observed_at <= self.snapshot.observed_at
+            || snapshot.failure.is_some()
+            || snapshot.pages == 0
+        {
+            return false;
+        }
+        let Ok(changes) = snapshot.changes_since(&self.snapshot) else {
+            return false;
+        };
+        let fresh = Self::new(&snapshot, Some(&changes), None, None);
+        for (old, new) in self.rows.iter_mut().take(3).zip(fresh.rows.into_iter()) {
+            *old = new;
+        }
+        self.snapshot = snapshot;
+        self.heading = format!(
+            "SESSION OBSERVATION | actor {} selection {} | observed {}",
+            self.snapshot.scope.actor.provider_id(),
+            self.snapshot.scope.selection,
+            self.snapshot.observed_at
+        );
+        self.cursor = self.cursor.min(self.filtered().len().saturating_sub(1));
         true
     }
 
@@ -255,11 +287,16 @@ impl Dashboard {
             .split(area);
         frame.render_widget(
             Paragraph::new(format!(
-                "{}\n[{}]  {}/{}",
+                "{}\n[{}]  {}/{}{}",
                 self.heading,
                 TABS[self.tab],
                 self.tab + 1,
-                TABS.len()
+                TABS.len(),
+                if self.refresh_status.is_some() && self.tab >= 3 {
+                    " | HISTORICAL / STALE"
+                } else {
+                    ""
+                }
             ))
             .block(Block::default().borders(Borders::BOTTOM)),
             areas[0],
@@ -297,7 +334,7 @@ impl Dashboard {
         );
         frame.render_widget(
             Paragraph::new(format!(
-                "{} / search: {}\nTab/←/→ view | ↑↓ scroll | x clear | q quit",
+                "{} / search: {}\n{}",
                 if !self.focused {
                     "UNFOCUSED"
                 } else if self.searching {
@@ -305,7 +342,8 @@ impl Dashboard {
                 } else {
                     "READ ONLY"
                 },
-                inert(&self.query)
+                inert(&self.query),
+                self.refresh_status.unwrap_or("Tab/←/→ view | ↑↓ scroll | x clear | q quit")
             )),
             areas[2],
         );
@@ -354,7 +392,55 @@ impl Drop for Restore {
 }
 
 /// The real terminal is entered only by explicit CLI selection, never by MCP.
-pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
+pub fn run(dashboard: Dashboard) -> io::Result<()> {
+    run_inner(dashboard, None)
+}
+
+type RefreshCallback =
+    dyn Fn(&AtomicBool) -> Result<Snapshot, crate::inventory::Failure> + Send + Sync;
+
+struct RefreshJob {
+    cancel: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<Snapshot, crate::inventory::Failure>>,
+}
+
+impl Drop for RefreshJob {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+impl RefreshJob {
+    fn start(callback: Arc<RefreshCallback>) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (sender, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let observation = callback(&flag);
+            let _ = sender.send(observation);
+        });
+        Self { cancel, result }
+    }
+}
+
+/// Explicit opt-in only. No startup, focus, timer or automatic retry refresh.
+/// Cancellation discards late results and prevents subsequent provider pages;
+/// a request already in flight remains subject to the provider timeout.
+pub fn run_live(
+    dashboard: Dashboard,
+    callback: impl Fn(&AtomicBool) -> Result<Snapshot, crate::inventory::Failure>
+        + Send
+        + Sync
+        + 'static,
+) -> io::Result<()> {
+    run_inner(dashboard, Some(Arc::new(callback)))
+}
+
+fn run_inner(mut dashboard: Dashboard, callback: Option<Arc<RefreshCallback>>) -> io::Result<()> {
+    let mut job: Option<RefreshJob> = None;
+    if callback.is_some() {
+        dashboard.refresh_status = Some("r refresh | c cancel | Tab view | / search | q quit");
+    }
     terminal::enable_raw_mode()?;
     let _restore = Restore;
     let mut stdout = io::stdout();
@@ -369,8 +455,49 @@ pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
         let size = terminal::size()?;
         terminal.draw(|frame| dashboard.draw(frame))?;
         loop {
+            if let Some(active) = &job {
+                let result = active.result.try_recv();
+                if !matches!(result, Err(mpsc::TryRecvError::Empty)) {
+                    let cancelled = active.cancel.load(Ordering::Acquire);
+                    dashboard.refresh_status = Some(if cancelled {
+                        "Refresh cancelled | r retry | q quit"
+                    } else {
+                        match result {
+                            Ok(Ok(snapshot)) if dashboard.accept_refresh(snapshot.clone()) => {
+                                "Inventory refreshed | other views stale | r refresh | q quit"
+                            }
+                            _ => "Refresh failed or partial; prior data kept | r retry | q quit",
+                        }
+                    });
+                    job = None;
+                    break;
+                }
+            }
             if event::poll(std::time::Duration::from_millis(250))? {
-                if dashboard.handle_event(event::read()?) {
+                let event = event::read()?;
+                if let (Some(callback), Event::Key(key)) = (&callback, &event) {
+                    if !dashboard.searching
+                        && dashboard.focused
+                        && key.kind == KeyEventKind::Press
+                        && key.modifiers.is_empty()
+                    {
+                        match key.code {
+                            KeyCode::Char('r') if job.is_none() => {
+                                job = Some(RefreshJob::start(Arc::clone(callback)));
+                                dashboard.refresh_status = Some("Refreshing | c cancel | q quit");
+                            }
+                            KeyCode::Char('c') => {
+                                if let Some(active) = &job {
+                                    active.cancel.store(true, Ordering::Release);
+                                    dashboard.refresh_status =
+                                        Some("Cancelling; prior data kept | q quit");
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if dashboard.handle_event(event) {
                     return Ok(());
                 }
                 break;
@@ -387,6 +514,26 @@ pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_rejects_old_wrong_scope_and_partial_observations() {
+        let initial = crate::report::demo();
+        let mut dashboard = Dashboard::new(&initial, None, None, None);
+        assert!(!dashboard.accept_refresh(initial.clone()));
+        let mut newer = initial.clone();
+        newer.observed_at += 1;
+        newer.scope.selection += 1;
+        assert!(!dashboard.accept_refresh(newer.clone()));
+        newer.scope = initial.scope.clone();
+        newer.failure = Some(crate::inventory::Failure::PageBudget);
+        assert!(!dashboard.accept_refresh(newer.clone()));
+        newer.failure = None;
+        newer.pages = 1;
+        assert!(dashboard.accept_refresh(newer));
+        let rendered = render_text(&dashboard, 100, 18).unwrap();
+        assert!(rendered.contains("SESSION OBSERVATION"));
+        assert!(rendered.contains("NOT LIVE AUTHORITY"));
+    }
 
     #[test]
     fn focus_changes_never_refresh_or_promote_historical_evidence() {
