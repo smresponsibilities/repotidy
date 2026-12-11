@@ -58,7 +58,82 @@ fn changes_tool() -> Value {
     })
 }
 
-fn tool_result(snapshot: &Snapshot, previous: Option<&Snapshot>, params: &Value) -> Option<Value> {
+/// Optional evidence is pinned by trusted startup selection, never by a tool call.
+#[derive(Default)]
+pub struct Supplemental {
+    scope: Option<crate::inventory::Scope>,
+    attention: Option<Value>,
+    releases: Option<Value>,
+}
+
+impl Supplemental {
+    pub fn load(
+        scope: &crate::inventory::Scope,
+        attention: Option<&std::path::Path>,
+        releases: Option<&std::path::Path>,
+        now: u64,
+    ) -> io::Result<Self> {
+        let invalid = |_| io::Error::new(io::ErrorKind::InvalidData, "invalid selected evidence");
+        let attention = match attention {
+            Some(path) if path.is_absolute() => {
+                crate::attention_store::AttentionStore::open_read_only(path)
+                    .and_then(|store| store.latest(scope))
+                    .map_err(invalid)?
+            }
+            Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "absolute path required")),
+            None => None,
+        };
+        let releases = match releases {
+            Some(path) if path.is_absolute() => Some(
+                crate::obligations::ReleaseStore::open_read_only(path)
+                    .and_then(|store| store.queue(scope, now))
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid selected release evidence"))?,
+            ),
+            Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "absolute path required")),
+            None => None,
+        };
+        Ok(Self { scope: Some(scope.clone()), attention, releases })
+    }
+
+    fn report(&self, snapshot: &Snapshot, name: &str) -> Option<Value> {
+        if self.scope.as_ref().is_some_and(|scope| scope != &snapshot.scope) {
+            return None;
+        }
+        let value = match name {
+            "attention_history" => &self.attention,
+            "release_queue" => &self.releases,
+            _ => return None,
+        };
+        Some(value.clone().unwrap_or_else(|| json!({
+            "schema_version":1,"scope":snapshot.scope,"completeness":"unknown",
+            "reason":"no selected historical evidence","live_authority":false,
+            "remote_mutation":false,"submission_authorized":false,"merge_authorized":false
+        })))
+    }
+}
+
+fn supplemental_tool(name: &str, description: &str) -> Value {
+    json!({
+        "name":name,"description":description,
+        "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}
+    })
+}
+
+fn tools() -> Vec<Value> {
+    vec![
+        tool(), page_tool(), changes_tool(),
+        supplemental_tool("attention_history", "Read the explicitly selected historical attention projection, never current merge authority."),
+        supplemental_tool("release_queue", "Read the explicitly selected historical release obligations, never installation or submission authority."),
+    ]
+}
+
+fn tool_result(
+    snapshot: &Snapshot,
+    previous: Option<&Snapshot>,
+    supplemental: &Supplemental,
+    params: &Value,
+) -> Option<Value> {
     let arguments = params.get("arguments");
     match params["name"].as_str() {
         Some("inventory_summary")
@@ -80,6 +155,11 @@ fn tool_result(snapshot: &Snapshot, previous: Option<&Snapshot>, params: &Value)
                 })),
             }
         }
+        Some(name @ ("attention_history" | "release_queue"))
+            if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
+        {
+            supplemental.report(snapshot, name)
+        }
         _ => None,
     }
 }
@@ -99,6 +179,7 @@ fn modern_request(
     message: &Value,
     snapshot: &Snapshot,
     previous: Option<&Snapshot>,
+    supplemental: &Supplemental,
 ) -> Value {
     let params = &message["params"];
     let meta = &params["_meta"];
@@ -132,14 +213,14 @@ fn modern_request(
         Some("ping") => modern_response(id, json!({})),
         Some("tools/list") => modern_response(
             id,
-            json!({"tools":[tool(),page_tool(),changes_tool()],"cacheScope":"private","ttlMs":0}),
+            json!({"tools":tools(),"cacheScope":"private","ttlMs":0}),
         ),
         Some("tools/call")
             if fields
                 .keys()
                 .all(|key| matches!(key.as_str(), "_meta" | "name" | "arguments")) =>
         {
-            match tool_result(snapshot, previous, params) {
+            match tool_result(snapshot, previous, supplemental, params) {
                 Some(value) => modern_response(
                     id,
                     json!({"content":[{"type":"text","text":value.to_string()}],
@@ -160,11 +241,24 @@ pub fn serve(reader: impl BufRead, writer: impl Write, snapshot: &Snapshot) -> i
 
 /// Both observations are selected by the caller, never the MCP client.
 pub fn serve_with_previous(
+    reader: impl BufRead,
+    writer: impl Write,
+    snapshot: &Snapshot,
+    previous: Option<&Snapshot>,
+) -> io::Result<()> {
+    serve_with_evidence(reader, writer, snapshot, previous, &Supplemental::default())
+}
+
+pub fn serve_with_evidence(
     mut reader: impl BufRead,
     mut writer: impl Write,
     snapshot: &Snapshot,
     previous: Option<&Snapshot>,
+    supplemental: &Supplemental,
 ) -> io::Result<()> {
+    if supplemental.scope.as_ref().is_some_and(|scope| scope != &snapshot.scope) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid evidence scope"));
+    }
     if previous.is_some_and(|old| snapshot.changes_since(old).is_err()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -202,7 +296,7 @@ pub fn serve_with_previous(
                     || method == Some("server/discover")
                     || (!initialized && method != Some("initialize"))
                 {
-                    modern_request(id, &message, snapshot, previous)
+                    modern_request(id, &message, snapshot, previous, supplemental)
                 } else {
                     match method {
                         Some("initialize") if !initialized => {
@@ -222,7 +316,7 @@ pub fn serve_with_previous(
                         }
                         Some("ping") => response(id, json!({})),
                         Some("tools/list") if ready => {
-                            response(id, json!({"tools":[tool(),page_tool(),changes_tool()]}))
+                            response(id, json!({"tools":tools()}))
                         }
                         Some("tools/call") if ready => {
                             let params = &message["params"];
@@ -233,7 +327,7 @@ pub fn serve_with_previous(
                                         .keys()
                                         .all(|key| matches!(key.as_str(), "name" | "arguments"))
                                 })
-                                .and_then(|_| tool_result(snapshot, previous, params));
+                                .and_then(|_| tool_result(snapshot, previous, supplemental, params));
                             match result {
                                 Some(value) => response(
                                     id,
@@ -301,7 +395,7 @@ mod tests {
             false
         );
         assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
-        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 5);
         for row in &rows[1..=2] {
             assert_eq!(row["result"]["cacheScope"], "private");
             assert_eq!(row["result"]["ttlMs"], 0);
@@ -321,19 +415,38 @@ mod tests {
         latest.observed_at += 1;
         let request = json!({"name":"inventory_changes","arguments":{}});
         assert_eq!(
-            tool_result(&latest, Some(&previous), &request).unwrap(),
+            tool_result(&latest, Some(&previous), &Supplemental::default(), &request).unwrap(),
             latest.changes_since(&previous).unwrap()
         );
-        let unknown = tool_result(&latest, None, &request).unwrap();
+        let unknown = tool_result(&latest, None, &Supplemental::default(), &request).unwrap();
         assert_eq!(unknown["completeness"], "unknown");
         assert_eq!(unknown["live_authority"], false);
         assert!(tool_result(
             &latest,
             Some(&previous),
+            &Supplemental::default(),
             &json!({"name":"inventory_changes","arguments":{"scope":7}})
         )
         .is_none());
         assert!(serve_with_previous(b"".as_slice(), Vec::new(), &previous, Some(&latest)).is_err());
+    }
+
+    #[test]
+    fn supplemental_tools_refuse_unselected_and_cross_scope_evidence() {
+        let snapshot = crate::report::demo();
+        let empty = Supplemental::default();
+        for name in ["attention_history", "release_queue"] {
+            let result = tool_result(&snapshot, None, &empty, &json!({"name":name})).unwrap();
+            assert_eq!(result["completeness"], "unknown");
+            assert_eq!(result["live_authority"], false);
+            assert!(tool_result(
+                &snapshot, None, &empty, &json!({"name":name,"arguments":{"path":"forbidden"}})
+            ).is_none());
+        }
+        let mut other = snapshot.scope.clone();
+        other.selection += 1;
+        let wrong = Supplemental::load(&other, None, None, 1).unwrap();
+        assert!(serve_with_evidence(b"".as_slice(), Vec::new(), &snapshot, None, &wrong).is_err());
     }
 
     #[test]
