@@ -309,24 +309,35 @@ fn attention_history(path: &Path, actor: &str, selection: &str, revision: Option
         return Outcome::Invalid;
     };
     if let Some(revision) = revision {
-        let Ok(revision) = revision.parse::<u32>() else {return Outcome::Invalid;};
+        let Ok(revision) = revision.parse::<u32>() else {
+            return Outcome::Invalid;
+        };
         let stdin = std::io::stdin();
-        if stdin.is_terminal() || revision == 0 {return Outcome::Invalid;}
-        let mut bytes = Vec::new();
-        if stdin.lock().take(1024*1024+1).read_to_end(&mut bytes).is_err() {
-            return Outcome::Operational;
-        }
-        if repotidy_core::pull_evidence::historical_attention(&scope,&bytes).is_err() {
+        if stdin.is_terminal() || revision == 0 {
             return Outcome::Invalid;
         }
-        match AttentionStore::open(path).and_then(|mut store| store.record(&scope,revision,&bytes)) {
+        let mut bytes = Vec::new();
+        if stdin
+            .lock()
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return Outcome::Operational;
+        }
+        if repotidy_core::pull_evidence::historical_attention(&scope, &bytes).is_err() {
+            return Outcome::Invalid;
+        }
+        match AttentionStore::open(path)
+            .and_then(|mut store| store.record(&scope, revision, &bytes))
+        {
             Ok(report) => println!("{report}"),
             Err(_) => return Outcome::Operational,
         }
     } else {
         match AttentionStore::open_read_only(path).and_then(|store| store.latest(&scope)) {
             Ok(Some(report)) => println!("{report}"),
-            Ok(None) => {},
+            Ok(None) => {}
             Err(_) => return Outcome::Operational,
         }
     }
@@ -1715,9 +1726,11 @@ fn tui_command(args: &[&str]) -> Outcome {
             dashboard = dashboard.with_attention(&report);
         }
         if let Some(path) = attention_db {
-            match repotidy_core::attention_store::AttentionStore::open_read_only(path).and_then(|store| store.latest(&scope)) {
+            match repotidy_core::attention_store::AttentionStore::open_read_only(path)
+                .and_then(|store| store.latest(&scope))
+            {
                 Ok(Some(report)) => dashboard = dashboard.with_attention(&report),
-                Ok(None) => {},
+                Ok(None) => {}
                 Err(_) => return Outcome::Operational,
             }
         }

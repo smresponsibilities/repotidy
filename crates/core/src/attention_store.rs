@@ -36,7 +36,8 @@ fn validate(conn: &Connection) -> Result<(), StoreError> {
     canonical.execute_batch(SCHEMA)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let app: i64 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
-    if version != 1 || app != 1381256280
+    if version != 1
+        || app != 1381256280
         || crate::db_guard::schema_objects(conn)? != crate::db_guard::schema_objects(&canonical)?
     {
         return Err(StoreError::Invalid);
@@ -61,7 +62,8 @@ fn validate_projection(scope: &Scope, value: &HistoricalAttentionReport) -> Resu
         "schema_version":1,"scope":scope,"completeness":"partial","search_filter":"open_authored",
         "remote_mutation":false,"absence_proven":false,"rows":source_rows
     });
-    let expected = historical_attention(scope, source.to_string().as_bytes()).map_err(|_| StoreError::Invalid)?;
+    let expected = historical_attention(scope, source.to_string().as_bytes())
+        .map_err(|_| StoreError::Invalid)?;
     if &expected != value {
         return Err(StoreError::Invalid);
     }
@@ -70,27 +72,32 @@ fn validate_projection(scope: &Scope, value: &HistoricalAttentionReport) -> Resu
 
 impl AttentionStore {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let mut conn = crate::db_guard::open(path,true,true).map_err(|_| StoreError::Database)?;
+        let mut conn = crate::db_guard::open(path, true, true).map_err(|_| StoreError::Database)?;
         conn.busy_timeout(Duration::from_secs(3))?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 = tx.query_row("PRAGMA user_version",[],|row| row.get(0))?;
-        let app: i64 = tx.query_row("PRAGMA application_id",[],|row| row.get(0))?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
         if version == 0 && app == 0 && crate::db_guard::schema_objects(&tx)?.is_empty() {
             tx.execute_batch(SCHEMA)?;
         }
         validate(&tx)?;
         tx.commit()?;
-        Ok(Self {conn})
+        Ok(Self { conn })
     }
 
     pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
-        let conn = crate::db_guard::open(path,false,false).map_err(|_| StoreError::Database)?;
+        let conn = crate::db_guard::open(path, false, false).map_err(|_| StoreError::Database)?;
         conn.busy_timeout(Duration::from_secs(3))?;
         validate(&conn)?;
-        Ok(Self {conn})
+        Ok(Self { conn })
     }
 
-    pub fn record(&mut self, scope: &Scope, revision: u32, bytes: &[u8]) -> Result<HistoricalAttentionReport, StoreError> {
+    pub fn record(
+        &mut self,
+        scope: &Scope,
+        revision: u32,
+        bytes: &[u8],
+    ) -> Result<HistoricalAttentionReport, StoreError> {
         if scope.actor.host() != "github.com" || scope.selection == 0 || revision == 0 {
             return Err(StoreError::Invalid);
         }
@@ -98,18 +105,24 @@ impl AttentionStore {
         let payload = value.to_string();
         let actor = scope.actor.provider_id().to_string();
         let selection = scope.selection.to_string();
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior: Option<(u32,String)> = tx.query_row(
             "SELECT revision,payload FROM attention_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
             params![scope.actor.host(),actor,selection], |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
         match prior {
             Some((old_revision, old)) if old_revision == revision && old == payload => {}
-            Some((old_revision, _)) if old_revision.checked_add(1) != Some(revision) => return Err(StoreError::Conflict),
+            Some((old_revision, _)) if old_revision.checked_add(1) != Some(revision) => {
+                return Err(StoreError::Conflict)
+            }
             None if revision != 1 => return Err(StoreError::Conflict),
             _ => {
-                tx.execute("INSERT INTO attention_revision VALUES (?1,?2,?3,?4,?5)",
-                    params![scope.actor.host(),actor,selection,revision,payload])?;
+                tx.execute(
+                    "INSERT INTO attention_revision VALUES (?1,?2,?3,?4,?5)",
+                    params![scope.actor.host(), actor, selection, revision, payload],
+                )?;
             }
         }
         tx.commit()?;
@@ -125,9 +138,11 @@ impl AttentionStore {
             params![scope.actor.host(),scope.actor.provider_id().to_string(),scope.selection.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
-        let Some((revision,payload)) = prior else {return Ok(None)};
+        let Some((revision, payload)) = prior else {
+            return Ok(None);
+        };
         let payload = payload.ok_or(StoreError::Invalid)?;
-        if revision == 0 || payload.len() > 1024*1024 {
+        if revision == 0 || payload.len() > 1024 * 1024 {
             return Err(StoreError::Invalid);
         }
         let value = serde_json::from_str(&payload).map_err(|_| StoreError::Invalid)?;
@@ -153,19 +168,30 @@ mod tests {
         assert!(AttentionStore::open_read_only(&path).is_err());
         assert!(!path.exists());
         let mut db = AttentionStore::open(&path).unwrap();
-        let first = db.record(&scope,1,source.to_string().as_bytes()).unwrap();
-        assert_eq!(db.record(&scope,1,source.to_string().as_bytes()).unwrap(),first);
+        let first = db.record(&scope, 1, source.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            db.record(&scope, 1, source.to_string().as_bytes()).unwrap(),
+            first
+        );
         assert!(!first.to_string().contains("not persisted"));
-        assert_eq!(db.latest(&other).unwrap(),None);
-        assert_eq!(db.record(&scope,3,source.to_string().as_bytes()),Err(StoreError::Conflict));
+        assert_eq!(db.latest(&other).unwrap(), None);
+        assert_eq!(
+            db.record(&scope, 3, source.to_string().as_bytes()),
+            Err(StoreError::Conflict)
+        );
         source["scope"]["selection"] = other.selection.into();
-        assert_eq!(db.record(&scope,2,source.to_string().as_bytes()),Err(StoreError::Invalid));
+        assert_eq!(
+            db.record(&scope, 2, source.to_string().as_bytes()),
+            Err(StoreError::Invalid)
+        );
         drop(db);
         let db = AttentionStore::open_read_only(&path).unwrap();
-        assert_eq!(db.latest(&scope).unwrap(),Some(first));
+        assert_eq!(db.latest(&scope).unwrap(), Some(first));
         drop(db);
         let db = AttentionStore::open(&path).unwrap();
-        db.conn.execute("UPDATE attention_revision SET payload='{}'",[]).unwrap();
-        assert_eq!(db.latest(&scope),Err(StoreError::Invalid));
+        db.conn
+            .execute("UPDATE attention_revision SET payload='{}'", [])
+            .unwrap();
+        assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
     }
 }
