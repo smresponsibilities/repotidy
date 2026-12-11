@@ -80,23 +80,46 @@ impl Supplemental {
                     .and_then(|store| store.latest(scope))
                     .map_err(invalid)?
             }
-            Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "absolute path required")),
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "absolute path required",
+                ))
+            }
             None => None,
         };
         let releases = match releases {
             Some(path) if path.is_absolute() => Some(
                 crate::obligations::ReleaseStore::open_read_only(path)
                     .and_then(|store| store.queue(scope, now))
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid selected release evidence"))?,
+                    .map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid selected release evidence",
+                        )
+                    })?,
             ),
-            Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "absolute path required")),
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "absolute path required",
+                ))
+            }
             None => None,
         };
-        Ok(Self { scope: Some(scope.clone()), attention, releases })
+        Ok(Self {
+            scope: Some(scope.clone()),
+            attention,
+            releases,
+        })
     }
 
     fn report(&self, snapshot: &Snapshot, name: &str) -> Option<Value> {
-        if self.scope.as_ref().is_some_and(|scope| scope != &snapshot.scope) {
+        if self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope != &snapshot.scope)
+        {
             return None;
         }
         let value = match name {
@@ -104,11 +127,13 @@ impl Supplemental {
             "release_queue" => &self.releases,
             _ => return None,
         };
-        Some(value.clone().unwrap_or_else(|| json!({
-            "schema_version":1,"scope":snapshot.scope,"completeness":"unknown",
-            "reason":"no selected historical evidence","live_authority":false,
-            "remote_mutation":false,"submission_authorized":false,"merge_authorized":false
-        })))
+        Some(value.clone().unwrap_or_else(|| {
+            json!({
+                "schema_version":1,"scope":snapshot.scope,"completeness":"unknown",
+                "reason":"no selected historical evidence","live_authority":false,
+                "remote_mutation":false,"submission_authorized":false,"merge_authorized":false
+            })
+        }))
     }
 }
 
@@ -256,8 +281,15 @@ pub fn serve_with_evidence(
     previous: Option<&Snapshot>,
     supplemental: &Supplemental,
 ) -> io::Result<()> {
-    if supplemental.scope.as_ref().is_some_and(|scope| scope != &snapshot.scope) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid evidence scope"));
+    if supplemental
+        .scope
+        .as_ref()
+        .is_some_and(|scope| scope != &snapshot.scope)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid evidence scope",
+        ));
     }
     if previous.is_some_and(|old| snapshot.changes_since(old).is_err()) {
         return Err(io::Error::new(
@@ -315,9 +347,7 @@ pub fn serve_with_evidence(
                             }
                         }
                         Some("ping") => response(id, json!({})),
-                        Some("tools/list") if ready => {
-                            response(id, json!({"tools":tools()}))
-                        }
+                        Some("tools/list") if ready => response(id, json!({"tools":tools()})),
                         Some("tools/call") if ready => {
                             let params = &message["params"];
                             let result = params
@@ -327,7 +357,9 @@ pub fn serve_with_evidence(
                                         .keys()
                                         .all(|key| matches!(key.as_str(), "name" | "arguments"))
                                 })
-                                .and_then(|_| tool_result(snapshot, previous, supplemental, params));
+                                .and_then(|_| {
+                                    tool_result(snapshot, previous, supplemental, params)
+                                });
                             match result {
                                 Some(value) => response(
                                     id,
@@ -440,8 +472,12 @@ mod tests {
             assert_eq!(result["completeness"], "unknown");
             assert_eq!(result["live_authority"], false);
             assert!(tool_result(
-                &snapshot, None, &empty, &json!({"name":name,"arguments":{"path":"forbidden"}})
-            ).is_none());
+                &snapshot,
+                None,
+                &empty,
+                &json!({"name":name,"arguments":{"path":"forbidden"}})
+            )
+            .is_none());
         }
         let mut other = snapshot.scope.clone();
         other.selection += 1;
