@@ -269,9 +269,7 @@ mod native {
         pub fn remove_recovery_key(&self, id: &[u8; 32]) -> Result<(), CredentialError> {
             let entry = self.recovery_entry(id)?;
             let _writer = native_writer_lock()?;
-            entry
-                .delete_credential()
-                .map_err(map_error)
+            entry.delete_credential().map_err(map_error)
         }
 
         fn entry(&self, slot: &CredentialSlot) -> Result<Entry, CredentialError> {
