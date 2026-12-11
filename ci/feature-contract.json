@@ -130,6 +130,7 @@
       "github::tests::scoop_pinned_blob_rejects_mismatched_bytes",
       "winget::tests::scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering",
       "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references",
+      "winget::tests::brew_multi_requires_all_platforms_and_distinct_verified_bytes",
       "winget::tests::winget_preview_binds_three_files_and_refuses_duplicate_aliases",
       "winget::tests::verified_preview_binding_rejects_release_and_asset_drift",
       "winget::tests::destination_review_refuses_stale_definition_and_flags_overlap",

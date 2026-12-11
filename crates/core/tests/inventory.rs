@@ -244,7 +244,11 @@ fn checkpoint_replays_prefix_and_continues_without_repeating_requests() {
 
 #[test]
 fn checkpoint_never_resumes_provider_failure_or_invalid_cursor() {
-    for failure in [Failure::RateLimited, Failure::PageBudget, Failure::Forbidden] {
+    for failure in [
+        Failure::RateLimited,
+        Failure::PageBudget,
+        Failure::Forbidden,
+    ] {
         let mut provider = mock(vec![
             page(1..2, Continuation::Next("next".into())),
             Err(failure),

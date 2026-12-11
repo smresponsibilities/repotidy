@@ -738,6 +738,191 @@ pub fn brew_update_preview(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PlatformAsset {
+    target: String,
+    asset_name: String,
+    artifact: crate::backup::ArtifactDigest,
+    path: std::path::PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrewMulti {
+    schema_version: u32,
+    product: crate::inventory::RepoId,
+    repository: String,
+    identity: String,
+    version: String,
+    existing_sha256: String,
+    existing_definition: String,
+    platforms: Vec<PlatformAsset>,
+}
+
+fn platform_blocks(target: &str) -> Option<(&'static str, &'static str)> {
+    match target {
+        "aarch64-apple-darwin" => Some(("on_macos", "on_arm")),
+        "x86_64-apple-darwin" => Some(("on_macos", "on_intel")),
+        "aarch64-unknown-linux-gnu" => Some(("on_linux", "on_arm")),
+        "x86_64-unknown-linux-gnu" => Some(("on_linux", "on_intel")),
+        _ => None,
+    }
+}
+
+/// Inert preview of explicit nested six-line OS/architecture blocks only.
+/// Every platform must be independently bound to a local artifact digest.
+pub fn brew_multi_preview(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 512 * 1024 {
+        return Err(Failure::Oversized);
+    }
+    let input: BrewMulti = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let definition = &input.existing_definition;
+    if input.schema_version != 1
+        || input.product.host() != "github.com"
+        || !crate::inventory::valid_path(&input.repository)
+        || input.identity.is_empty()
+        || input.identity.len() > 128
+        || !input.identity.as_bytes()[0].is_ascii_uppercase()
+        || !input.identity.bytes().all(|b| b.is_ascii_alphanumeric())
+        || !(2..=4).contains(&input.platforms.len())
+        || definition.len() > 256 * 1024
+        || definition.contains('\r')
+        || !definition.ends_with('\n')
+    {
+        return Err(Failure::Malformed);
+    }
+    if sha256_hex(definition.as_bytes()) != input.existing_sha256 {
+        return Err(Failure::EvidenceChanged);
+    }
+    let lines: Vec<_> = definition.lines().collect();
+    let header = format!("class {} < Formula", input.identity);
+    if lines.first().copied() != Some(header.as_str()) || lines.last() != Some(&"end") {
+        return Err(Failure::Malformed);
+    }
+    let versions: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with("version "))
+        .collect();
+    let [(version_line, version_text)] = versions.as_slice() else {
+        return Err(Failure::Malformed);
+    };
+    let previous = quoted_line(version_text, "  version \"").ok_or(Failure::Malformed)?;
+    let old = stable_version(previous).ok_or(Failure::Malformed)?;
+    let new = stable_version(&input.version).ok_or(Failure::Malformed)?;
+    let mut patches = std::collections::BTreeMap::new();
+    let mut targets = std::collections::BTreeSet::new();
+    let mut names = std::collections::BTreeSet::new();
+    let mut paths = std::collections::BTreeSet::new();
+    let mut digests = std::collections::BTreeSet::new();
+    let mut platform_rows = Vec::new();
+    let mut equal_hashes = true;
+    for asset in &input.platforms {
+        let (os, arch) = platform_blocks(&asset.target).ok_or(Failure::Malformed)?;
+        if !targets.insert(&asset.target)
+            || !names.insert(&asset.asset_name)
+            || !paths.insert(&asset.path)
+            || !digests.insert(&asset.artifact.sha256)
+            || !asset.path.is_absolute()
+            || asset.asset_name.len() > 128
+            || !asset.asset_name.ends_with(&format!("-{}.tar.gz", asset.target))
+            || asset.asset_name.starts_with('.')
+            || asset.asset_name.contains("..")
+            || !asset.asset_name.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+            })
+        {
+            return Err(Failure::Malformed);
+        }
+        let release_url = |version: &str| {
+            format!(
+                "https://github.com/{}/releases/download/v{}/{}",
+                input.repository, version, asset.asset_name
+            )
+        };
+        let os_line = format!("  {os} do");
+        let arch_line = format!("    {arch} do");
+        let url_line = format!("      url \"{}\"", release_url(previous));
+        let hits: Vec<_> = lines
+            .windows(6)
+            .enumerate()
+            .filter(|(_, block)| {
+                block[0] == os_line
+                    && block[1] == arch_line
+                    && block[2] == url_line
+                    && block[4] == "    end"
+                    && block[5] == "  end"
+            })
+            .collect();
+        let [(index, block)] = hits.as_slice() else {
+            return Err(Failure::EvidenceChanged);
+        };
+        let hash = quoted_line(block[3], "      sha256 \"").ok_or(Failure::Malformed)?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Failure::Malformed);
+        }
+        crate::backup::verify_artifact(&asset.path, &asset.artifact, 1024 * 1024 * 1024)
+            .map_err(|_| Failure::EvidenceChanged)?;
+        equal_hashes &= hash.eq_ignore_ascii_case(&asset.artifact.sha256);
+        patches.insert(
+            index + 2,
+            format!("      url \"{}\"", release_url(&input.version)),
+        );
+        patches.insert(
+            index + 3,
+            format!("      sha256 \"{}\"", asset.artifact.sha256),
+        );
+        platform_rows.push(serde_json::json!({
+            "target":asset.target,"asset_name":asset.asset_name,"artifact":asset.artifact
+        }));
+    }
+    // Refuse any URL/hash outside the mapped blocks, including resources.
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if (trimmed.starts_with("url ") || trimmed.starts_with("sha256 "))
+            && !patches.contains_key(&index)
+        {
+            return Err(Failure::Malformed);
+        }
+    }
+    let state = if new < old {
+        "downgrade_refused"
+    } else if new == old && equal_hashes {
+        "unchanged"
+    } else if new == old {
+        "same_version_checksum_conflict"
+    } else {
+        "manual_candidate_review"
+    };
+    patches.insert(*version_line, format!("  version \"{}\"", input.version));
+    let mut candidate = String::new();
+    let mut other_version_references = 0;
+    if state == "manual_candidate_review" {
+        for (index, line) in lines.iter().enumerate() {
+            if let Some(replacement) = patches.get(&index) {
+                candidate.push_str(replacement);
+            } else {
+                other_version_references += usize::from(line.contains(previous));
+                candidate.push_str(line);
+            }
+            candidate.push('\n');
+        }
+    }
+    Ok(serde_json::json!({
+        "schema_version":1,"completeness":"partial","state":state,
+        "product":input.product,"repository":input.repository,"identity":input.identity,
+        "previous_version":previous,"version":input.version,
+        "existing_sha256":input.existing_sha256,"platforms":platform_rows,
+        "local_artifact_bytes_verified":true,
+        "candidate":(state=="manual_candidate_review").then_some(candidate),
+        "other_old_version_references":other_version_references,
+        "release_source_authenticated":false,"archive_layout_verified":false,
+        "ruby_executed":false,"destination_revalidated":false,
+        "installation_verified":false,"submission_authorized":false,"remote_mutation":false
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PortableInstaller {
     executable: String,
     alias: String,
@@ -1546,6 +1731,44 @@ mod tests {
         );
         input["existing_sha256"] = "b".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
+    }
+
+    #[test]
+    fn brew_multi_requires_all_platforms_and_distinct_verified_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let arm = root.path().join("arm.tar.gz");
+        let linux = root.path().join("linux.tar.gz");
+        std::fs::write(&arm, b"arm fixture").unwrap();
+        std::fs::write(&linux, b"linux fixture").unwrap();
+        let old_hash = "a".repeat(64);
+        let definition = format!(
+            "class Fixture < Formula\n  version \"1.0.0\"\n  on_macos do\n    on_arm do\n      url \"https://github.com/fixture/repo/releases/download/v1.0.0/repo-aarch64-apple-darwin.tar.gz\"\n      sha256 \"{old_hash}\"\n    end\n  end\n  on_linux do\n    on_intel do\n      url \"https://github.com/fixture/repo/releases/download/v1.0.0/repo-x86_64-unknown-linux-gnu.tar.gz\"\n      sha256 \"{old_hash}\"\n    end\n  end\nend\n"
+        );
+        let mut input = serde_json::json!({
+            "schema_version":1,"product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/repo","identity":"Fixture","version":"1.1.0",
+            "existing_sha256":sha256_hex(definition.as_bytes()),"existing_definition":definition,
+            "platforms":[
+                {"target":"aarch64-apple-darwin","asset_name":"repo-aarch64-apple-darwin.tar.gz",
+                 "path":arm,"artifact":{"bytes":11,"sha256":sha256_hex(b"arm fixture")}},
+                {"target":"x86_64-unknown-linux-gnu","asset_name":"repo-x86_64-unknown-linux-gnu.tar.gz",
+                 "path":linux,"artifact":{"bytes":13,"sha256":sha256_hex(b"linux fixture")}}
+            ]
+        });
+        let result = brew_multi_preview(input.to_string().as_bytes()).unwrap();
+        assert_eq!(result["state"], "manual_candidate_review");
+        assert_eq!(result["platforms"].as_array().unwrap().len(), 2);
+        assert_eq!(result["submission_authorized"], false);
+        assert_eq!(result["release_source_authenticated"], false);
+        let candidate = result["candidate"].as_str().unwrap();
+        assert_eq!(candidate.matches("/v1.1.0/").count(), 2);
+        assert!(candidate.contains(&sha256_hex(b"arm fixture")));
+        assert!(candidate.contains(&sha256_hex(b"linux fixture")));
+        input["platforms"][1]["artifact"]["sha256"] = "b".repeat(64).into();
+        assert!(brew_multi_preview(input.to_string().as_bytes()).is_err());
+        input["platforms"][1]["artifact"]["sha256"] = sha256_hex(b"linux fixture").into();
+        input["platforms"].as_array_mut().unwrap().pop();
+        assert!(brew_multi_preview(input.to_string().as_bytes()).is_err());
     }
 
     #[test]

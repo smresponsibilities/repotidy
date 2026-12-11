@@ -170,6 +170,7 @@ def installed_cli(binary, name, out):
         run("checkpoint_blocked",checkpoint_args+["--page-budget","1"],3,secret)
         run("resume_blocked",checkpoint_args+["--resume","1"],3,secret)
         assert not checkpoint_db.exists()
+        run("brew_multi_invalid",["package-preview","brew-multi","--stdin","--json"],4,"{}")
         blocked = [
             ("transfer_preflight",["transfer-preflight","fixture/source","42","target","source","--token-stdin","--json"]),
             ("winget_plan",["package-plan","winget","7","9",root/"fixture.zip",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),
