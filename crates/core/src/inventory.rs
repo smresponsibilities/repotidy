@@ -159,69 +159,135 @@ pub fn valid_path(path: &str) -> bool {
     matches!((parts.next(), parts.next(), parts.next()), (Some(a), Some(b), None) if valid(a) && valid(b))
 }
 
+/// An inventory traversal owns its provider borrow and cursor history. Only a
+/// locally requested page boundary can be resumed, never a provider failure.
+pub struct ScanSession<'a, P: ReadPages> {
+    provider: &'a mut P,
+    inventory: Inventory,
+    seen: BTreeSet<String>,
+    cursor: Option<String>,
+    paused: bool,
+    terminal: bool,
+}
+
+impl<'a, P: ReadPages> ScanSession<'a, P> {
+    pub fn new(provider: &'a mut P, scope: Scope) -> Self {
+        Self {
+            provider,
+            inventory: Inventory {
+                scope,
+                repositories: BTreeMap::new(),
+                pages: 0,
+                failure: Some(Failure::PageBudget),
+            },
+            seen: BTreeSet::new(),
+            cursor: None,
+            paused: true,
+            terminal: false,
+        }
+    }
+
+    pub fn advance(&mut self, page_budget: usize) -> &Inventory {
+        if self.terminal {
+            return &self.inventory;
+        }
+        self.paused = false;
+        self.inventory.failure = None;
+        for _ in 0..page_budget {
+            if self.inventory.pages >= 10000 {
+                self.stop(Some(Failure::PageBudget));
+                return &self.inventory;
+            }
+            let page = match self
+                .provider
+                .page(&self.inventory.scope, self.cursor.as_deref())
+            {
+                Ok(page) => page,
+                Err(failure) => {
+                    self.stop(Some(failure));
+                    return &self.inventory;
+                }
+            };
+            self.inventory.pages += 1;
+            for repo in page.repositories {
+                let failure = if repo.id.host != self.inventory.scope.actor.host {
+                    Some(Failure::WrongHost)
+                } else if !valid_path(&repo.path) {
+                    Some(Failure::InvalidPath)
+                } else if self.inventory.repositories.contains_key(&repo.id) {
+                    Some(Failure::DuplicateIdentity)
+                } else {
+                    None
+                };
+                if let Some(failure) = failure {
+                    self.stop(Some(failure));
+                    return &self.inventory;
+                }
+                self.inventory.repositories.insert(repo.id.clone(), repo);
+            }
+            match page.continuation {
+                Continuation::End => {
+                    self.stop(None);
+                    return &self.inventory;
+                }
+                Continuation::Invalid(failure) => self.stop(Some(failure)),
+                Continuation::Missing => self.stop(Some(Failure::MissingCursor)),
+                Continuation::Next(next) => {
+                    if next.is_empty() || next.len() > 2048 {
+                        self.stop(Some(Failure::MissingCursor));
+                    } else if !self.seen.insert(next.clone()) {
+                        self.stop(Some(Failure::RepeatedCursor));
+                    } else {
+                        self.cursor = Some(next);
+                    }
+                }
+            }
+            if self.terminal {
+                return &self.inventory;
+            }
+        }
+        self.inventory.failure = Some(Failure::PageBudget);
+        self.paused = true;
+        &self.inventory
+    }
+
+    fn stop(&mut self, failure: Option<Failure>) {
+        self.inventory.failure = failure;
+        self.terminal = true;
+        self.paused = false;
+    }
+
+    /// Compare saved observations with a freshly replayed prefix. A match
+    /// permits continuing this traversal, not trusting saved cursor/authority.
+    pub fn prefix_matches(&self, scope: &Scope, pages: usize, rows: &[Repository]) -> bool {
+        let unique = rows.iter().map(|r| &r.id).collect::<BTreeSet<_>>().len();
+        let same = rows
+            .iter()
+            .all(|r| self.inventory.repositories.get(&r.id) == Some(r));
+        self.paused
+            && pages > 0
+            && &self.inventory.scope == scope
+            && self.inventory.pages == pages
+            && rows.len() == self.inventory.repositories.len()
+            && unique == rows.len()
+            && same
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn finish(self) -> Inventory {
+        self.inventory
+    }
+}
+
 /// A bounded scan; an interrupted or ambiguous page never establishes absence.
 /// Previously accepted rows survive failures. No mutation or authentication API.
 pub fn scan(provider: &mut impl ReadPages, scope: Scope, page_budget: usize) -> Inventory {
-    let mut inventory = Inventory {
-        scope,
-        repositories: BTreeMap::new(),
-        pages: 0,
-        failure: None,
-    };
-    let mut seen = BTreeSet::new();
-    let mut cursor: Option<String> = None;
-    loop {
-        if inventory.pages >= page_budget {
-            inventory.failure = Some(Failure::PageBudget);
-            break;
-        }
-        let page = match provider.page(&inventory.scope, cursor.as_deref()) {
-            Ok(page) => page,
-            Err(failure) => {
-                inventory.failure = Some(failure);
-                break;
-            }
-        };
-        inventory.pages += 1;
-        for repo in page.repositories {
-            if repo.id.host != inventory.scope.actor.host {
-                inventory.failure = Some(Failure::WrongHost);
-                return inventory;
-            }
-            if !valid_path(&repo.path) {
-                inventory.failure = Some(Failure::InvalidPath);
-                return inventory;
-            }
-            if inventory.repositories.contains_key(&repo.id) {
-                inventory.failure = Some(Failure::DuplicateIdentity);
-                return inventory;
-            }
-            inventory.repositories.insert(repo.id.clone(), repo);
-        }
-        match page.continuation {
-            Continuation::End => break,
-            Continuation::Invalid(failure) => {
-                inventory.failure = Some(failure);
-                break;
-            }
-            Continuation::Missing => {
-                inventory.failure = Some(Failure::MissingCursor);
-                break;
-            }
-            Continuation::Next(next) => {
-                if next.is_empty() || next.len() > 2048 {
-                    inventory.failure = Some(Failure::MissingCursor);
-                    break;
-                }
-                if !seen.insert(next.clone()) {
-                    inventory.failure = Some(Failure::RepeatedCursor);
-                    break;
-                }
-                cursor = Some(next);
-            }
-        }
-    }
-    inventory
+    let mut session = ScanSession::new(provider, scope);
+    session.advance(page_budget);
+    session.finish()
 }
 
 fn observed_at() -> u64 {

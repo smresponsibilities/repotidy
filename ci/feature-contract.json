@@ -62,7 +62,9 @@
     ],
     "inventory": [
       "inventory_sizes_and_exact_cursor_trace",
-      "scope_switch_and_wrong_host_do_not_mix_observations"
+      "scope_switch_and_wrong_host_do_not_mix_observations",
+      "checkpoint_replays_prefix_and_continues_without_repeating_requests",
+      "checkpoint_never_resumes_provider_failure_or_invalid_cursor"
     ],
     "ledger": [
       "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",

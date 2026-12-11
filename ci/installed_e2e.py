@@ -162,6 +162,14 @@ def installed_cli(binary, name, out):
         view_file.write_text(json.dumps(view), encoding="utf-8")
         run("attention_view_invalid",view_args,4,secret)
         run("attention_view_relative",["attention","10","--view","relative.json","--token-stdin","--json"],4,secret)
+        checkpoint_db = root / "never-checkpoint.db"
+        checkpoint_args = ["scan","--token-stdin","--json","--snapshot-db",checkpoint_db]
+        run("checkpoint_invalid_budget",checkpoint_args+["--page-budget","0"],4,secret)
+        run("checkpoint_invalid_resume",checkpoint_args+["--resume","101"],4,secret)
+        run("checkpoint_relative_path",["scan","--token-stdin","--json","--snapshot-db","relative.db","--resume","1"],4,secret)
+        run("checkpoint_blocked",checkpoint_args+["--page-budget","1"],3,secret)
+        run("resume_blocked",checkpoint_args+["--resume","1"],3,secret)
+        assert not checkpoint_db.exists()
         blocked = [
             ("transfer_preflight",["transfer-preflight","fixture/source","42","target","source","--token-stdin","--json"]),
             ("winget_plan",["package-plan","winget","7","9",root/"fixture.zip",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),
