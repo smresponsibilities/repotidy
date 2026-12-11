@@ -243,9 +243,9 @@ fn tool_result(
                 })),
             }
         }
-        Some(name @ ("attention_history" | "release_queue" | "backup_journal" | "knowledge_index"))
-            if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
-        {
+        Some(
+            name @ ("attention_history" | "release_queue" | "backup_journal" | "knowledge_index"),
+        ) if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) => {
             supplemental.report(snapshot, name)
         }
         _ => None,
@@ -617,8 +617,13 @@ mod tests {
             .with_knowledge(&path)
             .unwrap();
         ledger.observe_upstream(&upstream, "fixture/new").unwrap();
-        let report =
-            tool_result(&snapshot, None, &selected, &json!({"name":"knowledge_index"})).unwrap();
+        let report = tool_result(
+            &snapshot,
+            None,
+            &selected,
+            &json!({"name":"knowledge_index"}),
+        )
+        .unwrap();
         assert_eq!(report["ledger"], expected);
         assert_eq!(report["ledger_scope_authenticated"], false);
         assert_eq!(report["live_authority"], false);
