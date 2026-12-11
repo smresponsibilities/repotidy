@@ -394,7 +394,7 @@ impl Drop for Restore {
 
 /// The real terminal is entered only by explicit CLI selection, never by MCP.
 pub fn run(dashboard: Dashboard) -> io::Result<()> {
-    run_inner(dashboard, None)
+    run_inner(dashboard, None, false)
 }
 
 type RefreshCallback =
@@ -434,13 +434,69 @@ pub fn run_live(
         + Sync
         + 'static,
 ) -> io::Result<()> {
-    run_inner(dashboard, Some(Arc::new(callback)))
+    run_inner(dashboard, Some(Arc::new(callback)), false)
 }
 
-fn run_inner(mut dashboard: Dashboard, callback: Option<Arc<RefreshCallback>>) -> io::Result<()> {
+/// A separate explicit opt-in permits a bounded refresh on a genuine focus
+/// regain. Never refresh on initial focus, periodic ticks, or repeated events.
+pub fn run_live_on_focus(
+    dashboard: Dashboard,
+    callback: impl Fn(&AtomicBool) -> Result<Snapshot, crate::inventory::Failure>
+        + Send
+        + Sync
+        + 'static,
+) -> io::Result<()> {
+    run_inner(dashboard, Some(Arc::new(callback)), true)
+}
+
+#[derive(Default)]
+struct FocusRefresh {
+    lost_focus: bool,
+    automatic_attempts: u8,
+    last_start: Option<std::time::Instant>,
+}
+
+impl FocusRefresh {
+    fn observe(&mut self, event: &Event, idle: bool, now: std::time::Instant) -> bool {
+        match event {
+            Event::FocusLost => {
+                self.lost_focus = true;
+                false
+            }
+            Event::FocusGained => {
+                let regained = std::mem::take(&mut self.lost_focus);
+                if regained
+                    && idle
+                    && self.automatic_attempts < 6
+                    && self.last_start.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= std::time::Duration::from_secs(60)
+                    })
+                {
+                    self.automatic_attempts += 1;
+                    self.last_start = Some(now);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+fn run_inner(
+    mut dashboard: Dashboard,
+    callback: Option<Arc<RefreshCallback>>,
+    refresh_on_focus: bool,
+) -> io::Result<()> {
     let mut job: Option<RefreshJob> = None;
+    let mut focus_refresh = FocusRefresh::default();
     if callback.is_some() {
-        dashboard.refresh_status = Some("r refresh | c cancel | Tab view | / search | q quit");
+        dashboard.refresh_status = Some(if refresh_on_focus {
+            "Focus refresh on | r refresh | c cancel | q quit"
+        } else {
+            "r refresh | c cancel | Tab view | / search | q quit"
+        });
     }
     terminal::enable_raw_mode()?;
     let _restore = Restore;
@@ -476,6 +532,15 @@ fn run_inner(mut dashboard: Dashboard, callback: Option<Arc<RefreshCallback>>) -
             }
             if event::poll(std::time::Duration::from_millis(250))? {
                 let event = event::read()?;
+                let now = std::time::Instant::now();
+                if refresh_on_focus
+                    && focus_refresh.observe(&event, job.is_none() && !dashboard.searching, now)
+                {
+                    if let Some(callback) = &callback {
+                        job = Some(RefreshJob::start(Arc::clone(callback)));
+                        dashboard.refresh_status = Some("Focus refresh | c cancel | q quit");
+                    }
+                }
                 if let (Some(callback), Event::Key(key)) = (&callback, &event) {
                     if !dashboard.searching
                         && dashboard.focused
@@ -485,6 +550,7 @@ fn run_inner(mut dashboard: Dashboard, callback: Option<Arc<RefreshCallback>>) -
                         match key.code {
                             KeyCode::Char('r') if job.is_none() => {
                                 job = Some(RefreshJob::start(Arc::clone(callback)));
+                                focus_refresh.last_start = Some(now);
                                 dashboard.refresh_status = Some("Refreshing | c cancel | q quit");
                             }
                             KeyCode::Char('c') => {
@@ -515,6 +581,34 @@ fn run_inner(mut dashboard: Dashboard, callback: Option<Arc<RefreshCallback>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_refresh_requires_regain_cooldown_idle_and_has_session_cap() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut gate = FocusRefresh::default();
+        assert!(!gate.observe(&Event::FocusGained, true, start));
+        assert!(!gate.observe(&Event::FocusLost, true, start));
+        assert!(!gate.observe(&Event::FocusGained, false, start));
+        assert!(!gate.observe(&Event::FocusLost, true, start));
+        assert!(gate.observe(&Event::FocusGained, true, start));
+        assert!(!gate.observe(&Event::FocusGained, true, start));
+        assert!(!gate.observe(&Event::FocusLost, true, start));
+        assert!(!gate.observe(
+            &Event::FocusGained,
+            true,
+            start + Duration::from_secs(59)
+        ));
+        for attempt in 1..6 {
+            let at = start + Duration::from_secs(attempt * 60);
+            assert!(!gate.observe(&Event::FocusLost, true, at));
+            assert!(gate.observe(&Event::FocusGained, true, at));
+        }
+        let end = start + Duration::from_secs(600);
+        assert!(!gate.observe(&Event::FocusLost, true, end));
+        assert!(!gate.observe(&Event::FocusGained, true, end));
+        assert_eq!(gate.automatic_attempts, 6);
+    }
 
     #[test]
     fn refresh_rejects_old_wrong_scope_and_partial_observations() {
