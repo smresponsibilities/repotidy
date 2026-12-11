@@ -2295,6 +2295,9 @@ mod tests {
         let m = mock(vec![
             actor(),
             identity.clone(),
+            releases.clone(),
+            assets.clone(),
+            issues.clone(),
             releases,
             assets,
             issues,
@@ -2309,9 +2312,67 @@ mod tests {
         assert!(!result.complete_backup);
         assert!(result.omitted.contains(&"release asset bytes"));
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(), 6);
+        assert_eq!(trace.len(), 9);
         assert!(trace.iter().all(|line| line.starts_with("GET ")));
         assert!(trace[3].starts_with("GET /repos/fixture/repo/releases/7/assets?"));
+        assert_eq!(&trace[2..5], &trace[5..8]);
+    }
+
+    #[test]
+    fn changed_forge_metadata_refuses_capture_before_key_persistence() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let release = deep_json(serde_json::json!([{
+            "id":7,"tag_name":"v1","name":"Fixture","body":"original",
+            "draft":false,"prerelease":false,"assets":[]
+        }]));
+        let asset = deep_json(serde_json::json!([{
+            "id":9,"name":"fixture.zip","size":12,"digest":null,"state":"uploaded"
+        }]));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","body":"original","state":"open"
+        }]));
+        for changed in 0..3 {
+            let mut repeat = [release.clone(), asset.clone(), issue.clone()];
+            let mut value: serde_json::Value = serde_json::from_str(&repeat[changed].2).unwrap();
+            match changed {
+                0 => value[0]["body"] = "edited".into(),
+                1 => value[0]["size"] = 13.into(),
+                _ => value[0]["state"] = "closed".into(),
+            }
+            repeat[changed].2 = value.to_string();
+            let m = mock(vec![
+                actor(),
+                identity.clone(),
+                release.clone(),
+                asset.clone(),
+                issue.clone(),
+                repeat[0].clone(),
+                repeat[1].clone(),
+                repeat[2].clone(),
+            ]);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let dest = root.path().join("capture");
+            assert_eq!(
+                crate::backup_transaction::capture_forge_report(
+                    [37; 32],
+                    (&dest, root.path(), root.path()),
+                    (&provider, &repo, "fixture/repo"),
+                    |_, _| panic!("changed metadata must not persist keys"),
+                    |_| panic!("changed metadata must not load keys"),
+                ),
+                Err(crate::backup_stream::StreamError::Recovery)
+            );
+            assert!(!dest.exists());
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 8);
+            assert_eq!(&trace[2..5], &trace[5..8]);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
     }
 
     #[test]
@@ -2428,10 +2489,17 @@ mod tests {
             String::new(),
             r#"{"id":42,"full_name":"fixture/repo","has_wiki":true}"#.into(),
         );
-        let m = mock(vec![actor(),identity.clone(),
-            (200,String::new(),"[]".into()),
-            (200,String::new(),r#"[{"id":11,"number":1,"title":"fixture-private-title","body":null,"state":"open"}]"#.into()),
-            identity]);
+        let releases = (200, String::new(), "[]".into());
+        let issues = (200, String::new(), r#"[{"id":11,"number":1,"title":"fixture-private-title","body":null,"state":"open"}]"#.into());
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            releases.clone(),
+            issues.clone(),
+            releases,
+            issues,
+            identity,
+        ]);
         let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
         let repo = RepoId::new("github.com", 42).unwrap();
         let root = tempfile::tempdir().unwrap();
@@ -2468,7 +2536,7 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(), 5);
+        assert_eq!(trace.len(), 7);
         assert!(trace.iter().all(|line| line.starts_with("GET ")));
     }
 

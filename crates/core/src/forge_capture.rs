@@ -17,7 +17,7 @@ pub struct ReleaseAsset {
     pub state: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Release {
     pub id: u64,
     pub tag_name: String,
@@ -28,7 +28,7 @@ pub struct Release {
     pub assets: Vec<ReleaseAsset>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Issue {
     pub id: u64,
     pub number: u64,
@@ -1379,7 +1379,7 @@ impl Github {
     }
 
     /// One bounded page per family, explicit partial failure on truncation.
-    /// Revalidate stable repository identity; not an atomic remote snapshot.
+    /// Repeat selected metadata fields and stable repository identity; not atomic.
     /// Caller explicitly selects the repository and protects returned text.
     pub fn forge_observation(
         &self,
@@ -1394,81 +1394,10 @@ impl Github {
         if before.id != repo.provider_id() || !before.full_name.eq_ignore_ascii_case(path) {
             return Err(Failure::EvidenceChanged);
         }
-        let mut url = self.endpoint(&format!("{prefix}/releases"))?;
-        url.query_pairs_mut().append_pair("per_page", "100");
-        let (mut releases, headers): (Vec<Release>, _) = self.get(url)?;
-        if headers.contains_key(LINK) || releases.len() >= 100 {
-            return Err(Failure::PageBudget);
-        }
-        let label = |value: &str| {
-            !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
-        };
-        let mut seen = BTreeSet::new();
-        let mut assets_seen = BTreeSet::new();
-        // Aggregate serialized metadata is bounded as well as each HTTP body.
-        let mut bytes = serde_json::to_vec(&releases)
-            .map_err(|_| Failure::Malformed)?
-            .len();
-        for release in &mut releases {
-            if release.id == 0 || !seen.insert(release.id) || !label(&release.tag_name) {
-                return Err(Failure::Malformed);
-            }
-            let mut url = self.endpoint(&format!("{prefix}/releases/{}/assets", release.id))?;
-            url.query_pairs_mut().append_pair("per_page", "100");
-            let (assets, headers): (Vec<ReleaseAsset>, _) = self.get(url)?;
-            if headers.contains_key(LINK) || assets.len() >= 100 {
-                return Err(Failure::PageBudget);
-            }
-            for asset in &assets {
-                if asset.id == 0 || !assets_seen.insert(asset.id) || !label(&asset.name) {
-                    return Err(Failure::Malformed);
-                }
-            }
-            bytes = bytes
-                .checked_add(
-                    serde_json::to_vec(&assets)
-                        .map_err(|_| Failure::Malformed)?
-                        .len(),
-                )
-                .ok_or(Failure::Oversized)?;
-            if bytes > 15 * 1024 * 1024 {
-                return Err(Failure::Oversized);
-            }
-            release.assets = assets;
-        }
-        let mut url = self.endpoint(&format!("{prefix}/issues"))?;
-        url.query_pairs_mut()
-            .append_pair("state", "all")
-            .append_pair("per_page", "100");
-        let (issues, headers): (Vec<Issue>, _) = self.get(url)?;
-        if headers.contains_key(LINK) || issues.len() >= 100 {
-            return Err(Failure::PageBudget);
-        }
-        bytes = bytes
-            .checked_add(
-                serde_json::to_vec(&issues)
-                    .map_err(|_| Failure::Malformed)?
-                    .len(),
-            )
-            .ok_or(Failure::Oversized)?;
-        if bytes > 15 * 1024 * 1024 {
-            return Err(Failure::Oversized);
-        }
-        seen.clear();
-        let mut numbers = BTreeSet::new();
-        for issue in &issues {
-            if issue.id == 0
-                || issue.number == 0
-                || !seen.insert(issue.id)
-                || !numbers.insert(issue.number)
-                || !matches!(issue.state.as_str(), "open" | "closed")
-                || issue
-                    .pull_request
-                    .as_ref()
-                    .is_some_and(|value| !value.is_object())
-            {
-                return Err(Failure::Malformed);
-            }
+        let (releases, issues) = self.forge_families(&prefix)?;
+        let (repeated_releases, repeated_issues) = self.forge_families(&prefix)?;
+        if releases != repeated_releases || issues != repeated_issues {
+            return Err(Failure::EvidenceChanged);
         }
         let (after, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
         if before.id != after.id
@@ -1498,6 +1427,92 @@ impl Github {
                 "original forge identities",
             ],
         })
+    }
+
+    // Re-read all selected typed fields, sorted by stable IDs so harmless
+    // provider ordering changes are not confused with changed evidence.
+    // The shared session request/deadline budget remains authoritative.
+    fn forge_families(&self, prefix: &str) -> Result<(Vec<Release>, Vec<Issue>), Failure> {
+        let mut url = self.endpoint(&format!("{prefix}/releases"))?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let (mut releases, headers): (Vec<Release>, _) = self.get(url)?;
+        if headers.contains_key(LINK) || releases.len() >= 100 {
+            return Err(Failure::PageBudget);
+        }
+        let label = |value: &str| {
+            !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
+        };
+        let mut seen = BTreeSet::new();
+        let mut assets_seen = BTreeSet::new();
+        // Aggregate serialized metadata is bounded as well as each HTTP body.
+        let mut bytes = serde_json::to_vec(&releases)
+            .map_err(|_| Failure::Malformed)?
+            .len();
+        for release in &mut releases {
+            if release.id == 0 || !seen.insert(release.id) || !label(&release.tag_name) {
+                return Err(Failure::Malformed);
+            }
+            let mut url = self.endpoint(&format!("{prefix}/releases/{}/assets", release.id))?;
+            url.query_pairs_mut().append_pair("per_page", "100");
+            let (mut assets, headers): (Vec<ReleaseAsset>, _) = self.get(url)?;
+            if headers.contains_key(LINK) || assets.len() >= 100 {
+                return Err(Failure::PageBudget);
+            }
+            for asset in &assets {
+                if asset.id == 0 || !assets_seen.insert(asset.id) || !label(&asset.name) {
+                    return Err(Failure::Malformed);
+                }
+            }
+            bytes = bytes
+                .checked_add(
+                    serde_json::to_vec(&assets)
+                        .map_err(|_| Failure::Malformed)?
+                        .len(),
+                )
+                .ok_or(Failure::Oversized)?;
+            if bytes > 15 * 1024 * 1024 {
+                return Err(Failure::Oversized);
+            }
+            assets.sort_by_key(|asset| asset.id);
+            release.assets = assets;
+        }
+        let mut url = self.endpoint(&format!("{prefix}/issues"))?;
+        url.query_pairs_mut()
+            .append_pair("state", "all")
+            .append_pair("per_page", "100");
+        let (mut issues, headers): (Vec<Issue>, _) = self.get(url)?;
+        if headers.contains_key(LINK) || issues.len() >= 100 {
+            return Err(Failure::PageBudget);
+        }
+        bytes = bytes
+            .checked_add(
+                serde_json::to_vec(&issues)
+                    .map_err(|_| Failure::Malformed)?
+                    .len(),
+            )
+            .ok_or(Failure::Oversized)?;
+        if bytes > 15 * 1024 * 1024 {
+            return Err(Failure::Oversized);
+        }
+        seen.clear();
+        let mut numbers = BTreeSet::new();
+        for issue in &issues {
+            if issue.id == 0
+                || issue.number == 0
+                || !seen.insert(issue.id)
+                || !numbers.insert(issue.number)
+                || !matches!(issue.state.as_str(), "open" | "closed")
+                || issue
+                    .pull_request
+                    .as_ref()
+                    .is_some_and(|value| !value.is_object())
+            {
+                return Err(Failure::Malformed);
+            }
+        }
+        releases.sort_by_key(|release| release.id);
+        issues.sort_by_key(|issue| issue.id);
+        Ok((releases, issues))
     }
 }
 
