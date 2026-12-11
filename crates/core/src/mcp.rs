@@ -246,7 +246,10 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 7);
         assert_eq!(rows[0]["result"]["resultType"], "complete");
-        assert_eq!(rows[0]["result"]["structuredContent"]["live_authority"], false);
+        assert_eq!(
+            rows[0]["result"]["structuredContent"]["live_authority"],
+            false
+        );
         assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
         assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 2);
         assert_eq!(rows[3]["error"]["code"], -32602);
