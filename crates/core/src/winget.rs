@@ -1214,6 +1214,25 @@ impl Github {
         }))
     }
 
+    /// WinGet review uses the official fixed repository and exact version
+    /// directory; no imported destination or provider report is accepted.
+    pub fn winget_plan_report(
+        &self,
+        release_id: u64,
+        asset_id: u64,
+        files: (&std::path::Path, &std::path::Path),
+        bytes: &[u8],
+    ) -> Result<serde_json::Value, Failure> {
+        if bytes.len() > 64 * 1024 || release_id == 0 || asset_id == 0 {
+            return Err(Failure::Malformed);
+        }
+        let input: WinGetPreview = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        let before = self.winget_presence_report(&input.package, &input.version)?;
+        let result = self.verified_package_preview("winget", release_id, asset_id, files, bytes)?;
+        let after = self.winget_presence_report(&input.package, &input.version)?;
+        winget_destination_review(result, &before, &after)
+    }
+
     /// Existing custom tap/bucket update review only. Both provider observations
     /// are made within this call; no imported verification flags are trusted.
     pub fn package_plan_report(
@@ -1284,6 +1303,49 @@ impl Github {
             "remote_mutation":false
         }))
     }
+}
+
+fn winget_destination_review(
+    mut result: serde_json::Value,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) -> Result<serde_json::Value, Failure> {
+    if before != after
+        || after["repository_id"] != 197275551_u64
+        || result["preview"]["package"] != after["package"]
+        || result["preview"]["version"] != after["version"]
+        || result["preview"]["path"] != after["path"]
+        || result["release_asset_binding_verified"] != true
+    {
+        return Err(Failure::EvidenceChanged);
+    }
+    let state = match after["state"].as_str() {
+        Some("version_directory_present") => "existing_version_review_required",
+        Some("path_collision_review_required") => "path_collision_review_required",
+        Some("version_path_absent_at_pinned_base") => "manual_version_review_required",
+        _ => return Err(Failure::Malformed),
+    };
+    let retained = state == "manual_version_review_required";
+    if !retained {
+        result["preview"]["files"] = serde_json::Value::Null;
+    }
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "state":state,
+        "verified_preview":result,
+        "destination":after,
+        "destination_observations_agree":true,
+        "candidate_retained":retained,
+        "open_pull_coverage_complete":false,
+        "historical_pull_coverage_complete":false,
+        "duplicate_absence_proven":false,
+        "version_order_verified":false,
+        "manifest_schema_verified":false,
+        "installation_verified":false,
+        "submission_authorized":false,
+        "remote_mutation":false
+    }))
 }
 
 fn destination_kind_matches(kind: &str, file: &str, preview: &serde_json::Value) -> bool {
@@ -1659,6 +1721,35 @@ mod tests {
         assert_eq!(
             brew_first_add_preview(input.to_string().as_bytes(), &artifact),
             Err(Failure::Malformed)
+        );
+    }
+
+    #[test]
+    fn winget_destination_review_withholds_existing_and_drifting_candidates() {
+        let preview = serde_json::json!({
+            "release_asset_binding_verified":true,
+            "preview":{"package":"Fixture.Product","version":"1.0.0",
+                "path":"manifests/f/Fixture/Product/1.0.0",
+                "files":{"Fixture.Product.yaml":"fixture"}}
+        });
+        let mut evidence = serde_json::json!({
+            "repository_id":197275551,"package":"Fixture.Product","version":"1.0.0",
+            "path":"manifests/f/Fixture/Product/1.0.0",
+            "base_commit":"a".repeat(40),"state":"version_path_absent_at_pinned_base"
+        });
+        let report = winget_destination_review(preview.clone(), &evidence, &evidence).unwrap();
+        assert_eq!(report["candidate_retained"], true);
+        assert_eq!(report["open_pull_coverage_complete"], false);
+        assert_eq!(report["submission_authorized"], false);
+        evidence["state"] = "version_directory_present".into();
+        let report = winget_destination_review(preview.clone(), &evidence, &evidence).unwrap();
+        assert_eq!(report["candidate_retained"], false);
+        assert!(report["verified_preview"]["preview"]["files"].is_null());
+        let mut changed = evidence.clone();
+        changed["base_commit"] = "b".repeat(40).into();
+        assert_eq!(
+            winget_destination_review(preview, &evidence, &changed),
+            Err(Failure::EvidenceChanged)
         );
     }
 }

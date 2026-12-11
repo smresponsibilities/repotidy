@@ -65,3 +65,5 @@ Scoop first-add candidate generation now reuses release verification and destina
 Homebrew first-add app-bundle cask preview shares Scoop's first-add gating and rejects unsafe Ruby literals. No generated formula or multi-platform artifact, native install or submission claim.
 
 WinGet destination reconnaissance uses the official repository's stable ID and nonrecursive pinned tree descent to avoid the oversized recursive listing, following [GitHub Git trees documentation](https://docs.github.com/en/rest/git/trees). Exact version path presence is separate from publication, overlapping PR search and native validation; no submission authority.
+
+WinGet package-plan now combines same-session authenticated release evidence and repeated pinned official destination presence. Existing versions or path collisions suppress the generated file bundle. The candidate remains manual-review-only; open/closed PR reconnaissance, ordering, schema and native install remain independent.

@@ -341,7 +341,6 @@ fn verified_preview(
     };
     let (artifact, sums, config) = (Path::new(files.0), Path::new(files.1), Path::new(files.2));
     if !matches!(kind, "scoop" | "brew" | "winget" | "scoop-new" | "brew-new")
-        || (plan && kind == "winget")
         || (!plan && matches!(kind, "scoop-new" | "brew-new"))
         || release == 0
         || asset == 0
@@ -383,6 +382,8 @@ fn verified_preview(
     }
     let result = if matches!(kind, "scoop-new" | "brew-new") {
         provider.first_add_plan(kind, release, asset, (artifact, sums), &bytes)
+    } else if plan && kind == "winget" {
+        provider.winget_plan_report(release, asset, (artifact, sums), &bytes)
     } else if plan {
         provider.package_plan_report(kind, release, asset, (artifact, sums), &bytes)
     } else {

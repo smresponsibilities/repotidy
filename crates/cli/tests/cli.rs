@@ -622,7 +622,7 @@ fn verified_preview_rejects_invalid_paths_before_authentication() {
 fn package_plan_refuses_unsupported_kind_before_authentication() {
     let output = invoke(&[
         "package-plan",
-        "winget",
+        "unknown",
         "7",
         "9",
         "fixture.zip",
@@ -712,6 +712,22 @@ fn winget_presence_rejects_invalid_package_before_authentication() {
         "winget-presence",
         "../fixture",
         "1.0.0",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}
+
+#[test]
+fn winget_plan_refuses_relative_paths() {
+    let output = invoke(&[
+        "package-plan",
+        "winget",
+        "7",
+        "9",
+        "fixture.zip",
+        "SHA256SUMS.txt",
+        "config.json",
         "--token-stdin",
         "--json",
     ]);
