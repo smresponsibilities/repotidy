@@ -160,7 +160,8 @@
     "semantic_backup": [
       "semantic_backup::tests::release_set_refuses_missing_tampered_and_unlisted_assets",
       "semantic_backup::tests::forge_snapshot_refuses_missing_omissions_and_duplicate_identity",
-      "semantic_backup::tests::expanded_forge_snapshot_requires_exact_discussion_coverage_and_parent"
+      "semantic_backup::tests::expanded_forge_snapshot_requires_exact_discussion_coverage_and_parent",
+      "semantic_backup::tests::thread_bound_snapshot_requires_pull_identity_and_unique_threads"
     ],
     "snapshots": [
       "snapshots::tests::history_survives_reopen_without_scope_leakage",

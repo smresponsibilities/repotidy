@@ -1278,9 +1278,15 @@ mod tests {
                         }
                         _ => {
                             assert!(query.starts_with("query ReviewThreads("));
-                            assert_eq!(value["variables"]["owner"], "upstream");
-                            assert_eq!(value["variables"]["name"], "project");
-                            assert_eq!(value["variables"]["number"], 7);
+                            let vars = &value["variables"];
+                            assert!(
+                                (vars["owner"] == "upstream"
+                                    && vars["name"] == "project"
+                                    && vars["number"] == 7)
+                                    || (vars["owner"] == "fixture"
+                                        && vars["name"] == "repo"
+                                        && vars["number"] == 1)
+                            );
                         }
                     }
                 }
@@ -2440,7 +2446,32 @@ mod tests {
             "id":92,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
             "body":"inline","pull_request_review_id":91
         }]));
-        let pass = vec![deep_empty(), issue, comments, later, reviews, inline];
+        let detail = deep_json(serde_json::json!({
+            "id":101,"number":1,"state":"open","merged":false,"draft":false,
+            "base":{"repo":{"id":42}},"head":{"sha":"a".repeat(40)}
+        }));
+        let thread = |next: bool, id: &str| {
+            deep_json(serde_json::json!({"data":{"repository":{
+                "databaseId":42,"nameWithOwner":"fixture/repo","pullRequest":{
+                    "databaseId":101,"number":1,"headRefOid":"a".repeat(40),
+                    "state":"OPEN","isDraft":false,"reviewThreads":{
+                        "totalCount":2,"nodes":[{"id":id,"isResolved":!next,"isOutdated":false}],
+                        "pageInfo":{"hasNextPage":next,"endCursor":"cursor-1"}
+                    }
+                }
+            }}}))
+        };
+        let pass = vec![
+            deep_empty(),
+            issue,
+            comments,
+            later,
+            reviews,
+            inline,
+            detail,
+            thread(true, "thread-1"),
+            thread(false, "thread-2"),
+        ];
         let mut responses = vec![actor(), identity.clone()];
         responses.extend(pass.clone());
         responses.extend(pass);
@@ -2453,10 +2484,17 @@ mod tests {
         assert_eq!(result.discussions[0].reviews[0]["id"], 91);
         assert_eq!(result.discussions[0].review_comments[0]["id"], 92);
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(), 15);
-        assert_eq!(&trace[2..8], &trace[8..14]);
+        let threads = result.discussions[0].thread_snapshot.as_ref().unwrap();
+        assert_eq!(threads.threads.len(), 2);
+        assert!(!threads.threads[0].resolved);
+        assert!(threads.threads[1].resolved);
+        assert_eq!(trace.len(), 21);
+        assert_eq!(&trace[2..11], &trace[11..20]);
         assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
-        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        assert_eq!(
+            trace.iter().filter(|line| line.starts_with("POST /graphql ")).count(),
+            4
+        );
     }
 
     #[test]

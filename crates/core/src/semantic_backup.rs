@@ -2,7 +2,8 @@
 //! A self-consistent imported observation is not independent provider authority.
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
-    valid_discussion_rows, Discussion, Issue, Release, ReleaseAsset, FORGE_ROW_LIMIT,
+    valid_discussion_rows, valid_thread_snapshot, Discussion, Issue, Release, ReleaseAsset,
+    FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -142,6 +143,7 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     let observation: ForgeSnapshot = read_json(path)?;
     let omissions: BTreeSet<_> = observation.omitted.iter().map(String::as_str).collect();
     let expanded = observation.discussions.is_some();
+    let thread_bound = omissions.contains("complete PR details and thread-comment membership");
     let limit = if expanded { FORGE_ROW_LIMIT } else { 99 };
     if observation.repository_id == 0
         || !crate::inventory::valid_path(&observation.full_name)
@@ -155,7 +157,9 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
             !(omissions.contains(item)
                 || expanded && matches!(*item, "issue comments" | "PR reviews and threads"))
         })
-        || (expanded && !omissions.contains("PR thread resolution and complete PR details"))
+        || (expanded
+            && !thread_bound
+            && !omissions.contains("PR thread resolution and complete PR details"))
     {
         return Err(StreamError::Invalid);
     }
@@ -202,6 +206,8 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
         let mut comments = BTreeSet::new();
         let mut reviews = BTreeSet::new();
         let mut review_comments = BTreeSet::new();
+        let mut pull_ids = BTreeSet::new();
+        let mut thread_ids = BTreeSet::new();
         for row in discussions {
             let number = row.issue_number;
             let issue_parent = format!(
@@ -212,6 +218,24 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
                 "https://api.github.com/repos/{}/pulls/{number}",
                 observation.full_name
             );
+            let issue = observation
+                .issues_and_pulls
+                .iter()
+                .find(|issue| issue.number == number)
+                .ok_or(StreamError::Invalid)?;
+            if let Some(thread) = &row.thread_snapshot {
+                if !valid_thread_snapshot(thread, issue)
+                    || !pull_ids.insert(thread.pull_id)
+                    || thread
+                        .threads
+                        .iter()
+                        .any(|state| !thread_ids.insert(state.id.clone()))
+                {
+                    return Err(StreamError::Invalid);
+                }
+            } else if thread_bound && pulls.contains(&number) {
+                return Err(StreamError::Invalid);
+            }
             if !numbers.remove(&number)
                 || (!pulls.contains(&number)
                     && (!row.reviews.is_empty() || !row.review_comments.is_empty()))
@@ -261,6 +285,31 @@ mod tests {
         fs::remove_file(root.path().join("unlisted")).unwrap();
         fs::remove_file(asset).unwrap();
         assert!(verify_release_set(root.path()).is_err());
+    }
+
+    #[test]
+    fn thread_bound_snapshot_requires_pull_identity_and_unique_threads() {
+        let issue: Issue = serde_json::from_value(serde_json::json!({
+            "id":11,"number":1,"title":"pull","state":"open","pull_request":{}
+        }))
+        .unwrap();
+        let mut snapshot: crate::forge_capture::ThreadSnapshot =
+            serde_json::from_value(serde_json::json!({
+                "pull_id":101,"number":1,"head_sha":"a".repeat(40),"state":"OPEN",
+                "draft":false,"threads":[{"id":"thread-1","isResolved":true,"isOutdated":false}]
+            }))
+            .unwrap();
+        assert!(valid_thread_snapshot(&snapshot, &issue));
+        snapshot.number = 2;
+        assert!(!valid_thread_snapshot(&snapshot, &issue));
+        snapshot.number = 1;
+        snapshot.state = "MERGED".into();
+        assert!(!valid_thread_snapshot(&snapshot, &issue));
+        snapshot.state = "OPEN".into();
+        let duplicate = serde_json::from_value(serde_json::to_value(&snapshot.threads[0]).unwrap())
+            .unwrap();
+        snapshot.threads.push(duplicate);
+        assert!(!valid_thread_snapshot(&snapshot, &issue));
     }
 
     #[test]

@@ -49,6 +49,52 @@ pub struct Discussion {
     pub comments: Vec<serde_json::Value>,
     pub reviews: Vec<serde_json::Value>,
     pub review_comments: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_snapshot: Option<ThreadSnapshot>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadSnapshot {
+    pub pull_id: u64,
+    pub number: u64,
+    pub head_sha: String,
+    pub state: String,
+    pub draft: bool,
+    pub threads: Vec<ThreadState>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadState {
+    pub id: String,
+    #[serde(rename = "isResolved")]
+    pub resolved: bool,
+    #[serde(rename = "isOutdated")]
+    pub outdated: bool,
+}
+
+pub(crate) fn valid_thread_snapshot(row: &ThreadSnapshot, issue: &Issue) -> bool {
+    let mut ids = BTreeSet::new();
+    row.pull_id != 0
+        && row.number == issue.number
+        && issue.pull_request.is_some()
+        && matches!(
+            (issue.state.as_str(), row.state.as_str()),
+            ("open", "OPEN") | ("closed", "CLOSED" | "MERGED")
+        )
+        && row.head_sha.len() == 40
+        && row
+            .head_sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        && row.threads.len() <= FORGE_ROW_LIMIT
+        && row.threads.iter().all(|thread| {
+            !thread.id.is_empty()
+                && thread.id.len() <= 512
+                && !thread.id.chars().any(char::is_control)
+                && ids.insert(&thread.id)
+        })
 }
 
 // Provider response content remains inert JSON in encrypted backup staging.
@@ -1456,7 +1502,7 @@ impl Github {
             omitted: vec![
                 "release asset bytes",
                 "wiki Git objects",
-                "PR thread resolution and complete PR details",
+                "complete PR details and thread-comment membership",
                 "permissions and settings",
                 "secrets",
                 "actions artifacts",
@@ -1494,6 +1540,108 @@ impl Github {
             result.extend(rows);
             if !self.deep_next(path, repository_id, page, count, &headers)? {
                 return Ok(result);
+            }
+        }
+        Err(Failure::PageBudget)
+    }
+
+    // Read-only GraphQL POST: the fixed query contains no mutation fields.
+    // REST provides the independent pull identity and head anchor.
+    fn forge_threads(
+        &self,
+        path: &str,
+        repository_id: u64,
+        issue: &Issue,
+    ) -> Result<ThreadSnapshot, Failure> {
+        let (detail, _): (serde_json::Value, _) =
+            self.get(self.endpoint(&format!("repos/{path}/pulls/{}", issue.number))?)?;
+        let id = detail["id"].as_u64().ok_or(Failure::Malformed)?;
+        let head = detail["head"]["sha"].as_str().ok_or(Failure::Malformed)?;
+        let draft = detail["draft"].as_bool().ok_or(Failure::Malformed)?;
+        let merged = detail["merged"].as_bool().ok_or(Failure::Malformed)?;
+        let state = match (detail["state"].as_str(), merged) {
+            (Some("open"), false) => "OPEN",
+            (Some("closed"), false) => "CLOSED",
+            (Some("closed"), true) => "MERGED",
+            _ => return Err(Failure::Malformed),
+        };
+        if detail["base"]["repo"]["id"].as_u64() != Some(repository_id)
+            || detail["number"].as_u64() != Some(issue.number)
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut result = ThreadSnapshot {
+            pull_id: id,
+            number: issue.number,
+            head_sha: head.to_owned(),
+            state: state.into(),
+            draft,
+            threads: Vec::new(),
+        };
+        if !valid_thread_snapshot(&result, issue) {
+            return Err(Failure::Malformed);
+        }
+        let mut expected = None;
+        let mut cursor: Option<String> = None;
+        let mut cursors = BTreeSet::new();
+        for _ in 0..20 {
+            let page = self.review_thread_page(path, issue.number, cursor.as_deref())?;
+            if page
+                .get("errors")
+                .is_some_and(|errors| !errors.as_array().is_some_and(|rows| rows.is_empty()))
+            {
+                return Err(Failure::SearchIncomplete);
+            }
+            let repo = &page["data"]["repository"];
+            let pull = &repo["pullRequest"];
+            if repo["databaseId"].as_u64() != Some(repository_id)
+                || !repo["nameWithOwner"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(path))
+                || pull["databaseId"].as_u64() != Some(id)
+                || pull["number"].as_u64() != Some(issue.number)
+                || pull["headRefOid"].as_str() != Some(head)
+                || pull["state"] != state
+                || pull["isDraft"].as_bool() != Some(draft)
+            {
+                return Err(Failure::EvidenceChanged);
+            }
+            let connection = &pull["reviewThreads"];
+            let total = connection["totalCount"]
+                .as_u64()
+                .ok_or(Failure::Malformed)?;
+            let nodes: Vec<ThreadState> = serde_json::from_value(connection["nodes"].clone())
+                .map_err(|_| Failure::Malformed)?;
+            if nodes.len() > 50
+                || total > FORGE_ROW_LIMIT as u64
+                || expected.is_some_and(|old| old != total)
+            {
+                return Err(Failure::EvidenceChanged);
+            }
+            expected = Some(total);
+            let empty = nodes.is_empty();
+            result.threads.extend(nodes);
+            if !valid_thread_snapshot(&result, issue) || result.threads.len() as u64 > total {
+                return Err(Failure::Malformed);
+            }
+            let info = &connection["pageInfo"];
+            match info["hasNextPage"].as_bool() {
+                Some(false) if result.threads.len() as u64 == total => {
+                    result.threads.sort_by(|a, b| a.id.cmp(&b.id));
+                    return Ok(result);
+                }
+                Some(false) => return Err(Failure::SearchIncomplete),
+                Some(true) => {
+                    let next = info["endCursor"].as_str().ok_or(Failure::MissingCursor)?;
+                    if empty || next.is_empty() || next.len() > 2048 {
+                        return Err(Failure::MissingCursor);
+                    }
+                    if !cursors.insert(next.to_owned()) {
+                        return Err(Failure::RepeatedCursor);
+                    }
+                    cursor = Some(next.to_owned());
+                }
+                None => return Err(Failure::Malformed),
             }
         }
         Err(Failure::PageBudget)
@@ -1556,11 +1704,25 @@ impl Github {
                 self.forge_pages(&format!("{issue_path}/comments"), repository_id, &mut bytes)?;
             let mut reviews = Vec::new();
             let mut review_comments = Vec::new();
+            let mut thread_snapshot = None;
             if issue.pull_request.is_some() {
                 reviews =
                     self.forge_pages(&format!("{pull_path}/reviews"), repository_id, &mut bytes)?;
                 review_comments =
                     self.forge_pages(&format!("{pull_path}/comments"), repository_id, &mut bytes)?;
+                let path = prefix.strip_prefix("repos/").ok_or(Failure::InvalidPath)?;
+                let threads = self.forge_threads(path, repository_id, issue)?;
+                bytes = bytes
+                    .checked_add(
+                        serde_json::to_vec(&threads)
+                            .map_err(|_| Failure::Malformed)?
+                            .len(),
+                    )
+                    .ok_or(Failure::Oversized)?;
+                if bytes > FORGE_BYTES {
+                    return Err(Failure::Oversized);
+                }
+                thread_snapshot = Some(threads);
             }
             if !valid_discussion_rows(&comments, &issue_parent, "issue_url", &mut comment_ids)
                 || !valid_discussion_rows(
@@ -1586,6 +1748,7 @@ impl Github {
                 comments,
                 reviews,
                 review_comments,
+                thread_snapshot,
             });
         }
         releases.sort_by_key(|release| release.id);
