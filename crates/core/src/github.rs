@@ -492,14 +492,20 @@ impl Github {
         size: u64,
         writer: &mut impl std::io::Write,
     ) -> Result<(), Failure> {
-        if !crate::inventory::valid_path(path) || asset_id == 0 || size > crate::backup_stream::MAX_ARTIFACT {
+        if !crate::inventory::valid_path(path)
+            || asset_id == 0
+            || size > crate::backup_stream::MAX_ARTIFACT
+        {
             return Err(Failure::InvalidPath);
         }
         let url = self.endpoint(&format!("repos/{path}/releases/assets/{asset_id}"))?;
         let mut response = self.request_with_accept(url, None, None, "application/octet-stream")?;
         if response.status().as_u16() == 302 {
-            let location = response.headers().get(reqwest::header::LOCATION)
-                .and_then(|value| value.to_str().ok()).ok_or(Failure::Malformed)?;
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or(Failure::Malformed)?;
             let target = release_redirect(location)?;
             if let Some(reason) = self.request_progress().stopped {
                 return Err(reason);
@@ -509,11 +515,14 @@ impl Github {
                 return Err(Failure::Deadline);
             }
             self.attempted.set(self.attempted.get() + 1);
-            response = self.client.get(target)
+            response = self
+                .client
+                .get(target)
                 .timeout(remaining.min(Duration::from_secs(15)))
                 .header("Accept", "application/octet-stream")
                 .header("User-Agent", "RepoTidy/0.1")
-                .send().map_err(|_| Failure::Unavailable)?;
+                .send()
+                .map_err(|_| Failure::Unavailable)?;
         }
         match response.status().as_u16() {
             200 => {}
@@ -524,10 +533,14 @@ impl Github {
             300..=399 => return Err(Failure::WrongHost),
             _ => return Err(Failure::Unavailable),
         }
-        if response.content_length().is_some_and(|length| length != size) {
+        if response
+            .content_length()
+            .is_some_and(|length| length != size)
+        {
             return Err(Failure::EvidenceChanged);
         }
-        let copied = std::io::copy(&mut response.take(size+1), writer).map_err(|_| Failure::Unavailable)?;
+        let copied = std::io::copy(&mut response.take(size + 1), writer)
+            .map_err(|_| Failure::Unavailable)?;
         if copied != size || Instant::now() >= self.deadline {
             return Err(Failure::EvidenceChanged);
         }
@@ -848,7 +861,7 @@ impl ReadPages for Github {
             if response
                 .headers()
                 .get(ETAG)
-                .is_some_and(|tag| tag != &cached.etag)
+                .is_some_and(|tag| tag != cached.etag)
             {
                 self.pages.clear();
                 return Err(Failure::EvidenceChanged);
@@ -1076,10 +1089,17 @@ fn release_redirect(location: &str) -> Result<Url, Failure> {
     }
     let target = Url::parse(location).map_err(|_| Failure::WrongHost)?;
     if target.scheme() != "https"
-        || !matches!(target.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
+        || !matches!(
+            target.host_str(),
+            Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+        )
         || target.port_or_known_default() != Some(443)
-        || !target.username().is_empty() || target.password().is_some()
-        || target.fragment().is_some() || !target.path().starts_with("/github-production-release-asset")
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || target.fragment().is_some()
+        || !target
+            .path()
+            .starts_with("/github-production-release-asset")
     {
         return Err(Failure::WrongHost);
     }
@@ -2441,27 +2461,61 @@ mod tests {
     #[test]
     fn release_asset_acquisition_verifies_exact_bytes_and_refuses_hostile_redirect() {
         let root = tempfile::tempdir().unwrap();
-        let digest = ring::digest::digest(&ring::digest::SHA256,b"fixture").as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let identity = (200,String::new(),r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into());
+        let digest = ring::digest::digest(&ring::digest::SHA256, b"fixture")
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+        );
         let release = (200,String::new(),r#"{"id":7,"tag_name":"v1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into());
         let assets = (200,String::new(),serde_json::json!([{"id":9,"name":"fixture.zip","size":7,"digest":format!("sha256:{digest}"),"state":"uploaded"}]).to_string());
-        let observations = vec![identity.clone(),release.clone(),assets.clone(),release,assets,identity];
+        let observations = vec![
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release,
+            assets,
+            identity,
+        ];
         let mut trace = vec![actor()];
         trace.extend(observations.clone());
-        trace.push((200,"Content-Type: application/octet-stream\r\n".into(),"fixture".into()));
+        trace.push((
+            200,
+            "Content-Type: application/octet-stream\r\n".into(),
+            "fixture".into(),
+        ));
         trace.extend(observations);
         let m = mock(trace);
-        let client = Github::connect_at("fixture-only",m.base.clone()).unwrap();
-        let repo = RepoId::new("github.com",42).unwrap();
-        client.acquire_release_set(&repo,"fixture/repo",7,root.path()).unwrap();
-        assert_eq!(std::fs::read(root.path().join("asset-9.bin")).unwrap(),b"fixture");
-        assert_eq!(m.handle.join().unwrap().len(),14);
-        let m = mock(vec![actor(),(302,"Location: http://127.0.0.1:1/secret\r\n".into(),String::new())]);
-        let client = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+        let client = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        client
+            .acquire_release_set(&repo, "fixture/repo", 7, root.path())
+            .unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("asset-9.bin")).unwrap(),
+            b"fixture"
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 14);
+        let m = mock(vec![
+            actor(),
+            (
+                302,
+                "Location: http://127.0.0.1:1/secret\r\n".into(),
+                String::new(),
+            ),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base.clone()).unwrap();
         let mut bytes = Vec::new();
-        assert_eq!(client.download_release_asset("fixture/repo",9,7,&mut bytes),Err(Failure::WrongHost));
+        assert_eq!(
+            client.download_release_asset("fixture/repo", 9, 7, &mut bytes),
+            Err(Failure::WrongHost)
+        );
         assert!(bytes.is_empty());
-        assert_eq!(m.handle.join().unwrap().len(),2);
+        assert_eq!(m.handle.join().unwrap().len(), 2);
         assert!(release_redirect("https://release-assets.githubusercontent.com/github-production-release-asset/1?a=secret").is_ok());
         assert!(release_redirect("https://release-assets.githubusercontent.com.evil.example/github-production-release-asset/1").is_err());
     }

@@ -429,8 +429,10 @@ pub fn capture_release_report(
     load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<serde_json::Value, StreamError> {
     let (destination, scratch, git) = paths;
-    if snapshot == [0;32] || [destination,scratch,git].iter().any(|p| !p.is_absolute())
-        || fs::symlink_metadata(destination).is_ok() {
+    if snapshot == [0; 32]
+        || [destination, scratch, git].iter().any(|p| !p.is_absolute())
+        || fs::symlink_metadata(destination).is_ok()
+    {
         return Err(StreamError::Invalid);
     }
     let meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
@@ -446,11 +448,14 @@ pub fn capture_release_report(
     }
     let staging = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
     let (provider, repo, path, release_id) = target;
-    provider.acquire_release_set(repo,path,release_id,staging.path()).map_err(|_| StreamError::Recovery)?;
+    provider
+        .acquire_release_set(repo, path, release_id, staging.path())
+        .map_err(|_| StreamError::Recovery)?;
     let plan = serde_json::json!({"schema_version":1,"artifacts":[
         {"component":"release_assets","path":staging.path(),"format":"release_set_v1"}
     ]});
-    let mut report = capture_rehearsed_report(snapshot,paths,plan.to_string().as_bytes(),save,load)?;
+    let mut report =
+        capture_rehearsed_report(snapshot, paths, plan.to_string().as_bytes(), save, load)?;
     staging.close().map_err(|_| StreamError::Io)?;
     report["provider_asset_acquisition_observed_this_session"] = true.into();
     report["provider_repository_id"] = repo.provider_id().into();

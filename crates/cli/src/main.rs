@@ -1352,20 +1352,31 @@ fn backup_journal(snapshot: &str, scratch: &str) -> Outcome {
     }
 }
 
-fn capture_release(snapshot: &str, paths: (&str, &str, &str), target: (&str, &str, &str)) -> Outcome {
+fn capture_release(
+    snapshot: &str,
+    paths: (&str, &str, &str),
+    target: (&str, &str, &str),
+) -> Outcome {
     use repotidy_core::backup_stream::StreamError;
     let Some(snapshot) = repotidy_core::recovery_export::snapshot_id(snapshot) else {
         return Outcome::Invalid;
     };
     let (path, id, release) = target;
-    let Some(repo) = id.parse::<u64>().ok().and_then(|id| RepoId::new("github.com",id)) else {
+    let Some(repo) = id
+        .parse::<u64>()
+        .ok()
+        .and_then(|id| RepoId::new("github.com", id))
+    else {
         return Outcome::Invalid;
     };
     let Ok(release) = release.parse::<u64>() else {
         return Outcome::Invalid;
     };
-    let paths = (Path::new(paths.0),Path::new(paths.1),Path::new(paths.2));
-    if release == 0 || !valid_path(path) || [paths.0,paths.1,paths.2].iter().any(|p| !p.is_absolute()) {
+    let paths = (Path::new(paths.0), Path::new(paths.1), Path::new(paths.2));
+    if release == 0
+        || !valid_path(path)
+        || [paths.0, paths.1, paths.2].iter().any(|p| !p.is_absolute())
+    {
         return Outcome::Invalid;
     }
     let provider = match connect_session() {
@@ -1376,9 +1387,19 @@ fn capture_release(snapshot: &str, paths: (&str, &str, &str), target: (&str, &st
         return Outcome::Blocked;
     };
     match repotidy_core::backup_transaction::capture_release_report(
-        snapshot,paths,(&provider,&repo,path,release),
-        |id,key| store.save_recovery_key(id,key).map_err(|_| StreamError::Recovery),
-        |id| store.load_recovery_key(id).map_err(|_| StreamError::Recovery),
+        snapshot,
+        paths,
+        (&provider, &repo, path, release),
+        |id, key| {
+            store
+                .save_recovery_key(id, key)
+                .map_err(|_| StreamError::Recovery)
+        },
+        |id| {
+            store
+                .load_recovery_key(id)
+                .map_err(|_| StreamError::Recovery)
+        },
     ) {
         Ok(report) => {
             println!("{report}");
