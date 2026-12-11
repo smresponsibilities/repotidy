@@ -548,6 +548,8 @@ impl Github {
     }
 }
 
+pub type HistoricalAttentionReport = serde_json::Value;
+
 /// Import only a bounded, scope-bound, explicitly historical display projection.
 /// The caller's JSON is not authenticated provider evidence or current authority.
 pub fn historical_attention(

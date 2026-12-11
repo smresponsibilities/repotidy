@@ -1629,7 +1629,10 @@ fn tui_command(args: &[&str]) -> Outcome {
     }
 }
 
-fn read_historical_attention(path: &Path, scope: &Scope) -> Result<serde_json::Value, Outcome> {
+fn read_historical_attention(
+    path: &Path,
+    scope: &Scope,
+) -> Result<repotidy_core::pull_evidence::HistoricalAttentionReport, Outcome> {
     use std::io::Read;
     const LIMIT: u64 = 1024 * 1024;
     if !path.is_absolute() {
