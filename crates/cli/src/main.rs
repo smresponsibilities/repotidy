@@ -39,7 +39,9 @@ fn main() -> ExitCode {
         }
         ["scan-graphql", "--token-stdin", "--json"] => graphql_scan(None),
         ["scan-graphql", "--org", login, id, "--token-stdin", "--json"] => {
-            let Ok(id) = id.parse::<u64>() else { return ExitCode::from(Outcome::Invalid.code()); };
+            let Ok(id) = id.parse::<u64>() else {
+                return ExitCode::from(Outcome::Invalid.code());
+            };
             graphql_scan(Some((login, id)))
         }
         ["scan", "--token-stdin", "--json"] => scan_session(None),

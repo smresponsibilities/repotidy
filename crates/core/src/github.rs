@@ -347,9 +347,10 @@ impl Github {
         } else {
             "credential-visible personal owned repositories only"
         });
-        report["organization"] = organization.map_or(serde_json::Value::Null, |(login, id)| {
-            serde_json::json!({"login":login,"provider_id":id})
-        });
+        report["organization"] = organization.map_or(
+            serde_json::Value::Null,
+            |(login, id)| serde_json::json!({"login":login,"provider_id":id}),
+        );
         report["provider_total"] = serde_json::json!(pages.total);
         report["request_progress"] = self.request_progress_json();
         report["atomic_snapshot"] = serde_json::json!(false);
@@ -554,11 +555,14 @@ struct GraphqlInventory<'a> {
 }
 
 fn positive_id(value: &serde_json::Value) -> Option<u64> {
-    value.as_u64().or_else(|| {
-        let text = value.as_str()?;
-        let id = text.parse::<u64>().ok()?;
-        (id.to_string() == text).then_some(id)
-    }).filter(|id| *id > 0)
+    value
+        .as_u64()
+        .or_else(|| {
+            let text = value.as_str()?;
+            let id = text.parse::<u64>().ok()?;
+            (id.to_string() == text).then_some(id)
+        })
+        .filter(|id| *id > 0)
 }
 
 impl ReadPages for GraphqlInventory<'_> {
@@ -571,7 +575,11 @@ impl ReadPages for GraphqlInventory<'_> {
         }) {
             return Err(Failure::MissingCursor);
         }
-        let expected_login = self.provider.actor_login.as_deref().ok_or(Failure::Malformed)?;
+        let expected_login = self
+            .provider
+            .actor_login
+            .as_deref()
+            .ok_or(Failure::Malformed)?;
         let body = match self.organization {
             Some((login, id)) => {
                 if id == 0 || !crate::inventory::valid_path(&format!("{login}/repo")) {
@@ -583,17 +591,22 @@ impl ReadPages for GraphqlInventory<'_> {
             None => serde_json::json!({"query":PERSONAL_INVENTORY,"variables":{"cursor":cursor}}),
         };
         let response = self.provider.request_with_query(
-            self.provider.endpoint("graphql")?, None, Some(&body),
+            self.provider.endpoint("graphql")?,
+            None,
+            Some(&body),
         )?;
         let (data, _): (serde_json::Value, _) = self.provider.decode(response)?;
-        if data.get("errors").is_some_and(|errors| {
-            !errors.as_array().is_some_and(Vec::is_empty)
-        }) {
+        if data
+            .get("errors")
+            .is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty))
+        {
             return Err(Failure::SearchIncomplete);
         }
         let viewer = &data["data"]["viewer"];
         if positive_id(&viewer["databaseId"]) != Some(scope.actor.provider_id())
-            || !viewer["login"].as_str().is_some_and(|login| login.eq_ignore_ascii_case(expected_login))
+            || !viewer["login"]
+                .as_str()
+                .is_some_and(|login| login.eq_ignore_ascii_case(expected_login))
         {
             return Err(Failure::EvidenceChanged);
         }
@@ -601,7 +614,9 @@ impl ReadPages for GraphqlInventory<'_> {
             Some((login, id)) => {
                 let org = &data["data"]["organization"];
                 if positive_id(&org["databaseId"]) != Some(id)
-                    || !org["login"].as_str().is_some_and(|value| value.eq_ignore_ascii_case(login))
+                    || !org["login"]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(login))
                 {
                     return Err(Failure::EvidenceChanged);
                 }
@@ -609,7 +624,8 @@ impl ReadPages for GraphqlInventory<'_> {
             }
             None => (expected_login, &viewer["repositories"]),
         };
-        let total = connection["totalCount"].as_u64()
+        let total = connection["totalCount"]
+            .as_u64()
             .and_then(|value| usize::try_from(value).ok())
             .filter(|value| *value <= 100_000)
             .ok_or(Failure::Malformed)?;
@@ -625,19 +641,26 @@ impl ReadPages for GraphqlInventory<'_> {
         for row in rows {
             let path = row["nameWithOwner"].as_str().ok_or(Failure::Malformed)?;
             if !crate::inventory::valid_path(path)
-                || !path.split_once('/').is_some_and(|(login, _)| login.eq_ignore_ascii_case(owner))
+                || !path
+                    .split_once('/')
+                    .is_some_and(|(login, _)| login.eq_ignore_ascii_case(owner))
             {
                 return Err(Failure::EvidenceChanged);
             }
-            let id = positive_id(&row["fullDatabaseId"]).and_then(|id| RepoId::new(HOST, id))
+            let id = positive_id(&row["fullDatabaseId"])
+                .and_then(|id| RepoId::new(HOST, id))
                 .ok_or(Failure::Malformed)?;
             repositories.push(Repository {
-                id, path:path.to_owned(),
-                fork:row["isFork"].as_bool().ok_or(Failure::Malformed)?,
-                archived:row["isArchived"].as_bool().ok_or(Failure::Malformed)?,
+                id,
+                path: path.to_owned(),
+                fork: row["isFork"].as_bool().ok_or(Failure::Malformed)?,
+                archived: row["isArchived"].as_bool().ok_or(Failure::Malformed)?,
             });
         }
-        let count = self.observed.checked_add(repositories.len()).ok_or(Failure::Malformed)?;
+        let count = self
+            .observed
+            .checked_add(repositories.len())
+            .ok_or(Failure::Malformed)?;
         let info = &connection["pageInfo"];
         let has_next = info["hasNextPage"].as_bool().ok_or(Failure::Malformed)?;
         let next = info["endCursor"].as_str().filter(|value| {
@@ -657,7 +680,10 @@ impl ReadPages for GraphqlInventory<'_> {
             Continuation::End
         };
         self.observed = count;
-        Ok(Page {repositories, continuation})
+        Ok(Page {
+            repositories,
+            continuation,
+        })
     }
 }
 
@@ -783,51 +809,76 @@ mod tests {
         Mock { base, handle }
     }
 
-    fn graphql_fixture(owner: &str, from: u64, count: u64, total: u64, next: bool) -> serde_json::Value {
-        let nodes: Vec<_> = (from..from+count).map(|id| serde_json::json!({
-            "fullDatabaseId":id.to_string(),"nameWithOwner":format!("{owner}/repo-{id}"),
-            "isFork":false,"isArchived":false
-        })).collect();
+    fn graphql_fixture(
+        owner: &str,
+        from: u64,
+        count: u64,
+        total: u64,
+        next: bool,
+    ) -> serde_json::Value {
+        let nodes: Vec<_> = (from..from + count)
+            .map(|id| {
+                serde_json::json!({
+                    "fullDatabaseId":id.to_string(),"nameWithOwner":format!("{owner}/repo-{id}"),
+                    "isFork":false,"isArchived":false
+                })
+            })
+            .collect();
         serde_json::json!({"totalCount":total,"nodes":nodes,
             "pageInfo":{"hasNextPage":next,"endCursor":if next {Some("opaque-page-2")}else{None}}})
     }
 
     #[test]
     fn static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors() {
-        let actor = || (200, String::new(), r#"{"id":42,"login":"fixture"}"#.to_owned());
-        let viewer = |repos: serde_json::Value| serde_json::json!({"data":{"viewer":{
-            "databaseId":42,"login":"fixture","repositories":repos}}});
+        let actor = || {
+            (
+                200,
+                String::new(),
+                r#"{"id":42,"login":"fixture"}"#.to_owned(),
+            )
+        };
+        let viewer = |repos: serde_json::Value| {
+            serde_json::json!({"data":{"viewer":{
+            "databaseId":42,"login":"fixture","repositories":repos}}})
+        };
         let response = |value: serde_json::Value| (200, String::new(), value.to_string());
-        let m = mock(vec![actor(),
+        let m = mock(vec![
+            actor(),
             response(viewer(graphql_fixture("fixture", 1, 100, 101, true))),
-            response(viewer(graphql_fixture("fixture", 101, 1, 101, false)))]);
-        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+            response(viewer(graphql_fixture("fixture", 101, 1, 101, false))),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
         let report = provider.graphql_inventory_report(None, 10);
-        assert_eq!(report["completeness"],"complete");
-        assert_eq!(report["repositories"].as_array().unwrap().len(),101);
-        assert_eq!(report["all_authorized_scopes_accounted"],false);
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        assert_eq!(report["completeness"], "complete");
+        assert_eq!(report["repositories"].as_array().unwrap().len(), 101);
+        assert_eq!(report["all_authorized_scopes_accounted"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
 
-        let m = mock(vec![actor(),
+        let m = mock(vec![
+            actor(),
             response(viewer(graphql_fixture("fixture", 1, 100, 101, true))),
-            response(serde_json::json!({"data":null,"errors":[{"message":"fixture"}]}))]);
-        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+            response(serde_json::json!({"data":null,"errors":[{"message":"fixture"}]})),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
         let report = provider.graphql_inventory_report(None, 10);
-        assert_eq!(report["completeness"],"partial");
-        assert_eq!(report["repositories"].as_array().unwrap().len(),100);
-        assert_eq!(m.handle.join().unwrap().len(),3);
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(report["repositories"].as_array().unwrap().len(), 100);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
 
-        let m = mock(vec![actor(),response(serde_json::json!({"data":{
-            "viewer":{"databaseId":42,"login":"fixture"},
-            "organization":{"databaseId":7,"login":"fixture-org",
-                "repositories":graphql_fixture("fixture-org",1,1,1,false)}
-        }}))]);
-        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
-        let report = provider.graphql_inventory_report(Some(("fixture-org",7)), 10);
-        assert_eq!(report["completeness"],"complete");
-        assert_eq!(report["organization"]["provider_id"],7);
-        assert_eq!(report["retention_authorized"],false);
-        assert_eq!(m.handle.join().unwrap().len(),2);
+        let m = mock(vec![
+            actor(),
+            response(serde_json::json!({"data":{
+                "viewer":{"databaseId":42,"login":"fixture"},
+                "organization":{"databaseId":7,"login":"fixture-org",
+                    "repositories":graphql_fixture("fixture-org",1,1,1,false)}
+            }})),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(Some(("fixture-org", 7)), 10);
+        assert_eq!(report["completeness"], "complete");
+        assert_eq!(report["organization"]["provider_id"], 7);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 2);
     }
 
     #[test]

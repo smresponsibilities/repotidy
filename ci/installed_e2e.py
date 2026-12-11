@@ -41,18 +41,23 @@ def terminal_pty_smoke(binary, root, out, name):
             env={**os.environ, "TERM": "xterm-256color"},
         )
         deadline = time.monotonic() + 15
+        navigated = False
         sent = False
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 transcript.extend(os.read(master, 65536))
             if len(transcript) > 1024 * 1024:
                 raise AssertionError("terminal output exceeds fixture budget")
-            if not sent and b"HISTORICAL" in transcript and b"NOT LIVE AUTHORITY" in transcript:
+            # Ratatui emits cursor moves over spaces, not contiguous prose.
+            if not navigated and b"HISTORICAL" in transcript and b"fixture/active-fork" in transcript:
+                os.write(master, b"\t")
+                navigated = True
+            if navigated and not sent and b"Changes" in transcript and b"UNKNOWN" in transcript:
                 os.write(master, b"q")
                 sent = True
             if process.poll() is not None and b"\x1b[?1049l" in transcript:
                 break
-        assert sent and process.poll() == 2, (process.poll(), bytes(transcript[-1000:]))
+        assert navigated and sent and process.poll() == 2, (process.poll(), bytes(transcript[-1000:]))
         assert b"\x1b[?1049h" in transcript and b"\x1b[?1049l" in transcript
         assert termios.tcgetattr(slave) == original, "terminal settings were not restored"
         (out / f"terminal-{name}.ansi").write_bytes(transcript)
