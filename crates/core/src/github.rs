@@ -1092,8 +1092,8 @@ fn copy_exact_asset(
     writer: &mut impl std::io::Write,
     size: u64,
 ) -> Result<(), Failure> {
-    let copied = std::io::copy(&mut reader.by_ref().take(size), writer)
-        .map_err(|_| Failure::Unavailable)?;
+    let copied =
+        std::io::copy(&mut reader.by_ref().take(size), writer).map_err(|_| Failure::Unavailable)?;
     if copied != size {
         return Err(Failure::EvidenceChanged);
     }
