@@ -501,11 +501,15 @@ impl Github {
         let url = self.endpoint(&format!("repos/{path}/releases/assets/{asset_id}"))?;
         let mut response = self.request_with_accept(url, None, None, "application/octet-stream")?;
         if response.status().as_u16() == 302 {
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
+            let locations = response.headers().get_all(reqwest::header::LOCATION);
+            let mut locations = locations.iter();
+            let location = locations
+                .next()
                 .and_then(|value| value.to_str().ok())
                 .ok_or(Failure::Malformed)?;
+            if locations.next().is_some() {
+                return Err(Failure::Malformed);
+            }
             let target = release_redirect(location)?;
             if let Some(reason) = self.request_progress().stopped {
                 return Err(reason);
@@ -539,10 +543,9 @@ impl Github {
         {
             return Err(Failure::EvidenceChanged);
         }
-        let copied = std::io::copy(&mut response.take(size + 1), writer)
-            .map_err(|_| Failure::Unavailable)?;
-        if copied != size || Instant::now() >= self.deadline {
-            return Err(Failure::EvidenceChanged);
+        copy_exact_asset(response, writer, size)?;
+        if Instant::now() >= self.deadline {
+            return Err(Failure::Deadline);
         }
         Ok(())
     }
@@ -1081,6 +1084,24 @@ fn numeric_header(headers: &HeaderMap, name: &str) -> Option<u64> {
         return None;
     }
     value.parse().ok()
+}
+
+// Probe for excess data separately: never write beyond the declared size.
+fn copy_exact_asset(
+    mut reader: impl Read,
+    writer: &mut impl std::io::Write,
+    size: u64,
+) -> Result<(), Failure> {
+    let copied = std::io::copy(&mut reader.by_ref().take(size), writer)
+        .map_err(|_| Failure::Unavailable)?;
+    if copied != size {
+        return Err(Failure::EvidenceChanged);
+    }
+    let mut extra = [0u8; 1];
+    if reader.read(&mut extra).map_err(|_| Failure::Unavailable)? != 0 {
+        return Err(Failure::EvidenceChanged);
+    }
+    Ok(())
 }
 
 fn release_redirect(location: &str) -> Result<Url, Failure> {
@@ -2518,6 +2539,37 @@ mod tests {
         assert_eq!(m.handle.join().unwrap().len(), 2);
         assert!(release_redirect("https://release-assets.githubusercontent.com/github-production-release-asset/1?a=secret").is_ok());
         assert!(release_redirect("https://release-assets.githubusercontent.com.evil.example/github-production-release-asset/1").is_err());
+    }
+
+    #[test]
+    fn release_asset_stream_never_writes_past_declared_size() {
+        for (input, size, expected, written) in [
+            (b"abc".as_slice(), 3, Ok(()), b"abc".as_slice()),
+            (b"abcd", 3, Err(Failure::EvidenceChanged), b"abc"),
+            (b"ab", 3, Err(Failure::EvidenceChanged), b"ab"),
+            (b"", 0, Ok(()), b""),
+            (b"x", 0, Err(Failure::EvidenceChanged), b""),
+        ] {
+            let mut output = Vec::new();
+            assert_eq!(copy_exact_asset(input, &mut output, size), expected);
+            assert_eq!(output, written);
+        }
+        let m = mock(vec![
+            actor(),
+            (
+                302,
+                "Location: https://release-assets.githubusercontent.com/github-production-release-asset/1\r\nLocation: https://example.invalid/steal\r\n".into(),
+                String::new(),
+            ),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let mut output = Vec::new();
+        assert_eq!(
+            client.download_release_asset("fixture/repo", 9, 3, &mut output),
+            Err(Failure::Malformed)
+        );
+        assert!(output.is_empty());
+        assert_eq!(m.handle.join().unwrap().len(), 2);
     }
 
     #[test]
