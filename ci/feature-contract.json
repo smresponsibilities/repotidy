@@ -109,6 +109,9 @@
       "tests::every_unknown_or_failure_blocks",
       "tests::exit_codes_are_stable"
     ],
+    "lfs_capture": [
+      "lfs_capture::tests::lfs_pointer_and_batch_refuse_conflicts_and_hostile_destinations"
+    ],
     "local_archive": [
       "local_archive::tests::working_tree_and_git_directory_are_separate",
       "local_archive::tests::lfs_object_names_must_match_actual_sha256"

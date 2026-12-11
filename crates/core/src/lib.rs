@@ -19,6 +19,7 @@ pub mod git_evidence;
 pub mod github;
 pub mod inventory;
 pub mod ledger;
+mod lfs_capture;
 pub mod local_archive;
 pub mod mcp;
 pub mod mutation_rehearsal;

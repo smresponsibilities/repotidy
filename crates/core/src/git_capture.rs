@@ -733,6 +733,62 @@ pub fn rehearse_trusted_bundle(
     Ok(manifest.evidence)
 }
 
+/// Enumerate small Git blobs in the isolated mirror, not the working tree.
+// Includes all locally present objects; no claim about hidden remote refs.
+pub(crate) fn lfs_pointers(
+    git: &Path,
+    stage: &Path,
+) -> Result<std::collections::BTreeMap<String, u64>, CaptureError> {
+    let git = fs::canonicalize(git).map_err(|_| CaptureError::InvalidSelection)?;
+    let runner = Runner {
+        git,
+        scratch: stage.to_path_buf(),
+        deadline: Instant::now() + Duration::from_secs(120),
+        max_bundle: 1024 * 1024 * 1024,
+    };
+    let mirror = stage.join("mirror.git");
+    let listing = runner.run(
+        &mirror,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+        ],
+        None,
+    )?;
+    let listing = std::str::from_utf8(&listing).map_err(|_| CaptureError::Incomplete)?;
+    let mut wanted = std::collections::BTreeMap::new();
+    let mut candidates = 0usize;
+    for line in listing.lines() {
+        let fields: Vec<_> = line.split_ascii_whitespace().collect();
+        if fields.len() != 3 {
+            return Err(CaptureError::Incomplete);
+        }
+        let size = fields[2].parse::<u64>().map_err(|_| CaptureError::Incomplete)?;
+        if fields[1] != "blob" || size > 1024 {
+            continue;
+        }
+        candidates += 1;
+        if candidates > 4096
+            || !matches!(fields[0].len(), 40 | 64)
+            || !fields[0].bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return Err(CaptureError::Oversized);
+        }
+        let bytes = runner.run(&mirror, &["cat-file", "blob", fields[0]], None)?;
+        if bytes.len() as u64 != size {
+            return Err(CaptureError::Incomplete);
+        }
+        if let Some(pointer) = crate::lfs_capture::parse_pointer(&bytes)
+            .map_err(|_| CaptureError::Incomplete)?
+        {
+            crate::lfs_capture::insert_pointer(&mut wanted, pointer)
+                .map_err(|_| CaptureError::Incomplete)?;
+        }
+    }
+    Ok(wanted)
+}
+
 /// Rehearse only caller-trusted persisted capture, never a live repository.
 /// Returned bytes/ref checks do not authenticate the original capture.
 pub fn rehearsal_report(

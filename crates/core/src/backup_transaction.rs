@@ -483,6 +483,7 @@ pub fn capture_remote_git_report(
         &crate::inventory::RepoId,
         &str,
         bool,
+        bool,
     ),
     save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
     load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
@@ -504,7 +505,10 @@ pub fn capture_remote_git_report(
     }
     vacant_destination(destination)?;
     let claim = CaptureClaim::begin(snapshot, scratch)?;
-    let (provider, repo, path, wiki) = target;
+    let (provider, repo, path, wiki, lfs) = target;
+    if wiki && lfs {
+        return Err(StreamError::Invalid);
+    }
     let identity = provider
         .git_identity(repo, path)
         .map_err(|_| StreamError::Recovery)?;
@@ -516,6 +520,15 @@ pub fn capture_remote_git_report(
         .map_err(|_| StreamError::Recovery)?;
     let stage = crate::git_capture::acquire_github_mirror(git, scratch, &identity.0, wiki, &header)
         .map_err(|_| StreamError::Recovery)?;
+    let mut lfs_count = 0;
+    if lfs {
+        let wanted = crate::git_capture::lfs_pointers(git, stage.path())
+            .map_err(|_| StreamError::Recovery)?;
+        lfs_count = wanted.len();
+        if !wanted.is_empty() {
+            crate::lfs_capture::download(&identity.0, &header, &wanted, &stage.path().join("lfs"))?;
+        }
+    }
     drop(header);
     if provider
         .git_identity(repo, path)
@@ -525,9 +538,15 @@ pub fn capture_remote_git_report(
         return Err(StreamError::Recovery);
     }
     let component = if wiki { "wiki" } else { "git_objects" };
-    let plan = serde_json::json!({"schema_version":1,"artifacts":[{
+    let mut artifacts = vec![serde_json::json!({
         "component":component,"path":stage.path().join("mirror.git"),"format":"git_bundle"
-    }]});
+    })];
+    if lfs_count != 0 {
+        artifacts.push(serde_json::json!({
+            "component":"lfs","path":stage.path().join("lfs"),"format":"lfs_objects"
+        }));
+    }
+    let plan = serde_json::json!({"schema_version":1,"artifacts":artifacts});
     let mut report = capture_rehearsed_with_claim(
         snapshot,
         paths,
@@ -544,6 +563,8 @@ pub fn capture_remote_git_report(
     report["provider_git_atomic"] = false.into();
     report["provider_git_hidden_refs_verified"] = false.into();
     report["provider_git_lfs_verified"] = false.into();
+    report["selected_lfs_pointer_scan"] = lfs.into();
+    report["selected_lfs_downloaded_objects"] = lfs_count.into();
     Ok(report)
 }
 
