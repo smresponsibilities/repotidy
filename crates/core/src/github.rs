@@ -551,6 +551,40 @@ impl Github {
     }
 
     /// Only this compile-time read query can use GraphQL. No caller query text.
+    // The Git transport is separately scoped to GitHub HTTPS only. Read
+    // repository identity immediately before and after mirror acquisition.
+    pub(crate) fn git_identity(
+        &self,
+        repo: &RepoId,
+        path: &str,
+    ) -> Result<(String, bool), Failure> {
+        #[derive(Deserialize)]
+        struct Identity {
+            id: u64,
+            full_name: String,
+            has_wiki: bool,
+        }
+        if repo.host() != "github.com" || !crate::inventory::valid_path(path) {
+            return Err(Failure::InvalidPath);
+        }
+        let (identity, _): (Identity, _) = self.get(self.endpoint(&format!("repos/{path}"))?)?;
+        if identity.id != repo.provider_id() || !identity.full_name.eq_ignore_ascii_case(path) {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok((identity.full_name, identity.has_wiki))
+    }
+
+    pub(crate) fn git_authorization(&self) -> Result<zeroize::Zeroizing<String>, Failure> {
+        let token = self
+            .authorization
+            .to_str()
+            .map_err(|_| Failure::Unauthorized)?
+            .strip_prefix("Bearer ")
+            .ok_or(Failure::Unauthorized)?;
+        let bytes = zeroize::Zeroizing::new(format!("x-access-token:{token}"));
+        Ok(git_basic_header(bytes.as_bytes()))
+    }
+
     pub(crate) fn review_thread_page(
         &self,
         path: &str,
@@ -832,6 +866,30 @@ impl Github {
             Ok(Continuation::End)
         }
     }
+}
+
+// RFC 4648 standard base64. The only output is a zeroizing header buffer.
+fn git_basic_header(bytes: &[u8]) -> zeroize::Zeroizing<String> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = zeroize::Zeroizing::new(String::from("Authorization: Basic "));
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        result.push(ALPHABET[usize::from(a >> 2)] as char);
+        result.push(ALPHABET[usize::from((a & 3) << 4 | b >> 4)] as char);
+        result.push(if chunk.len() > 1 {
+            ALPHABET[usize::from((b & 15) << 2 | c >> 6)] as char
+        } else {
+            '='
+        });
+        result.push(if chunk.len() > 2 {
+            ALPHABET[usize::from(c & 63)] as char
+        } else {
+            '='
+        });
+    }
+    result
 }
 
 impl ReadPages for Github {
@@ -1974,6 +2032,40 @@ mod tests {
         assert!(result.warnings.contains("member_identity_unverified"));
         assert!(!result.absence_proven);
         assert_eq!(m.handle.join().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn git_header_is_scoped_and_identity_requires_exact_provider_id() {
+        for (input, expected) in [
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("x-access-token:fixture-only", "eC1hY2Nlc3MtdG9rZW46Zml4dHVyZS1vbmx5"),
+        ] {
+            assert_eq!(
+                git_basic_header(input.as_bytes()).as_str(),
+                format!("Authorization: Basic {expected}")
+            );
+        }
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":true
+        }));
+        let m = mock(vec![actor(), identity.clone(), identity]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        assert_eq!(
+            provider.git_identity(&repo, "fixture/repo"),
+            Ok(("fixture/repo".into(), true))
+        );
+        assert_eq!(
+            provider.git_identity(&RepoId::new("github.com", 43).unwrap(), "fixture/repo"),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(
+            provider.git_authorization().unwrap().as_str(),
+            git_basic_header(b"x-access-token:fixture-only").as_str()
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     #[test]

@@ -472,6 +472,76 @@ pub fn capture_forge_report(
     Ok(report)
 }
 
+/// Acquire a selected GitHub Git or wiki mirror with a same-snapshot claim,
+/// compare advertised refs and repository identity, then use the existing
+/// encrypted capture and independent bundle rehearsal. No remote writes.
+pub fn capture_remote_git_report(
+    snapshot: [u8; 32],
+    paths: (&Path, &Path, &Path),
+    target: (&crate::github::Github, &crate::inventory::RepoId, &str, bool),
+    save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<serde_json::Value, StreamError> {
+    let (destination, scratch, git) = paths;
+    if snapshot == [0; 32] || [destination, scratch, git].iter().any(|p| !p.is_absolute()) {
+        return Err(StreamError::Invalid);
+    }
+    let meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    vacant_destination(destination)?;
+    let claim = CaptureClaim::begin(snapshot, scratch)?;
+    let (provider, repo, path, wiki) = target;
+    let identity = provider
+        .git_identity(repo, path)
+        .map_err(|_| StreamError::Recovery)?;
+    if wiki && !identity.1 {
+        return Err(StreamError::Invalid);
+    }
+    let header = provider
+        .git_authorization()
+        .map_err(|_| StreamError::Recovery)?;
+    let stage = crate::git_capture::acquire_github_mirror(git, scratch, &identity.0, wiki, &header)
+        .map_err(|_| StreamError::Recovery)?;
+    drop(header);
+    if provider
+        .git_identity(repo, path)
+        .map_err(|_| StreamError::Recovery)?
+        != identity
+    {
+        return Err(StreamError::Recovery);
+    }
+    let component = if wiki { "wiki" } else { "git_objects" };
+    let plan = serde_json::json!({"schema_version":1,"artifacts":[{
+        "component":component,"path":stage.path().join("mirror.git"),"format":"git_bundle"
+    }]});
+    let mut report = capture_rehearsed_with_claim(
+        snapshot,
+        paths,
+        plan.to_string().as_bytes(),
+        save,
+        load,
+        Some(&claim),
+    )?;
+    stage.close().map_err(|_| StreamError::Io)?;
+    report["provider_repository_id"] = repo.provider_id().into();
+    report["provider_git_mirror_observed_this_session"] = true.into();
+    report["provider_git_wiki"] = wiki.into();
+    report["provider_git_advertised_refs_rechecked"] = true.into();
+    report["provider_git_atomic"] = false.into();
+    report["provider_git_hidden_refs_verified"] = false.into();
+    report["provider_git_lfs_verified"] = false.into();
+    Ok(report)
+}
+
 /// Acquire and independently rehearse one release's exact asset set. Private
 /// scratch is mandatory; plaintext staging is normally removed, not erased.
 pub fn capture_release_report(

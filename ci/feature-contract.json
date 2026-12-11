@@ -75,6 +75,7 @@
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
+      "git_capture::remote_tests::selected_remote_mirror_roundtrips_refs_and_head_without_source",
       "encrypted_git_pair_rehearsal_requires_trusted_git"
     ],
     "git_evidence": [
@@ -83,6 +84,7 @@
     ],
     "github": [
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
+      "github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id",
       "github::tests::exact_get_trace_and_101_rows",
       "github::tests::persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows",
       "github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors",
