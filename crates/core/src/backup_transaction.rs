@@ -977,6 +977,91 @@ mod tests {
     }
 
     #[test]
+    fn recovery_faults_preserve_prior_snapshot_and_never_mark_failed_verified() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("asset");
+        fs::write(&source, b"private fixture").unwrap();
+        let plan = serde_json::json!({
+            "schema_version":1,"artifacts":[{"component":"release_assets","path":source}]
+        });
+        let bytes = plan.to_string();
+        let prior = root.path().join("prior");
+        let keys = std::cell::RefCell::new(BTreeMap::new());
+        let save = |id: &[u8; 32], key: &[u8; 32]| {
+            keys.borrow_mut().insert(*id, Zeroizing::new(*key));
+            Ok(())
+        };
+        let load = |id: &[u8; 32]| {
+            keys.borrow()
+                .get(id)
+                .map(|key| Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        };
+        let scratch = root.path();
+        capture_rehearsed_report(
+            [21; 32],
+            (&prior, scratch, scratch),
+            bytes.as_bytes(),
+            save,
+            load,
+        )
+        .unwrap();
+        let original_manifest = fs::read(prior.join("manifest.sealed")).unwrap();
+        let original_asset = fs::read(prior.join("release-assets.sealed")).unwrap();
+
+        // Fail specifically at manifest key persistence, after the asset sealed.
+        let failed = root.path().join("failed");
+        let snapshot = [22; 32];
+        let manifest_id = context(&snapshot, "manifest");
+        assert!(capture_rehearsed_report(
+            snapshot,
+            (&failed, scratch, scratch),
+            bytes.as_bytes(),
+            |id, key| {
+                if id == &manifest_id {
+                    return Err(StreamError::Recovery);
+                }
+                save(id, key)
+            },
+            load,
+        )
+        .is_err());
+        assert!(failed.join("release-assets.sealed").is_file());
+        assert!(!failed.join("manifest.sealed").exists());
+        let report = capture_journal_report(snapshot, scratch).unwrap();
+        assert_eq!(report["retention_authorized"], false);
+        let journal = scratch.join(format!("repotidy-capture-{}", "16".repeat(32)));
+        assert!(journal.join("failed").is_file());
+        assert!(!journal.join("verified").exists());
+
+        // Wrong manifest key on independent rehearsal is not verification.
+        let failed = root.path().join("bad-key");
+        let snapshot = [23; 32];
+        assert!(capture_rehearsed_report(
+            snapshot,
+            (&failed, scratch, scratch),
+            bytes.as_bytes(),
+            save,
+            |_| Err(StreamError::Recovery),
+        )
+        .is_err());
+        let journal = scratch.join(format!("repotidy-capture-{}", "17".repeat(32)));
+        assert!(journal.join("failed").is_file());
+        assert!(!journal.join("verified").exists());
+
+        assert_eq!(
+            fs::read(prior.join("manifest.sealed")).unwrap(),
+            original_manifest
+        );
+        assert_eq!(
+            fs::read(prior.join("release-assets.sealed")).unwrap(),
+            original_asset
+        );
+        assert!(rehearse_selected([21; 32], &prior, scratch, load).is_ok());
+        assert_eq!(fs::read(source).unwrap(), b"private fixture");
+    }
+
+    #[test]
     fn independent_rehearsal_checks_ledger_and_missing_coverage() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("ledger.db");
