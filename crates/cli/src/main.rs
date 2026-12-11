@@ -9,7 +9,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID [--changes] --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy preferences record --db PATH --actor ID --selection ID --stdin --json\n       repotidy inventory-view --db PATH --preferences PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT --token-stdin --json\n       repotidy pull-threads OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy winget-presence PACKAGE VERSION --token-stdin --json\n       repotidy winget-content PACKAGE VERSION --token-stdin --json\n       repotidy scoop-manifest BUCKET PACKAGE --token-stdin --json\n       repotidy package-target OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy transfer-preflight OWNER/REPO ID TARGET_OWNER NAME --token-stdin --json\n       repotidy package-presence OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-history OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-first-add OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-preview scoop|brew|winget ARTIFACT --stdin --json\n       repotidy package-verify-preview KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-plan KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-scoop RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-brew RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy crate-index PACKAGE VERSION --json\n       repotidy brew-info KIND PACKAGE --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy knowledge recheck --db PATH HOST ID NAME REVISION --stdin --json\n       repotidy knowledge guideline OWNER/REPO ID COMMIT DOCUMENT --token-stdin --json\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy backup rehearse-bundle GIT CAPTURE SCRATCH --trusted --json\n       repotidy backup rehearse-portable SNAPSHOT CAPTURE SCRATCH GIT PACKAGE --key-stdin --trusted --json\n       repotidy retention preview --stdin --json\n       repotidy local status --stdin --json\n       repotidy local worktrees --stdin --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release verify-asset OWNER/REPO REPO_ID RELEASE_ID ASSET_ID NAME ARTIFACT SUMS --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release record --db PATH --actor ID --selection ID --stdin --json\n       repotidy release queue --db PATH --actor ID --selection ID --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy history --db PATH --actor ID --selection ID [--changes] --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy preferences record --db PATH --actor ID --selection ID --stdin --json\n       repotidy inventory-view --db PATH --preferences PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT [--view ABSOLUTE_JSON_FILE] --token-stdin --json\n       repotidy pull-threads OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy winget-presence PACKAGE VERSION --token-stdin --json\n       repotidy winget-content PACKAGE VERSION --token-stdin --json\n       repotidy scoop-manifest BUCKET PACKAGE --token-stdin --json\n       repotidy package-target OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy transfer-preflight OWNER/REPO ID TARGET_OWNER NAME --token-stdin --json\n       repotidy package-presence OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-history OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-first-add OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-preview scoop|brew|winget ARTIFACT --stdin --json\n       repotidy package-verify-preview KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-plan KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-scoop RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-brew RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy crate-index PACKAGE VERSION --json\n       repotidy brew-info KIND PACKAGE --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy knowledge recheck --db PATH HOST ID NAME REVISION --stdin --json\n       repotidy knowledge guideline OWNER/REPO ID COMMIT DOCUMENT --token-stdin --json\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy backup rehearse-bundle GIT CAPTURE SCRATCH --trusted --json\n       repotidy backup rehearse-portable SNAPSHOT CAPTURE SCRATCH GIT PACKAGE --key-stdin --trusted --json\n       repotidy retention preview --stdin --json\n       repotidy local status --stdin --json\n       repotidy local worktrees --stdin --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release verify-asset OWNER/REPO REPO_ID RELEASE_ID ASSET_ID NAME ARTIFACT SUMS --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release record --db PATH --actor ID --selection ID --stdin --json\n       repotidy release queue --db PATH --actor ID --selection ID --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -44,7 +44,10 @@ fn main() -> ExitCode {
         }
         ["scan", "--credential", actor, selection, "--json"] => stored_scan(actor, selection),
         ["pulls", "--token-stdin", "--json"] => pull_session(),
-        ["attention", limit, "--token-stdin", "--json"] => attention_session(limit),
+        ["attention", limit, "--token-stdin", "--json"] => attention_session(limit, None),
+        ["attention", limit, "--view", path, "--token-stdin", "--json"] => {
+            attention_session(limit, Some(Path::new(path)))
+        }
         ["pull-threads", path, id, number, "--token-stdin", "--json"] => {
             thread_session(path, id, number)
         }
@@ -258,21 +261,60 @@ fn thread_session(path: &str, id: &str, number: &str) -> Outcome {
     Outcome::Partial
 }
 
-fn attention_session(limit: &str) -> Outcome {
+fn attention_session(limit: &str, view: Option<&Path>) -> Outcome {
     let Ok(limit) = limit.parse::<usize>() else {
         return Outcome::Invalid;
     };
     if !(1..=20).contains(&limit) {
         return Outcome::Invalid;
     }
+    let view = match view.map(read_attention_view).transpose() {
+        Ok(view) => view,
+        Err(outcome) => return outcome,
+    };
     let provider = match connect_session() {
         Ok(provider) => provider,
         Err(outcome) => return outcome,
     };
+    if view
+        .as_ref()
+        .is_some_and(|view| !view.matches_scope(&provider.scope()))
+    {
+        println!("{}", failed_scan_json(Failure::Forbidden));
+        return Outcome::Blocked;
+    }
     let mut report = provider.attention_queue(limit);
+    if let Err(failure) = view.map(|view| view.apply(&mut report)).transpose() {
+        println!("{}", failed_scan_json(failure));
+        return Outcome::Operational;
+    }
     report["request_progress"] = serde_progress(&provider);
     println!("{report}");
     Outcome::Partial
+}
+
+fn read_attention_view(path: &Path) -> Result<repotidy_core::pull_evidence::AttentionView, Outcome> {
+    use std::io::Read;
+    if !path.is_absolute() {
+        return Err(Outcome::Invalid);
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|_| Outcome::Operational)?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 16384 {
+        return Err(Outcome::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(Outcome::Invalid);
+        }
+    }
+    let file = std::fs::File::open(path).map_err(|_| Outcome::Operational)?;
+    let mut bytes = Vec::new();
+    file.take(16385)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Outcome::Operational)?;
+    repotidy_core::pull_evidence::AttentionView::parse(&bytes).map_err(|_| Outcome::Invalid)
 }
 
 fn pull_session() -> Outcome {

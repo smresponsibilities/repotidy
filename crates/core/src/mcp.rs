@@ -105,8 +105,9 @@ pub fn serve(
                             let arguments = params.get("arguments");
                             let result = match params["name"].as_str() {
                                 Some("inventory_summary")
-                                    if arguments
-                                        .is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
+                                    if arguments.is_none_or(|v| {
+                                        v.as_object().is_some_and(|o| o.is_empty())
+                                    }) =>
                                 {
                                     Some(snapshot.group_summary())
                                 }

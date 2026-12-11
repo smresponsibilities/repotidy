@@ -152,6 +152,16 @@ def installed_cli(binary, name, out):
         run("invalid_package_preview",["package-preview","scoop","fixture.zip","--stdin","--json"],4,"{}")
         run("invalid_brew_preview",["package-preview","brew","fixture.tar.gz","--stdin","--json"],4,"{}")
         run("invalid_winget_preview",["package-preview","winget","fixture.zip","--stdin","--json"],4,"{}")
+        view_file = root / "attention-view.json"
+        view = {"schema_version":1,"scope":{"actor":{"host":"github.com","provider_id":1},"selection":2},
+                "actors":["contributor"],"upstream_ids":[]}
+        view_file.write_text(json.dumps(view), encoding="utf-8")
+        view_args = ["attention","10","--view",view_file,"--token-stdin","--json"]
+        run("attention_view_blocked",view_args,3,secret)
+        view["actors"] = ["unknown","unknown"]
+        view_file.write_text(json.dumps(view), encoding="utf-8")
+        run("attention_view_invalid",view_args,4,secret)
+        run("attention_view_relative",["attention","10","--view","relative.json","--token-stdin","--json"],4,secret)
         blocked = [
             ("transfer_preflight",["transfer-preflight","fixture/source","42","target","source","--token-stdin","--json"]),
             ("winget_plan",["package-plan","winget","7","9",root/"fixture.zip",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),

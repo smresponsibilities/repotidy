@@ -151,8 +151,11 @@ impl Snapshot {
             .iter()
             .map(|repo| (&repo.id, repo))
             .collect();
-        let new: std::collections::BTreeMap<_, _> =
-            self.repositories.iter().map(|repo| (&repo.id, repo)).collect();
+        let new: std::collections::BTreeMap<_, _> = self
+            .repositories
+            .iter()
+            .map(|repo| (&repo.id, repo))
+            .collect();
         let mut changed = Vec::new();
         let mut newly_observed = Vec::new();
         let mut not_observed = Vec::new();
