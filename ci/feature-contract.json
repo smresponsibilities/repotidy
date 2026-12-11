@@ -17,7 +17,8 @@
       "backup_manifest::tests::partial_capture_keeps_every_missing_component_visible"
     ],
     "backup_stream": [
-      "backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure"
+      "backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure",
+      "backup_stream::tests::injected_storage_full_during_sealing_never_publishes_or_persists_key"
     ],
     "backup_transaction": [
       "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
