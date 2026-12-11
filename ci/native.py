@@ -126,6 +126,17 @@ try:
     binary = Path("target/release") / name
     if os.name != "nt":
         interactive_terminal(binary)
+    else:
+        import sys
+        with tempfile.TemporaryDirectory(prefix="repotidy-conpty-sdk-") as root:
+            venv = Path(root) / "venv"
+            run("conpty-venv", [sys.executable, "-m", "venv", venv])
+            python = venv / "Scripts" / "python.exe"
+            run("conpty-install", [python, "-m", "pip", "--isolated", "install",
+                "--disable-pip-version-check", "--only-binary=:all:",
+                "--report", out / "conpty-install.json", "pywinpty==3.1.2"])
+            run("conpty-pip-check", [python, "-m", "pip", "check"])
+            run("conpty-lifecycle", [python, "ci/windows_terminal.py", binary, out])
     with tempfile.TemporaryDirectory(prefix="repotidy-ci-") as root:
         installed = Path(root) / name
         shutil.copy2(binary, installed)
