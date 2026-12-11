@@ -3,8 +3,7 @@
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
     valid_discussion_rows, valid_pull_details, valid_thread_membership, valid_thread_snapshot,
-    Discussion, Issue,
-    Release, ReleaseAsset, FORGE_ROW_LIMIT,
+    Discussion, Issue, Release, ReleaseAsset, FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -312,8 +311,8 @@ mod tests {
         assert!(!valid_pull_details(&detail, 43));
         detail.changed_files = 2;
         assert!(!valid_pull_details(&detail, 42));
-        let duplicate = serde_json::from_value(serde_json::to_value(&detail.files[0]).unwrap())
-            .unwrap();
+        let duplicate =
+            serde_json::from_value(serde_json::to_value(&detail.files[0]).unwrap()).unwrap();
         detail.files.push(duplicate);
         assert!(!valid_pull_details(&detail, 42));
         detail.files.pop();

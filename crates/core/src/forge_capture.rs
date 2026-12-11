@@ -123,7 +123,13 @@ pub(crate) fn valid_pull_details(detail: &PullDetails, repo: u64) -> bool {
                 && files.insert(&file.filename)
                 && matches!(
                     file.status.as_str(),
-                    "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged"
+                    "added"
+                        | "removed"
+                        | "modified"
+                        | "renamed"
+                        | "copied"
+                        | "changed"
+                        | "unchanged"
                 )
                 && file.additions.checked_add(file.deletions) == Some(file.changes)
                 && file.previous_filename.as_deref().is_none_or(label)
@@ -1695,7 +1701,10 @@ impl Github {
         let commits = commit_rows
             .iter()
             .map(|row| {
-                row["sha"].as_str().map(str::to_owned).ok_or(Failure::Malformed)
+                row["sha"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or(Failure::Malformed)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut files: Vec<PullFile> =
