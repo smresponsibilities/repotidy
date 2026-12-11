@@ -732,7 +732,9 @@ impl Ledger {
             return Err(LedgerError::Invalid);
         }
         let key = id.provider_id().to_string();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT INTO upstream VALUES (?1,?2,?3) ON CONFLICT(host,id) DO UPDATE SET path=excluded.path",
             params![id.host(),key,path])?;
         tx.execute(
@@ -746,7 +748,9 @@ impl Ledger {
     pub fn attach_workspace(&mut self, workspace: &RepoId, upstream: &RepoId) -> Result<()> {
         let key = workspace.provider_id().to_string();
         let parent = upstream.provider_id().to_string();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior: Option<(String, String, i64)> = tx
             .query_row(
                 "SELECT upstream_host,upstream_id,retired FROM workspace WHERE host=?1 AND id=?2",
@@ -790,7 +794,9 @@ impl Ledger {
             return Err(LedgerError::Invalid);
         }
         let key = upstream.provider_id().to_string();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prior: Option<String> = tx.query_row("SELECT body FROM recipe WHERE host=?1 AND upstream_id=?2 AND name=?3 AND revision=?4",
             params![upstream.host(),key,name,revision], |r| r.get(0)).optional()?;
         match prior {
@@ -1130,6 +1136,75 @@ mod tests {
 
     fn id(value: u64) -> RepoId {
         RepoId::new("github.com", value).unwrap()
+    }
+
+    #[test]
+    fn competing_immutable_writers_serialize_and_conflict_without_overwriting() {
+        use std::sync::{Arc, Barrier};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger.db");
+        let mut first = Ledger::open(&path).unwrap();
+        first.observe_upstream(&id(1), "fixture/upstream").unwrap();
+        let second = Ledger::open(&path).unwrap();
+        let gate = Arc::new(Barrier::new(2));
+        let other_gate = Arc::clone(&gate);
+        let other = std::thread::spawn(move || {
+            let mut db = second;
+            other_gate.wait();
+            db.record_recipe(&id(1), "manifest", 1, "second")
+        });
+        gate.wait();
+        let left = first.record_recipe(&id(1), "manifest", 1, "first");
+        let right = other.join().unwrap();
+        let expected = match (left, right) {
+            (Ok(()), Err(LedgerError::Conflict)) => "first",
+            (Err(LedgerError::Conflict), Ok(())) => "second",
+            pair => panic!("unexpected writer outcomes: {pair:?}"),
+        };
+        let reopened = Ledger::open_read_only(&path).unwrap();
+        assert_eq!(
+            reopened.recipe(&id(1), "manifest", 1).unwrap().as_deref(),
+            Some(expected)
+        );
+        assert_eq!(reopened.export_portable().unwrap().recipes.len(), 1);
+        first.record_recipe(&id(1), "manifest", 1, expected).unwrap();
+        assert_eq!(
+            first.record_recipe(&id(1), "manifest", 1, "third"),
+            Err(LedgerError::Conflict)
+        );
+    }
+
+    #[test]
+    fn portable_read_transaction_pins_all_tables_across_concurrent_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger.db");
+        let mut writer = Ledger::open(&path).unwrap();
+        writer.observe_upstream(&id(1), "fixture/old").unwrap();
+        let reader = Ledger::open_read_only(&path).unwrap();
+        let before = reader.export_portable().unwrap();
+        let pinned = reader.conn.unchecked_transaction().unwrap();
+        let initial: String = pinned
+            .query_row("SELECT path FROM upstream", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(initial, "fixture/old");
+        let tx = writer
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("UPDATE upstream SET path='fixture/new'", [])
+            .unwrap();
+        tx.execute("INSERT INTO alias VALUES ('github.com','1','fixture/new')", [])
+            .unwrap();
+        tx.execute("INSERT INTO recipe VALUES ('github.com','1','manifest',1,'new')", [])
+            .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(PortableLedger::read(&pinned).unwrap(), before);
+        pinned.commit().unwrap();
+        let after = reader.export_portable().unwrap();
+        assert_eq!(after.upstreams[0].2, "fixture/new");
+        assert_eq!(after.aliases.len(), 2);
+        assert_eq!(after.recipes.len(), 1);
+        assert_eq!(after.rebuild().unwrap().export_portable().unwrap(), after);
     }
 
     #[test]
