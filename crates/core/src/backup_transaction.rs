@@ -1166,7 +1166,11 @@ mod tests {
                     }
                     Ok(())
                 },
-                |id| store.load_recovery_key(id).map_err(|_| StreamError::Recovery),
+                |id| {
+                    store
+                        .load_recovery_key(id)
+                        .map_err(|_| StreamError::Recovery)
+                },
             );
             panic!("fixture child not killed: {result:?}");
         }
@@ -1207,10 +1211,18 @@ mod tests {
             prior,
             &prior_path,
             &[(Component::ReleaseAssets, &source)],
-            |id, key| store.save_recovery_key(id, key).map_err(|_| StreamError::Recovery),
+            |id, key| {
+                store
+                    .save_recovery_key(id, key)
+                    .map_err(|_| StreamError::Recovery)
+            },
         )
         .unwrap();
-        let load = |id: &[u8; 32]| store.load_recovery_key(id).map_err(|_| StreamError::Recovery);
+        let load = |id: &[u8; 32]| {
+            store
+                .load_recovery_key(id)
+                .map_err(|_| StreamError::Recovery)
+        };
         let before = rehearse_selected(prior, &prior_path, &root_path, load).unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1248,10 +1260,7 @@ mod tests {
             store.save_recovery_key(&orphan, &[17; 32]),
             Err(CredentialError::Exists)
         );
-        assert_eq!(
-            &*store.load_recovery_key(&orphan).unwrap(),
-            &*persisted
-        );
+        assert_eq!(&*store.load_recovery_key(&orphan).unwrap(), &*persisted);
         let journal = capture_journal_report(snapshot, &root_path).unwrap();
         assert_eq!(journal["retry_authorized"], false);
         assert_eq!(journal["retention_authorized"], false);
