@@ -199,3 +199,7 @@ Gate 9.2: native recovery and session credential writes/removals now acquire a n
 ## Candidate pinned inventory interface parity
 
 Gate 11.2: TUI and MCP pin the latest pair of observations with one SQLite statement. Both MCP protocol variants offer inventory_changes using the same Snapshot::changes_since as CLI history; missing predecessor produces explicit unknown. CLI inventory-page uses the same bounded page projection as MCP. Installed tests compare exact JSON and TUI change counts, reject scope override and invalid page bounds before DB creation. Legacy MCP calls now reject extra top-level parameters. All remain historical, read-only, without live authority. Other evidence families and real live interface parity remain open. Authored; execution pending.
+
+## Candidate supplemental historical interface parity
+
+Gate 11.2: MCP startup accepts explicitly selected absolute attention and release databases, reads them without creating files, validates selected scope through existing stores, and pins results for the session. Both protocol variants expose attention_history and release_queue with empty arguments only; absent selection produces unknown, not negative evidence. Installed tests compare attention JSON exactly and release decisions/scope against CLI, allowing independently sampled timestamps. No new live credential or mutation access. TUI already consumes the same store projections. Backup journal and other evidence families remain outside this change. Authored, execution pending.
