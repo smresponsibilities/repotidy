@@ -69,7 +69,9 @@ checksum:
             project.mkdir()
             (project / "go.mod").write_text("module example.invalid/fixture\n\ngo 1.22\n")
             (project / ".goreleaser.yaml").write_text(config)
+            (project / ".gitignore").write_text("/dist/\n")
             run("git", "init", "-q", "-b", "main", cwd=project)
+            run("git", "remote", "add", "origin", "https://github.com/fixture/fixture.git", cwd=project)
             # Separate caches avoid giving the second method the first one's warm cache.
             method_env = {"GOCACHE": str(root / (method + "-cache")),
                           "GOOS": "linux", "GOARCH": "amd64"}
