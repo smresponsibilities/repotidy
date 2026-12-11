@@ -27,6 +27,7 @@
       "backup_transaction::tests::capture_refuses_destination_or_scratch_inside_source_before_writes",
       "backup_transaction::tests::destination_preflight_refuses_existing_or_missing_parent",
       "backup_transaction::tests::empty_capture_claim_is_interrupted_not_absent",
+      "backup_transaction::tests::killed_capture_process_leaves_no_verified_manifest",
       "backup_transaction::tests::journal_claim_refuses_same_snapshot_and_records_failed_capture",
       "backup_transaction::tests::journal_inspection_never_promotes_markers_to_authority",
       "backup_transaction::tests::acquired_worktree_and_ledger_rehearse_without_sources",
