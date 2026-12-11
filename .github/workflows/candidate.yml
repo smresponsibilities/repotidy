@@ -36,6 +36,11 @@ jobs:
         run: python -m unittest discover -s ci -p test_coverage_contract.py -v
       - name: Locked dependency metadata
         run: cargo metadata --locked --format-version 1 > evidence/metadata.json
+      - name: Generate and verify locked workspace source SBOM
+        run: |
+          python ci/sbom.py --self-test
+          python ci/sbom.py evidence/metadata.json Cargo.lock "$GITHUB_SHA" evidence/workspace.cdx.json
+          sha256sum evidence/workspace.cdx.json | tee evidence/sbom-sha256.txt
       - name: Lint candidate without suppressing warnings
         run: |
           set -o pipefail

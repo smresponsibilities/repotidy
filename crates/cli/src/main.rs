@@ -293,7 +293,9 @@ fn attention_session(limit: &str, view: Option<&Path>) -> Outcome {
     Outcome::Partial
 }
 
-fn read_attention_view(path: &Path) -> Result<repotidy_core::pull_evidence::AttentionView, Outcome> {
+fn read_attention_view(
+    path: &Path,
+) -> Result<repotidy_core::pull_evidence::AttentionView, Outcome> {
     use std::io::Read;
     if !path.is_absolute() {
         return Err(Outcome::Invalid);

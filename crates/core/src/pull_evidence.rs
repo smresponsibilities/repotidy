@@ -587,8 +587,8 @@ impl AttentionView {
     }
 
     pub fn apply(&self, report: &mut serde_json::Value) -> Result<(), Failure> {
-        let scope = serde_json::from_value(report["scope"].clone())
-            .map_err(|_| Failure::Malformed)?;
+        let scope =
+            serde_json::from_value(report["scope"].clone()).map_err(|_| Failure::Malformed)?;
         if !self.matches_scope(&scope) {
             return Err(Failure::Forbidden);
         }
@@ -790,7 +790,8 @@ mod thread_binding_tests {
 
     #[test]
     fn saved_attention_view_never_discards_unknown_or_changes_coverage() {
-        let scope = serde_json::json!({"actor":{"host":"github.com","provider_id":1},"selection":2});
+        let scope =
+            serde_json::json!({"actor":{"host":"github.com","provider_id":1},"selection":2});
         let upstream = serde_json::json!({"host":"github.com","provider_id":42});
         let input = serde_json::json!({
             "schema_version":1,"scope":scope,"actors":["contributor"],"upstream_ids":[upstream]
@@ -809,13 +810,19 @@ mod thread_binding_tests {
         assert_eq!(report["rows"], original["rows"]);
         assert_eq!(report["search_failure"], original["search_failure"]);
         assert_eq!(report["absence_proven"], false);
-        assert_eq!(report["presentation"]["visible_row_indices"], serde_json::json!([0]));
+        assert_eq!(
+            report["presentation"]["visible_row_indices"],
+            serde_json::json!([0])
+        );
         assert_eq!(report["presentation"]["hidden_count"], 2);
-        assert_eq!(report["presentation"]["unknown_actor_count_before_filter"], 1);
+        assert_eq!(
+            report["presentation"]["unknown_actor_count_before_filter"],
+            1
+        );
         report["scope"]["selection"] = 3.into();
         assert_eq!(view.apply(&mut report), Err(Failure::Forbidden));
         let mut invalid = input.clone();
-        invalid["actors"] = serde_json::json!(["unknown","unknown"]);
+        invalid["actors"] = serde_json::json!(["unknown", "unknown"]);
         assert!(AttentionView::parse(invalid.to_string().as_bytes()).is_err());
         invalid["actors"] = serde_json::json!(["contributor"]);
         invalid["token"] = "forbidden".into();
