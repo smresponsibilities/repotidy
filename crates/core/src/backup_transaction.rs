@@ -459,9 +459,7 @@ pub fn capture_release_report(
     load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<serde_json::Value, StreamError> {
     let (destination, scratch, git) = paths;
-    if snapshot == [0; 32]
-        || [destination, scratch, git].iter().any(|p| !p.is_absolute())
-    {
+    if snapshot == [0; 32] || [destination, scratch, git].iter().any(|p| !p.is_absolute()) {
         return Err(StreamError::Invalid);
     }
     let meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
