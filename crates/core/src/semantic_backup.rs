@@ -306,8 +306,8 @@ mod tests {
         snapshot.state = "MERGED".into();
         assert!(!valid_thread_snapshot(&snapshot, &issue));
         snapshot.state = "OPEN".into();
-        let duplicate = serde_json::from_value(serde_json::to_value(&snapshot.threads[0]).unwrap())
-            .unwrap();
+        let duplicate =
+            serde_json::from_value(serde_json::to_value(&snapshot.threads[0]).unwrap()).unwrap();
         snapshot.threads.push(duplicate);
         assert!(!valid_thread_snapshot(&snapshot, &issue));
     }

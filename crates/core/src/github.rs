@@ -2492,7 +2492,10 @@ mod tests {
         assert_eq!(&trace[2..11], &trace[11..20]);
         assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
         assert_eq!(
-            trace.iter().filter(|line| line.starts_with("POST /graphql ")).count(),
+            trace
+                .iter()
+                .filter(|line| line.starts_with("POST /graphql "))
+                .count(),
             4
         );
     }
