@@ -179,6 +179,24 @@ pub fn restore_file(
     context: &[u8; 32],
     recovery: &[u8; 32],
 ) -> Result<(), StreamError> {
+    restore_file_with_writer(
+        source,
+        destination,
+        purpose,
+        context,
+        recovery,
+        |staged, bytes| staged.write_all(bytes),
+    )
+}
+
+fn restore_file_with_writer(
+    source: &Path,
+    destination: &Path,
+    purpose: Purpose,
+    context: &[u8; 32],
+    recovery: &[u8; 32],
+    mut write: impl FnMut(&mut tempfile::NamedTempFile, &[u8]) -> std::io::Result<()>,
+) -> Result<(), StreamError> {
     if !source.is_absolute() || *context == [0; 32] {
         return Err(StreamError::Invalid);
     }
@@ -213,7 +231,7 @@ pub fn restore_file(
                 &mut buf[..n + TAG],
             )
             .map_err(|_| StreamError::Authentication)?;
-        staged.write_all(plaintext).map_err(|_| StreamError::Io)?;
+        write(&mut staged, plaintext).map_err(|_| StreamError::Io)?;
         remaining -= n as u64;
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
@@ -296,6 +314,58 @@ mod tests {
             assert_eq!(fs::read(&source).unwrap(), bytes);
             assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
         }
+    }
+
+    #[test]
+    fn injected_storage_full_during_restore_preserves_existing_files() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let sealed = root.path().join("sealed");
+        let destination = root.path().join("restored");
+        let bytes = vec![7; CHUNK + 3];
+        fs::write(&source, &bytes).unwrap();
+        let mut recovery = Zeroizing::new([0; 32]);
+        let context = [8; 32];
+        seal_file(&source, &sealed, Purpose::LocalState, &context, |key| {
+            recovery.copy_from_slice(key);
+            Ok(())
+        })
+        .unwrap();
+        let original = fs::read(&sealed).unwrap();
+        for fail_at in 0..2 {
+            let mut writes = 0;
+            let result = restore_file_with_writer(
+                &sealed,
+                &destination,
+                Purpose::LocalState,
+                &context,
+                &recovery,
+                |staged, data| {
+                    let index = writes;
+                    writes += 1;
+                    if index == fail_at {
+                        staged.write_all(&data[..data.len() / 2])?;
+                        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+                    }
+                    staged.write_all(data)
+                },
+            );
+            assert_eq!(result, Err(StreamError::Io));
+            assert_eq!(writes, fail_at + 1);
+            assert!(!destination.exists());
+            assert_eq!(fs::read(&sealed).unwrap(), original);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+        restore_file(
+            &sealed,
+            &destination,
+            Purpose::LocalState,
+            &context,
+            &recovery,
+        )
+        .unwrap();
+        assert_eq!(fs::read(destination).unwrap(), bytes);
     }
 
     #[test]
