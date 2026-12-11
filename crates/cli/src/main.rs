@@ -1523,12 +1523,19 @@ fn tui_command(args: &[&str]) -> Outcome {
             }
             None => None,
         };
-        Dashboard::new(&snapshot, changes.as_ref(), knowledge.as_ref(), releases.as_ref())
+        Dashboard::new(
+            &snapshot,
+            changes.as_ref(),
+            knowledge.as_ref(),
+            releases.as_ref(),
+        )
     } else {
         Dashboard::new(&repotidy_core::report::demo(), None, None, None)
     };
     let result = match dimensions {
-        Some((width, height)) => render_text(&dashboard, width, height).map(|text| print!("{text}")),
+        Some((width, height)) => {
+            render_text(&dashboard, width, height).map(|text| print!("{text}"))
+        }
         None => run(dashboard),
     };
     if result.is_ok() {

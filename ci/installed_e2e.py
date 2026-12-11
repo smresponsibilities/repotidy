@@ -20,6 +20,50 @@ def require_coverage(log, target, out):
     (out / "feature-coverage.json").write_text(json.dumps(result, indent=2))
     assert all(not row["missing"] for row in rows.values()), result
 
+def terminal_pty_smoke(binary, root, out, name):
+    """Interactive native terminal lifecycle on POSIX; never an emulated Windows console."""
+    import fcntl
+    import pty
+    import select
+    import struct
+    import termios
+    import time
+
+    master, slave = pty.openpty()
+    process = None
+    transcript = bytearray()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 100, 0, 0))
+        original = termios.tcgetattr(slave)
+        process = subprocess.Popen(
+            [str(binary), "tui", "--demo"], cwd=root,
+            stdin=slave, stdout=slave, stderr=slave,
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+        deadline = time.monotonic() + 15
+        sent = False
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                transcript.extend(os.read(master, 65536))
+            if len(transcript) > 1024 * 1024:
+                raise AssertionError("terminal output exceeds fixture budget")
+            if not sent and b"HISTORICAL" in transcript and b"NOT LIVE AUTHORITY" in transcript:
+                os.write(master, b"q")
+                sent = True
+            if process.poll() is not None and b"\x1b[?1049l" in transcript:
+                break
+        assert sent and process.poll() == 2, (process.poll(), bytes(transcript[-1000:]))
+        assert b"\x1b[?1049h" in transcript and b"\x1b[?1049l" in transcript
+        assert termios.tcgetattr(slave) == original, "terminal settings were not restored"
+        (out / f"terminal-{name}.ansi").write_bytes(transcript)
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        os.close(master)
+        os.close(slave)
+
+
 def installed_cli(binary, name, out):
     """Run actual installed executable; no live credentials or API traffic."""
     binary = Path(binary).resolve()
@@ -103,6 +147,9 @@ def installed_cli(binary, name, out):
         (out / f"terminal-{name}.txt").write_text(screen, encoding="utf-8")
         assert "Resize" in run("tui_small",["tui","--demo","--render","10","4"],2)
         run("tui_noninteractive_refusal",["tui","--demo"],4)
+        if os.name == "posix":
+            terminal_pty_smoke(binary, root, out, name)
+            rows.append({"case":"tui_pty_lifecycle","exit":2,"expected":2})
         assert hashlib.sha256(db.read_bytes()).hexdigest() == before
         report = root / "historical.html"
         report_args = ["report","--db",db,"--actor","1","--selection","2","--output",report]

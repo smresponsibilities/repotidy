@@ -11,7 +11,13 @@ use serde_json::Value;
 use std::io;
 
 const TABS: [&str; 7] = [
-    "Inventory", "Changes", "Groups", "Knowledge", "Releases", "Attention", "Backup",
+    "Inventory",
+    "Changes",
+    "Groups",
+    "Knowledge",
+    "Releases",
+    "Attention",
+    "Backup",
 ];
 
 /// Control characters and non-ASCII formatting are never emitted to the terminal.
@@ -19,14 +25,25 @@ fn inert(value: &str) -> String {
     value
         .chars()
         .take(512)
-        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
         .collect()
 }
 
 fn json_rows(value: Option<&Value>, field: &str) -> Vec<String> {
     value
         .and_then(|report| report[field].as_array())
-        .map(|rows| rows.iter().take(1000).map(|row| inert(&row.to_string())).collect())
+        .map(|rows| {
+            rows.iter()
+                .take(1000)
+                .map(|row| inert(&row.to_string()))
+                .collect()
+        })
         .unwrap_or_else(|| vec!["UNKNOWN: no selected historical evidence".into()])
 }
 
@@ -66,10 +83,16 @@ impl Dashboard {
             Some(report) => {
                 let mut rows = vec![format!(
                     "Changed: {} | Newly observed: {} | Not observed: {}",
-                    report["changed_count"], report["newly_observed_count"], report["not_observed_count"]
+                    report["changed_count"],
+                    report["newly_observed_count"],
+                    report["not_observed_count"]
                 )];
                 for field in ["changed", "newly_observed", "not_observed"] {
-                    rows.extend(json_rows(Some(report), field).into_iter().map(|row| format!("{field}: {row}")));
+                    rows.extend(
+                        json_rows(Some(report), field)
+                            .into_iter()
+                            .map(|row| format!("{field}: {row}")),
+                    );
                 }
                 if report["truncated"] == true {
                     rows.push("PARTIAL: change list truncated".into());
@@ -81,13 +104,19 @@ impl Dashboard {
         Self {
             heading: format!(
                 "HISTORICAL / STALE | {} | actor {} selection {} | observed {}",
-                if snapshot.failure.is_none() { "source complete then" } else { "PARTIAL source" },
+                if snapshot.failure.is_none() {
+                    "source complete then"
+                } else {
+                    "PARTIAL source"
+                },
                 snapshot.scope.actor.provider_id(),
                 snapshot.scope.selection,
                 snapshot.observed_at
             ),
             rows: [
-                inventory, change_rows, group_rows,
+                inventory,
+                change_rows,
+                group_rows,
                 json_rows(knowledge, "upstreams"),
                 json_rows(releases, "rows"),
                 vec!["UNKNOWN: no persisted attention queue supplied; no live scan".into()],
@@ -119,7 +148,10 @@ impl Dashboard {
         if self.searching {
             match key.code {
                 KeyCode::Esc | KeyCode::Enter => self.searching = false,
-                KeyCode::Backspace => { self.query.pop(); self.cursor = 0; }
+                KeyCode::Backspace => {
+                    self.query.pop();
+                    self.cursor = 0;
+                }
                 KeyCode::Char(c) if c.is_ascii_graphic() || c == ' ' => {
                     if self.query.len() < 100 {
                         self.query.push(c);
@@ -143,7 +175,10 @@ impl Dashboard {
                 self.query.clear();
             }
             KeyCode::Char('/') => self.searching = true,
-            KeyCode::Char('x') => { self.query.clear(); self.cursor = 0; }
+            KeyCode::Char('x') => {
+                self.query.clear();
+                self.cursor = 0;
+            }
             KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Down => self.cursor = self.cursor.saturating_add(1),
             KeyCode::PageUp => self.cursor = self.cursor.saturating_sub(10),
@@ -165,12 +200,20 @@ impl Dashboard {
         let areas = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3), Constraint::Min(1), Constraint::Length(2),
+                Constraint::Length(3),
+                Constraint::Min(1),
+                Constraint::Length(2),
             ])
             .split(area);
         frame.render_widget(
-            Paragraph::new(format!("{}\n[{}]  {}/{}", self.heading, TABS[self.tab], self.tab + 1, TABS.len()))
-                .block(Block::default().borders(Borders::BOTTOM)),
+            Paragraph::new(format!(
+                "{}\n[{}]  {}/{}",
+                self.heading,
+                TABS[self.tab],
+                self.tab + 1,
+                TABS.len()
+            ))
+            .block(Block::default().borders(Borders::BOTTOM)),
             areas[0],
         );
         let rows = self.filtered();
@@ -187,16 +230,28 @@ impl Dashboard {
                     let selected = index == self.cursor;
                     let marker = if selected { "> " } else { "  " };
                     let item = ListItem::new(format!("{marker}{row}"));
-                    if selected { item.style(Style::default().add_modifier(Modifier::BOLD)) } else { item }
+                    if selected {
+                        item.style(Style::default().add_modifier(Modifier::BOLD))
+                    } else {
+                        item
+                    }
                 })
                 .collect()
         };
-        let title = format!("{} of {} | NOT LIVE AUTHORITY", rows.len(), self.rows[self.tab].len());
-        frame.render_widget(List::new(items).block(Block::default().borders(Borders::ALL).title(title)), areas[1]);
+        let title = format!(
+            "{} of {} | NOT LIVE AUTHORITY",
+            rows.len(),
+            self.rows[self.tab].len()
+        );
+        frame.render_widget(
+            List::new(items).block(Block::default().borders(Borders::ALL).title(title)),
+            areas[1],
+        );
         frame.render_widget(
             Paragraph::new(format!(
                 "{} / search: {}\nTab/←/→ view | ↑↓ scroll | x clear | q quit",
-                if self.searching { "EDIT" } else { "READ ONLY" }, inert(&self.query)
+                if self.searching { "EDIT" } else { "READ ONLY" },
+                inert(&self.query)
             )),
             areas[2],
         );
@@ -206,12 +261,20 @@ impl Dashboard {
 /// Actual Ratatui buffer rendering, deterministic and independent of TTY.
 pub fn render_text(dashboard: &Dashboard, width: u16, height: u16) -> io::Result<String> {
     if !(1..=200).contains(&width) || !(1..=100).contains(&height) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "terminal dimensions"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "terminal dimensions",
+        ));
     }
     let mut terminal = Terminal::new(TestBackend::new(width, height))?;
     terminal.draw(|frame| dashboard.draw(frame))?;
     let mut text = String::new();
-    for row in terminal.backend().buffer().content.chunks(usize::from(width)) {
+    for row in terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(usize::from(width))
+    {
         for cell in row {
             text.push_str(cell.symbol());
         }
@@ -259,15 +322,21 @@ mod tests {
         assert!(render_text(&dashboard, 10, 4).unwrap().contains("Resize"));
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert!(!dashboard.key(key(KeyCode::Tab)));
-        assert!(render_text(&dashboard, 100, 18).unwrap().contains("two historical observations"));
+        assert!(render_text(&dashboard, 100, 18)
+            .unwrap()
+            .contains("two historical observations"));
         for _ in 0..4 {
             dashboard.key(key(KeyCode::Tab));
         }
-        assert!(render_text(&dashboard, 100, 18).unwrap().contains("UNKNOWN"));
+        assert!(render_text(&dashboard, 100, 18)
+            .unwrap()
+            .contains("UNKNOWN"));
         dashboard.key(key(KeyCode::Char('/')));
         dashboard.key(key(KeyCode::Char('z')));
         dashboard.key(key(KeyCode::Enter));
-        assert!(render_text(&dashboard, 100, 18).unwrap().contains("not absence proof"));
+        assert!(render_text(&dashboard, 100, 18)
+            .unwrap()
+            .contains("not absence proof"));
         assert!(dashboard.key(key(KeyCode::Char('q'))));
         assert_eq!(inert("abc\u{1b}[31m"), "abc?[31m");
     }
