@@ -778,3 +778,10 @@ fn tui_render_is_read_only_and_invalid_dimensions_are_refused() {
     let non_terminal = invoke(&["tui", "--demo"]);
     assert_eq!(non_terminal.status.code(), Some(4));
 }
+
+#[test]
+fn graphql_inventory_refuses_invalid_organization_before_authentication() {
+    let invalid = invoke(&["scan-graphql", "--org", "../bad", "1", "--token-stdin", "--json"]);
+    assert_eq!(invalid.status.code(), Some(4));
+    assert!(invalid.stdout.is_empty());
+}

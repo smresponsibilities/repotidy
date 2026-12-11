@@ -325,6 +325,39 @@ impl Github {
         Ok(data)
     }
 
+    /// Explicit owner-only GraphQL traversal; organization scopes are separate
+    /// observations and never inserted into a personal snapshot.
+    pub fn graphql_inventory_report(
+        &self,
+        organization: Option<(&str, u64)>,
+        page_budget: usize,
+    ) -> serde_json::Value {
+        let scope = self.scope();
+        let mut pages = GraphqlInventory {
+            provider: self,
+            organization,
+            total: None,
+            observed: 0,
+        };
+        let result = crate::inventory::scan(&mut pages, scope, page_budget.min(100));
+        let mut report = result.json();
+        report["transport"] = serde_json::json!("graphql_static_query");
+        report["coverage"] = serde_json::json!(if organization.is_some() {
+            "explicit selected organization, credential-visible owned repositories only"
+        } else {
+            "credential-visible personal owned repositories only"
+        });
+        report["organization"] = organization.map_or(serde_json::Value::Null, |(login, id)| {
+            serde_json::json!({"login":login,"provider_id":id})
+        });
+        report["provider_total"] = serde_json::json!(pages.total);
+        report["request_progress"] = self.request_progress_json();
+        report["atomic_snapshot"] = serde_json::json!(false);
+        report["all_authorized_scopes_accounted"] = serde_json::json!(false);
+        report["retention_authorized"] = serde_json::json!(false);
+        report
+    }
+
     fn decode<T: DeserializeOwned>(
         &self,
         response: reqwest::blocking::Response,
@@ -510,6 +543,124 @@ impl ReadPages for Github {
     }
 }
 
+const PERSONAL_INVENTORY: &str = "query OwnedInventory($cursor:String){viewer{databaseId login repositories(first:100,after:$cursor,ownerAffiliations:[OWNER],affiliations:[OWNER],orderBy:{field:NAME,direction:ASC}){totalCount nodes{fullDatabaseId nameWithOwner isFork isArchived} pageInfo{hasNextPage endCursor}}}}";
+const ORGANIZATION_INVENTORY: &str = "query OrganizationInventory($login:String!,$cursor:String){viewer{databaseId login} organization(login:$login){databaseId login repositories(first:100,after:$cursor,ownerAffiliations:[OWNER],affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],orderBy:{field:NAME,direction:ASC}){totalCount nodes{fullDatabaseId nameWithOwner isFork isArchived} pageInfo{hasNextPage endCursor}}}}";
+
+struct GraphqlInventory<'a> {
+    provider: &'a Github,
+    organization: Option<(&'a str, u64)>,
+    total: Option<usize>,
+    observed: usize,
+}
+
+fn positive_id(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let text = value.as_str()?;
+        let id = text.parse::<u64>().ok()?;
+        (id.to_string() == text).then_some(id)
+    }).filter(|id| *id > 0)
+}
+
+impl ReadPages for GraphqlInventory<'_> {
+    fn page(&mut self, scope: &Scope, cursor: Option<&str>) -> Result<Page, Failure> {
+        if scope != &self.provider.scope {
+            return Err(Failure::Forbidden);
+        }
+        if cursor.is_some_and(|value| {
+            value.is_empty() || value.len() > 2048 || value.chars().any(char::is_control)
+        }) {
+            return Err(Failure::MissingCursor);
+        }
+        let expected_login = self.provider.actor_login.as_deref().ok_or(Failure::Malformed)?;
+        let body = match self.organization {
+            Some((login, id)) => {
+                if id == 0 || !crate::inventory::valid_path(&format!("{login}/repo")) {
+                    return Err(Failure::InvalidPath);
+                }
+                serde_json::json!({"query":ORGANIZATION_INVENTORY,
+                    "variables":{"login":login,"cursor":cursor}})
+            }
+            None => serde_json::json!({"query":PERSONAL_INVENTORY,"variables":{"cursor":cursor}}),
+        };
+        let response = self.provider.request_with_query(
+            self.provider.endpoint("graphql")?, None, Some(&body),
+        )?;
+        let (data, _): (serde_json::Value, _) = self.provider.decode(response)?;
+        if data.get("errors").is_some_and(|errors| {
+            !errors.as_array().is_some_and(Vec::is_empty)
+        }) {
+            return Err(Failure::SearchIncomplete);
+        }
+        let viewer = &data["data"]["viewer"];
+        if positive_id(&viewer["databaseId"]) != Some(scope.actor.provider_id())
+            || !viewer["login"].as_str().is_some_and(|login| login.eq_ignore_ascii_case(expected_login))
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let (owner, connection) = match self.organization {
+            Some((login, id)) => {
+                let org = &data["data"]["organization"];
+                if positive_id(&org["databaseId"]) != Some(id)
+                    || !org["login"].as_str().is_some_and(|value| value.eq_ignore_ascii_case(login))
+                {
+                    return Err(Failure::EvidenceChanged);
+                }
+                (login, &org["repositories"])
+            }
+            None => (expected_login, &viewer["repositories"]),
+        };
+        let total = connection["totalCount"].as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value <= 100_000)
+            .ok_or(Failure::Malformed)?;
+        if self.total.is_some_and(|previous| previous != total) {
+            return Err(Failure::EvidenceChanged);
+        }
+        self.total = Some(total);
+        let rows = connection["nodes"].as_array().ok_or(Failure::Malformed)?;
+        if rows.len() > PAGE_SIZE {
+            return Err(Failure::Malformed);
+        }
+        let mut repositories = Vec::new();
+        for row in rows {
+            let path = row["nameWithOwner"].as_str().ok_or(Failure::Malformed)?;
+            if !crate::inventory::valid_path(path)
+                || !path.split_once('/').is_some_and(|(login, _)| login.eq_ignore_ascii_case(owner))
+            {
+                return Err(Failure::EvidenceChanged);
+            }
+            let id = positive_id(&row["fullDatabaseId"]).and_then(|id| RepoId::new(HOST, id))
+                .ok_or(Failure::Malformed)?;
+            repositories.push(Repository {
+                id, path:path.to_owned(),
+                fork:row["isFork"].as_bool().ok_or(Failure::Malformed)?,
+                archived:row["isArchived"].as_bool().ok_or(Failure::Malformed)?,
+            });
+        }
+        let count = self.observed.checked_add(repositories.len()).ok_or(Failure::Malformed)?;
+        let info = &connection["pageInfo"];
+        let has_next = info["hasNextPage"].as_bool().ok_or(Failure::Malformed)?;
+        let next = info["endCursor"].as_str().filter(|value| {
+            !value.is_empty() && value.len() <= 2048 && !value.chars().any(char::is_control)
+        });
+        let continuation = if count > total || (!has_next && count != total) {
+            Continuation::Invalid(Failure::EvidenceChanged)
+        } else if has_next {
+            if repositories.is_empty() || count >= total {
+                Continuation::Invalid(Failure::EvidenceChanged)
+            } else if let Some(next) = next {
+                Continuation::Next(next.to_owned())
+            } else {
+                Continuation::Invalid(Failure::MissingCursor)
+            }
+        } else {
+            Continuation::End
+        };
+        self.observed = count;
+        Ok(Page {repositories, continuation})
+    }
+}
+
 fn numeric_header(headers: &HeaderMap, name: &str) -> Option<u64> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
@@ -597,11 +748,23 @@ mod tests {
                     stream.read_exact(&mut body).unwrap();
                     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     let query = value["query"].as_str().unwrap();
-                    assert!(query.starts_with("query ReviewThreads("));
                     assert!(!query.contains("mutation"));
-                    assert_eq!(value["variables"]["owner"], "upstream");
-                    assert_eq!(value["variables"]["name"], "project");
-                    assert_eq!(value["variables"]["number"], 7);
+                    match query {
+                        PERSONAL_INVENTORY => {
+                            assert!(value["variables"].as_object().unwrap().len() == 1);
+                            assert!(value["variables"].get("cursor").is_some());
+                        }
+                        ORGANIZATION_INVENTORY => {
+                            assert_eq!(value["variables"]["login"], "fixture-org");
+                            assert!(value["variables"].get("cursor").is_some());
+                        }
+                        _ => {
+                            assert!(query.starts_with("query ReviewThreads("));
+                            assert_eq!(value["variables"]["owner"], "upstream");
+                            assert_eq!(value["variables"]["name"], "project");
+                            assert_eq!(value["variables"]["number"], 7);
+                        }
+                    }
                 }
                 if headers.contains("X-Fixture-Expect-Conditional: yes") {
                     assert!(text
@@ -618,6 +781,53 @@ mod tests {
             traces
         });
         Mock { base, handle }
+    }
+
+    fn graphql_fixture(owner: &str, from: u64, count: u64, total: u64, next: bool) -> serde_json::Value {
+        let nodes: Vec<_> = (from..from+count).map(|id| serde_json::json!({
+            "fullDatabaseId":id.to_string(),"nameWithOwner":format!("{owner}/repo-{id}"),
+            "isFork":false,"isArchived":false
+        })).collect();
+        serde_json::json!({"totalCount":total,"nodes":nodes,
+            "pageInfo":{"hasNextPage":next,"endCursor":if next {Some("opaque-page-2")}else{None}}})
+    }
+
+    #[test]
+    fn static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors() {
+        let actor = || (200, String::new(), r#"{"id":42,"login":"fixture"}"#.to_owned());
+        let viewer = |repos: serde_json::Value| serde_json::json!({"data":{"viewer":{
+            "databaseId":42,"login":"fixture","repositories":repos}}});
+        let response = |value: serde_json::Value| (200, String::new(), value.to_string());
+        let m = mock(vec![actor(),
+            response(viewer(graphql_fixture("fixture", 1, 100, 101, true))),
+            response(viewer(graphql_fixture("fixture", 101, 1, 101, false)))]);
+        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(None, 10);
+        assert_eq!(report["completeness"],"complete");
+        assert_eq!(report["repositories"].as_array().unwrap().len(),101);
+        assert_eq!(report["all_authorized_scopes_accounted"],false);
+        assert_eq!(m.handle.join().unwrap().len(),3);
+
+        let m = mock(vec![actor(),
+            response(viewer(graphql_fixture("fixture", 1, 100, 101, true))),
+            response(serde_json::json!({"data":null,"errors":[{"message":"fixture"}]}))]);
+        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(None, 10);
+        assert_eq!(report["completeness"],"partial");
+        assert_eq!(report["repositories"].as_array().unwrap().len(),100);
+        assert_eq!(m.handle.join().unwrap().len(),3);
+
+        let m = mock(vec![actor(),response(serde_json::json!({"data":{
+            "viewer":{"databaseId":42,"login":"fixture"},
+            "organization":{"databaseId":7,"login":"fixture-org",
+                "repositories":graphql_fixture("fixture-org",1,1,1,false)}
+        }}))]);
+        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(Some(("fixture-org",7)), 10);
+        assert_eq!(report["completeness"],"complete");
+        assert_eq!(report["organization"]["provider_id"],7);
+        assert_eq!(report["retention_authorized"],false);
+        assert_eq!(m.handle.join().unwrap().len(),2);
     }
 
     #[test]

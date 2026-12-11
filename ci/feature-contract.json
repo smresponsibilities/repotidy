@@ -62,6 +62,7 @@
     "github": [
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
       "github::tests::exact_get_trace_and_101_rows",
+      "github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors",
       "github::tests::successful_last_quota_response_is_preserved_and_stops_further_requests"
     ],
     "inventory": [
@@ -170,6 +171,7 @@
     ],
     "cli": [
       "version_and_help",
+      "graphql_inventory_refuses_invalid_organization_before_authentication",
       "tui_render_is_read_only_and_invalid_dimensions_are_refused",
       "live_scan_is_blocked_in_ci_without_reading_credentials",
       "report_creates_new_file_without_overwriting",
