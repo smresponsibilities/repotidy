@@ -1391,6 +1391,9 @@ impl Github {
         if headers.contains_key(LINK) || releases.len() >= 100 {
             return Err(Failure::PageBudget);
         }
+        let label = |value: &str| {
+            !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
+        };
         let mut seen = BTreeSet::new();
         let mut assets_seen = BTreeSet::new();
         // Aggregate serialized metadata is bounded as well as each HTTP body.
@@ -1398,7 +1401,7 @@ impl Github {
             .map_err(|_| Failure::Malformed)?
             .len();
         for release in &mut releases {
-            if release.id == 0 || !seen.insert(release.id) || release.tag_name.is_empty() {
+            if release.id == 0 || !seen.insert(release.id) || !label(&release.tag_name) {
                 return Err(Failure::Malformed);
             }
             let mut url = self.endpoint(&format!("{prefix}/releases/{}/assets", release.id))?;
@@ -1408,7 +1411,7 @@ impl Github {
                 return Err(Failure::PageBudget);
             }
             for asset in &assets {
-                if asset.id == 0 || !assets_seen.insert(asset.id) || asset.name.is_empty() {
+                if asset.id == 0 || !assets_seen.insert(asset.id) || !label(&asset.name) {
                     return Err(Failure::Malformed);
                 }
             }
@@ -1449,6 +1452,11 @@ impl Github {
                 || issue.number == 0
                 || !seen.insert(issue.id)
                 || !numbers.insert(issue.number)
+                || !matches!(issue.state.as_str(), "open" | "closed")
+                || issue
+                    .pull_request
+                    .as_ref()
+                    .is_some_and(|value| !value.is_object())
             {
                 return Err(Failure::Malformed);
             }
