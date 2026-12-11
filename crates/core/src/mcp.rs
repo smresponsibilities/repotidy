@@ -99,10 +99,14 @@ fn modern_request(id: &Value, message: &Value, snapshot: &Snapshot) -> Value {
         }
         Some("server/discover") => modern_response(
             id,
-            json!({"supportedVersions":[MODERN_VERSION,VERSION],"capabilities":{"tools":{}}}),
+            json!({"supportedVersions":[MODERN_VERSION,VERSION],"capabilities":{"tools":{}},
+                "cacheScope":"private","ttlMs":0}),
         ),
         Some("ping") => modern_response(id, json!({})),
-        Some("tools/list") => modern_response(id, json!({"tools":[tool(),page_tool()]})),
+        Some("tools/list") => modern_response(
+            id,
+            json!({"tools":[tool(),page_tool()],"cacheScope":"private","ttlMs":0}),
+        ),
         Some("tools/call")
             if fields
                 .keys()
@@ -252,6 +256,12 @@ mod tests {
         );
         assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
         assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 2);
+        for row in &rows[1..=2] {
+            assert_eq!(row["result"]["cacheScope"], "private");
+            assert_eq!(row["result"]["ttlMs"], 0);
+        }
+        assert!(rows[0]["result"].get("cacheScope").is_none());
+        assert!(rows[0]["result"].get("ttlMs").is_none());
         assert_eq!(rows[3]["error"]["code"], -32602);
         assert_eq!(rows[4]["error"]["code"], -32022);
         assert_eq!(rows[5]["error"]["code"], -32602);
@@ -300,6 +310,8 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[1]["result"]["tools"][0]["name"], "inventory_summary");
+        assert!(rows[1]["result"].get("cacheScope").is_none());
+        assert!(rows[1]["result"].get("ttlMs").is_none());
         assert_eq!(
             rows[2]["result"]["structuredContent"]["live_authority"],
             false
