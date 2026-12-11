@@ -425,6 +425,7 @@ pub fn capture_forge_report(
         }
     }
     vacant_destination(destination)?;
+    refuse_existing_capture_claim(snapshot, scratch)?;
     let (provider, repo, path) = target;
     let observation = provider
         .forge_observation(repo, path)
@@ -474,6 +475,7 @@ pub fn capture_release_report(
         }
     }
     vacant_destination(destination)?;
+    refuse_existing_capture_claim(snapshot, scratch)?;
     let staging = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
     let (provider, repo, path, release_id) = target;
     provider
@@ -490,6 +492,18 @@ pub fn capture_release_report(
     report["provider_release_id"] = release_id.into();
     report["provider_provenance_verified"] = false.into();
     Ok(report)
+}
+
+// Read-only early refusal avoids downloading new private data for a known
+// interrupted or previously completed attempt. The actual exclusive claim
+// remains in CaptureJournal::begin; this check is not a concurrency lock.
+fn refuse_existing_capture_claim(snapshot: [u8; 32], scratch: &Path) -> Result<(), StreamError> {
+    let name: String = snapshot.iter().map(|byte| format!("{byte:02x}")).collect();
+    match fs::symlink_metadata(scratch.join(format!("repotidy-capture-{name}"))) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(StreamError::Io),
+        Ok(_) => Err(StreamError::Exists),
+    }
 }
 
 /// The journal is a non-authoritative local attempt record and same-scratch
