@@ -523,7 +523,9 @@ mod tests {
         let snapshot = crate::report::demo();
         let root = tempfile::tempdir().unwrap();
         let id = [8; 32];
-        let journal = root.path().join(format!("repotidy-capture-{}", "08".repeat(32)));
+        let journal = root
+            .path()
+            .join(format!("repotidy-capture-{}", "08".repeat(32)));
         std::fs::create_dir(&journal).unwrap();
         for phase in ["staged", "captured", "verified"] {
             std::fs::write(journal.join(phase), b"repotidy-capture-journal-v1\n").unwrap();
@@ -540,14 +542,23 @@ mod tests {
             &json!({"name":"backup_journal"}),
         )
         .unwrap();
-        assert_eq!(report["journal"]["journal_state"], "verified_marker_observed");
+        assert_eq!(
+            report["journal"]["journal_state"],
+            "verified_marker_observed"
+        );
         for key in [
-            "journal_scope_authenticated", "live_authority", "restore_rehearsed",
-            "retention_authorized", "retry_authorized", "remote_mutation",
+            "journal_scope_authenticated",
+            "live_authority",
+            "restore_rehearsed",
+            "retention_authorized",
+            "retry_authorized",
+            "remote_mutation",
         ] {
             assert_eq!(report[key], false);
         }
-        assert!(Supplemental::default().with_journal(id, root.path()).is_err());
+        assert!(Supplemental::default()
+            .with_journal(id, root.path())
+            .is_err());
         assert!(Supplemental::load(&snapshot.scope, None, None, 1)
             .unwrap()
             .with_journal([0; 32], root.path())
