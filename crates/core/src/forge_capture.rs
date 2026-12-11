@@ -1322,7 +1322,9 @@ impl Github {
         let mut seen = BTreeSet::new();
         let mut assets_seen = BTreeSet::new();
         // Aggregate serialized metadata is bounded as well as each HTTP body.
-        let mut bytes = serde_json::to_vec(&releases).map_err(|_| Failure::Malformed)?.len();
+        let mut bytes = serde_json::to_vec(&releases)
+            .map_err(|_| Failure::Malformed)?
+            .len();
         for release in &mut releases {
             if release.id == 0 || !seen.insert(release.id) || release.tag_name.is_empty() {
                 return Err(Failure::Malformed);
@@ -1338,7 +1340,12 @@ impl Github {
                     return Err(Failure::Malformed);
                 }
             }
-            bytes = bytes.checked_add(serde_json::to_vec(&assets).map_err(|_| Failure::Malformed)?.len())
+            bytes = bytes
+                .checked_add(
+                    serde_json::to_vec(&assets)
+                        .map_err(|_| Failure::Malformed)?
+                        .len(),
+                )
                 .ok_or(Failure::Oversized)?;
             if bytes > 15 * 1024 * 1024 {
                 return Err(Failure::Oversized);
@@ -1353,7 +1360,12 @@ impl Github {
         if headers.contains_key(LINK) || issues.len() >= 100 {
             return Err(Failure::PageBudget);
         }
-        bytes = bytes.checked_add(serde_json::to_vec(&issues).map_err(|_| Failure::Malformed)?.len())
+        bytes = bytes
+            .checked_add(
+                serde_json::to_vec(&issues)
+                    .map_err(|_| Failure::Malformed)?
+                    .len(),
+            )
             .ok_or(Failure::Oversized)?;
         if bytes > 15 * 1024 * 1024 {
             return Err(Failure::Oversized);

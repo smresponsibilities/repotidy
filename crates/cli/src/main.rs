@@ -1281,12 +1281,16 @@ fn capture_forge(snapshot: &str, paths: (&str, &str, &str), target: (&str, &str)
     let Some(snapshot) = repotidy_core::recovery_export::snapshot_id(snapshot) else {
         return Outcome::Invalid;
     };
-    let (path,id) = target;
-    let Some(repo) = id.parse::<u64>().ok().and_then(|id| RepoId::new("github.com", id)) else {
+    let (path, id) = target;
+    let Some(repo) = id
+        .parse::<u64>()
+        .ok()
+        .and_then(|id| RepoId::new("github.com", id))
+    else {
         return Outcome::Invalid;
     };
-    let paths = (Path::new(paths.0),Path::new(paths.1),Path::new(paths.2));
-    if !valid_path(path) || [paths.0,paths.1,paths.2].iter().any(|p| !p.is_absolute()) {
+    let paths = (Path::new(paths.0), Path::new(paths.1), Path::new(paths.2));
+    if !valid_path(path) || [paths.0, paths.1, paths.2].iter().any(|p| !p.is_absolute()) {
         return Outcome::Invalid;
     }
     let provider = match connect_session() {
@@ -1296,9 +1300,23 @@ fn capture_forge(snapshot: &str, paths: (&str, &str, &str), target: (&str, &str)
     let Ok(store) = NativeStore::open() else {
         return Outcome::Blocked;
     };
-    let save = |id: &[u8;32], key: &[u8;32]| store.save_recovery_key(id,key).map_err(|_| StreamError::Recovery);
-    let load = |id: &[u8;32]| store.load_recovery_key(id).map_err(|_| StreamError::Recovery);
-    match repotidy_core::backup_transaction::capture_forge_report(snapshot,paths,(&provider,&repo,path),save,load) {
+    let save = |id: &[u8; 32], key: &[u8; 32]| {
+        store
+            .save_recovery_key(id, key)
+            .map_err(|_| StreamError::Recovery)
+    };
+    let load = |id: &[u8; 32]| {
+        store
+            .load_recovery_key(id)
+            .map_err(|_| StreamError::Recovery)
+    };
+    match repotidy_core::backup_transaction::capture_forge_report(
+        snapshot,
+        paths,
+        (&provider, &repo, path),
+        save,
+        load,
+    ) {
         Ok(report) => {
             println!("{report}");
             Outcome::Partial

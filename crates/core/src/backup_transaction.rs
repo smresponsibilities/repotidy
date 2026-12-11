@@ -374,7 +374,11 @@ pub fn capture_forge_report(
 ) -> Result<serde_json::Value, StreamError> {
     use std::io::Write;
     let (destination, scratch, git) = paths;
-    if snapshot == [0; 32] || [destination, scratch, git].iter().any(|path| !path.is_absolute()) {
+    if snapshot == [0; 32]
+        || [destination, scratch, git]
+            .iter()
+            .any(|path| !path.is_absolute())
+    {
         return Err(StreamError::Invalid);
     }
     let meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
@@ -392,7 +396,9 @@ pub fn capture_forge_report(
         return Err(StreamError::Invalid);
     }
     let (provider, repo, path) = target;
-    let observation = provider.forge_observation(repo, path).map_err(|_| StreamError::Recovery)?;
+    let observation = provider
+        .forge_observation(repo, path)
+        .map_err(|_| StreamError::Recovery)?;
     let bytes = Zeroizing::new(serde_json::to_vec(&observation).map_err(|_| StreamError::Invalid)?);
     if bytes.len() > 16 * 1024 * 1024 {
         return Err(StreamError::Oversized);
@@ -403,7 +409,8 @@ pub fn capture_forge_report(
     let plan = serde_json::json!({"schema_version":1,"artifacts":[{
         "component":"forge_metadata","path":file.path(),"format":"forge_observation_v1"
     }]});
-    let mut report = capture_rehearsed_report(snapshot, paths, plan.to_string().as_bytes(), save, load)?;
+    let mut report =
+        capture_rehearsed_report(snapshot, paths, plan.to_string().as_bytes(), save, load)?;
     file.close().map_err(|_| StreamError::Io)?;
     report["provider_acquisition_observed_this_session"] = true.into();
     report["provider_repository_id"] = repo.provider_id().into();

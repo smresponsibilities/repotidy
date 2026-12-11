@@ -1031,7 +1031,7 @@ mod tests {
         };
         let response = |v: serde_json::Value| (200, String::new(), v.to_string());
         let m = mock(vec![
-            actor(),
+            (200, String::new(), r#"{"id":42,"login":"fixture"}"#.into()),
             response(membership(7, "fixture-org", true)),
             response(membership(8, "fixture-other", false)),
             response(org(graphql_fixture("fixture-org", 1, 100, 101, true))),
@@ -1976,36 +1976,52 @@ mod tests {
     #[test]
     fn acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output() {
         use crate::backup_stream::StreamError;
-        let identity = (200,String::new(),r#"{"id":42,"full_name":"fixture/repo","has_wiki":true}"#.into());
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":true}"#.into(),
+        );
         let m = mock(vec![actor(),identity.clone(),
             (200,String::new(),"[]".into()),
             (200,String::new(),r#"[{"id":11,"number":1,"title":"fixture-private-title","body":null,"state":"open"}]"#.into()),
             identity]);
-        let provider = Github::connect_at("fixture-only",m.base.clone()).unwrap();
-        let repo = RepoId::new("github.com",42).unwrap();
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
         let root = tempfile::tempdir().unwrap();
         let dest = root.path().join("capture");
         let keys = std::cell::RefCell::new(BTreeMap::new());
-        let save = |id: &[u8;32], key: &[u8;32]| {
-            keys.borrow_mut().insert(*id,zeroize::Zeroizing::new(*key));
+        let save = |id: &[u8; 32], key: &[u8; 32]| {
+            keys.borrow_mut().insert(*id, zeroize::Zeroizing::new(*key));
             Ok(())
         };
-        let load = |id: &[u8;32]| keys.borrow().get(id).map(|key| zeroize::Zeroizing::new(**key)).ok_or(StreamError::Recovery);
+        let load = |id: &[u8; 32]| {
+            keys.borrow()
+                .get(id)
+                .map(|key| zeroize::Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        };
         let report = crate::backup_transaction::capture_forge_report(
-            [23;32],(&dest,root.path(),root.path()),(&provider,&repo,"fixture/repo"),save,load
-        ).unwrap();
-        assert_eq!(report["provider_acquisition_observed_this_session"],true);
-        assert_eq!(report["selected_forge_metadata_structure_verified"],true);
-        assert_eq!(report["retention_authorized"],false);
+            [23; 32],
+            (&dest, root.path(), root.path()),
+            (&provider, &repo, "fixture/repo"),
+            save,
+            load,
+        )
+        .unwrap();
+        assert_eq!(report["provider_acquisition_observed_this_session"], true);
+        assert_eq!(report["selected_forge_metadata_structure_verified"], true);
+        assert_eq!(report["retention_authorized"], false);
         assert!(!report.to_string().contains("fixture-private-title"));
         for entry in std::fs::read_dir(&dest).unwrap() {
             let entry = entry.unwrap();
             let bytes = std::fs::read(entry.path()).unwrap();
-            assert!(!bytes.windows(b"fixture-private-title".len()).any(|w| w == b"fixture-private-title"));
+            assert!(!bytes
+                .windows(b"fixture-private-title".len())
+                .any(|w| w == b"fixture-private-title"));
         }
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(),2);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(),5);
+        assert_eq!(trace.len(), 5);
         assert!(trace.iter().all(|line| line.starts_with("GET ")));
     }
 
