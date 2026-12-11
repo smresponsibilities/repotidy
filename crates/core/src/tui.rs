@@ -54,6 +54,7 @@ pub struct Dashboard {
     cursor: usize,
     query: String,
     searching: bool,
+    focused: bool,
 }
 
 impl Dashboard {
@@ -126,6 +127,7 @@ impl Dashboard {
             cursor: 0,
             query: String::new(),
             searching: false,
+            focused: true,
         }
     }
 
@@ -220,6 +222,23 @@ impl Dashboard {
         false
     }
 
+    // Focus changes affect presentation only. Historical data is never
+    // implicitly refreshed from a provider or promoted to live evidence.
+    fn handle_event(&mut self, event: Event) -> bool {
+        match event {
+            Event::Key(key) => self.key(key),
+            Event::FocusGained => {
+                self.focused = true;
+                false
+            }
+            Event::FocusLost => {
+                self.focused = false;
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn draw(&self, frame: &mut Frame<'_>) {
         let area = frame.area();
         if area.width < 20 || area.height < 8 {
@@ -279,7 +298,13 @@ impl Dashboard {
         frame.render_widget(
             Paragraph::new(format!(
                 "{} / search: {}\nTab/←/→ view | ↑↓ scroll | x clear | q quit",
-                if self.searching { "EDIT" } else { "READ ONLY" },
+                if !self.focused {
+                    "UNFOCUSED"
+                } else if self.searching {
+                    "EDIT"
+                } else {
+                    "READ ONLY"
+                },
                 inert(&self.query)
             )),
             areas[2],
@@ -319,7 +344,12 @@ struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
         let _ = terminal::disable_raw_mode();
-        let _ = crossterm::execute!(io::stdout(), LeaveAlternateScreen, crossterm::cursor::Show);
+        let _ = crossterm::execute!(
+            io::stdout(),
+            event::DisableFocusChange,
+            LeaveAlternateScreen,
+            crossterm::cursor::Show
+        );
     }
 }
 
@@ -328,14 +358,18 @@ pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _restore = Restore;
     let mut stdout = io::stdout();
-    crossterm::execute!(stdout, EnterAlternateScreen, crossterm::cursor::Hide)?;
+    crossterm::execute!(
+        stdout,
+        EnterAlternateScreen,
+        crossterm::cursor::Hide,
+        event::EnableFocusChange
+    )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     loop {
         terminal.draw(|frame| dashboard.draw(frame))?;
-        if let Event::Key(key) = event::read()? {
-            if dashboard.key(key) {
-                return Ok(());
-            }
+        while !event::poll(std::time::Duration::from_millis(250))? {}
+        if dashboard.handle_event(event::read()?) {
+            return Ok(());
         }
     }
 }
@@ -343,6 +377,21 @@ pub fn run(mut dashboard: Dashboard) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_changes_never_refresh_or_promote_historical_evidence() {
+        let snapshot = crate::report::demo();
+        let mut dashboard = Dashboard::new(&snapshot, None, None, None);
+        let before = render_text(&dashboard, 100, 18).unwrap();
+        assert!(!dashboard.handle_event(Event::FocusLost));
+        let unfocused = render_text(&dashboard, 100, 18).unwrap();
+        assert!(unfocused.contains("UNFOCUSED"));
+        assert!(unfocused.contains("NOT LIVE AUTHORITY"));
+        assert!(!dashboard.handle_event(Event::FocusGained));
+        assert_eq!(render_text(&dashboard, 100, 18).unwrap(), before);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(dashboard.handle_event(Event::Key(ctrl_c)));
+    }
 
     #[test]
     fn terminal_buffer_navigation_search_and_unknowns() {
