@@ -19,6 +19,10 @@ jobs:
           mkdir -p evidence
           git rev-parse HEAD > evidence/base.txt
           test "$(cat evidence/base.txt)" = "$GITHUB_SHA"
+          git rev-parse 'HEAD^{tree}' | tee evidence/source-tree.txt
+          sha256sum Cargo.lock | tee evidence/lock-sha256.txt
+          rustc -vV | tee evidence/rustc.txt
+          cargo --version | tee evidence/cargo-version.txt
       - name: Strict formatting check (never rewrite passing candidate)
         id: fmt
         run: cargo fmt --all -- --check

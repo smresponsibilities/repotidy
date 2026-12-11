@@ -12,8 +12,8 @@ Outstanding: reqwest/octocrab and gix/git2 equivalent runs, remaining competitor
 
 | Acceptance checkbox (from issue) | Initial status |
 |---|---|
-| cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked at same commit. | Evidence met at certified checkpoint; latest HEAD re-certification required |
-| Native run of built binary --version/--help and fixture smoke on each supported platform; exact compiler, host, lock hash, logs and artifact hashes. | Evidence met at certified checkpoint; latest HEAD re-certification required |
+| cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked at same commit. | Evidence met at c670d58 (48760466971); subsequent candidate requires re-certification |
+| Native run of built binary --version/--help and fixture smoke on each supported platform; exact compiler, host, lock hash, logs and artifact hashes. | Evidence met at c670d58 (48760466971); subsequent candidate requires re-certification |
 | Re-run 14 offline Git/SQLite assertions in Rust; compare equivalent semantics, not speed alone. | Open / partial or not yet verified |
 | No access to real account tokens; HTTP trace proves no remote writes. Publish limitations and evidence grade. | Open / partial or not yet verified |
 | Complete separate P0 evidence checklist before claiming P0 closed; no unsafe test merely to unblock. | Open / partial or not yet verified |
@@ -31,7 +31,7 @@ Outstanding: static GraphQL, nested cursors, resumable checkpoints, persistent p
 | Mock traces: 101 and 1,000 repos, duplicate IDs, renamed paths, missing/repeated cursor, 304 missing cache, 403/429, 200 partial errors, cross-host Link and cancellation. | Open / partial or not yet verified |
 | Successful page followed by error remains partial; positive protection retained; no auth secret leakage, no mutation operations available in read binary. | Open / partial or not yet verified |
 | Explain classification and coverage per scope; stable JSON golden, account switching isolation, cold/warm request counts. | Open / partial or not yet verified |
-| Native smoke runs in CI at exact SHA. No automatic real-account scanning in CI. | Evidence met at certified checkpoint; latest HEAD re-certification required |
+| Native smoke runs in CI at exact SHA. No automatic real-account scanning in CI. | Evidence met at c670d58 (48760466971); subsequent candidate requires re-certification |
 
 ## #4 — [E03 / MVP] Fork-independent upstream knowledge, recipes and eligibility ledger
 
@@ -280,3 +280,10 @@ Run [48670617185](https://github.com/smresponsibilities/repotidy/actions/runs/48
 | native-x86_64-apple-darwin | [16468882221](https://github.com/smresponsibilities/repotidy/actions/runs/48670617185/artifacts/16468882221) | `9a94c1ea5cd536e7c7c7fd8b9800fd81abc89a1ab613ec4e13f7e89feea9dd22` |
 
 Three original CI/fixture criteria have checkpoint evidence; 55 other original criteria remain open, and latest exact-head recertification remains mandatory for all applicable runtime criteria. Native fixture install is not native installation of generated production package manifests. No issue is closed. Added explicit all-protection and PR/obligation invalidation regression, bounded historical output and thread identity regression; new tests not yet executed.
+
+## Exact checkpoint and native upgrade candidate (2026-12-11)
+
+- Full run [48760466971](https://github.com/smresponsibilities/repotidy/actions/runs/48760466971) completed success, 18/18 jobs, exact branch c670d58e3f3427c61e48fb46d5a89230d8c2ef80; tested merge e11076edeff27e16af517e2831e1803ab22c7a4f. Both Git trees are 6008e7c2f04b4f8afe477216b12a447891a5cbb5. Linux candidate log: 44 + 142 + 7 + 8 + 2 + 1 = 204 passed Rust tests, no failed or ignored. Windows workspace has two fewer platform-specific tests, with independent doc-test rerun on each native platform. Strict fmt, Clippy, locked release build, feature contract, installed journeys, four native platform families, eight credential jobs, browser, security and pinned competitor all passed. Certification artifact 16510769285 SHA-256 be9d7ded6a82b6826f2ed5495f05b70afcc1265eea59be7c42fe233396b66e3b. Native artifacts: Linux 16511216966, Windows 16510809793, Intel macOS 16511726040, Apple Silicon 16509868730. Artifact API archive digests, not signatures or independently extracted binaries.
+- New candidate adds native DEB, PKG and MSI package version 0.1.0 -> 0.1.1 transactions, checks installed receipt/registry version and exact binary SHA-256, reruns installed CLI journeys after upgrade, requires cleanup, and records native artifact checksums/source tree/lock/compiler. Both packages intentionally contain the same candidate binary: this proves package lifecycle only, not migration between two published application releases. WinGet validates a synthetic MSI manifest, not installation through the production WinGet channel. No signing, publication, owner credentials, or remote mutation.
+- Local independent Debian probe ran on a temporary dpkg root with a synthetic shell payload: build/install 0.1.0, query version, hash and execute, upgrade 0.1.1, query version, hash and execute, remove and verify absence; all commands exited 0. No Rust/Cargo or GitHub DNS in local environment; no local application compilation or actual macOS/Windows test claim. Native candidate must receive fresh exact-head full CI. No acceptance checkbox closed.
+- References: https://manpages.debian.org/unstable/dpkg/dpkg-query.1.en.html ; https://keith.github.io/xcode-man-pages/pkgbuild.1.html ; https://documentation.help/WiX-3.10.1/majorupgrade.html .
