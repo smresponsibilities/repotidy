@@ -2298,9 +2298,11 @@ mod tests {
             releases.clone(),
             assets.clone(),
             issues.clone(),
+            deep_empty(),
             releases,
             assets,
             issues,
+            deep_empty(),
             identity,
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
@@ -2312,10 +2314,86 @@ mod tests {
         assert!(!result.complete_backup);
         assert!(result.omitted.contains(&"release asset bytes"));
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(), 9);
+        assert_eq!(trace.len(), 11);
         assert!(trace.iter().all(|line| line.starts_with("GET ")));
         assert!(trace[3].starts_with("GET /repos/fixture/repo/releases/7/assets?"));
-        assert_eq!(&trace[2..5], &trace[5..8]);
+        assert_eq!(&trace[2..6], &trace[6..10]);
+    }
+
+    #[test]
+    fn forge_discussions_paginate_and_bind_parent_without_following_links() {
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","state":"open","pull_request":{}
+        }]));
+        let mut comments = deep_json(serde_json::json!([{
+            "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+            "body":"first"
+        }]));
+        comments.1 = "Link: <{origin}/repositories/42/issues/1/comments?per_page=100&page=2>; rel=\"next\"\r\n".into();
+        let later = deep_json(serde_json::json!([{
+            "id":82,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+            "body":"later"
+        }]));
+        let reviews = deep_json(serde_json::json!([{
+            "id":91,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
+            "body":"review","state":"COMMENTED"
+        }]));
+        let inline = deep_json(serde_json::json!([{
+            "id":92,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
+            "body":"inline","pull_request_review_id":91
+        }]));
+        let pass = vec![deep_empty(), issue, comments, later, reviews, inline];
+        let mut responses = vec![actor(), identity.clone()];
+        responses.extend(pass.clone());
+        responses.extend(pass);
+        responses.push(identity);
+        let m = mock(responses);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let result = client.forge_observation(&repo, "fixture/repo").unwrap();
+        assert_eq!(result.discussions[0].comments.len(), 2);
+        assert_eq!(result.discussions[0].reviews[0]["id"], 91);
+        assert_eq!(result.discussions[0].review_comments[0]["id"], 92);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 15);
+        assert_eq!(&trace[2..8], &trace[8..14]);
+        assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+    }
+
+    #[test]
+    fn forge_discussions_reject_hostile_links_and_wrong_parent() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for hostile in [false, true] {
+            let identity = deep_json(serde_json::json!({
+                "id":42,"full_name":"fixture/repo","has_wiki":false
+            }));
+            let issue = deep_json(serde_json::json!([{
+                "id":11,"number":1,"title":"Fixture","state":"open"
+            }]));
+            let mut comments = deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/9",
+                "body":"wrong parent"
+            }]));
+            if hostile {
+                comments.1 = "Link: <https://example.invalid/next>; rel=\"next\"\r\n".into();
+            }
+            let m = mock(vec![actor(), identity, deep_empty(), issue, comments]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let expected = if hostile {
+                Failure::WrongHost
+            } else {
+                Failure::Malformed
+            };
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(error) if error == expected
+            ));
+            assert_eq!(m.handle.join().unwrap().len(), 5);
+        }
     }
 
     #[test]
@@ -2349,9 +2427,11 @@ mod tests {
                 release.clone(),
                 asset.clone(),
                 issue.clone(),
+                deep_empty(),
                 repeat[0].clone(),
                 repeat[1].clone(),
                 repeat[2].clone(),
+                deep_empty(),
             ]);
             let provider = Github::connect_at("fixture-only", m.base).unwrap();
             let root = tempfile::tempdir().unwrap();
@@ -2369,8 +2449,8 @@ mod tests {
             assert!(!dest.exists());
             assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
             let trace = m.handle.join().unwrap();
-            assert_eq!(trace.len(), 8);
-            assert_eq!(&trace[2..5], &trace[5..8]);
+            assert_eq!(trace.len(), 10);
+            assert_eq!(&trace[2..6], &trace[6..10]);
             assert!(trace.iter().all(|line| line.starts_with("GET ")));
         }
     }
@@ -2501,8 +2581,16 @@ mod tests {
             identity.clone(),
             releases.clone(),
             issues.clone(),
+            deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+                "body":"fixture-private-comment"
+            }])),
             releases,
             issues,
+            deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+                "body":"fixture-private-comment"
+            }])),
             identity,
         ]);
         let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
@@ -2532,16 +2620,20 @@ mod tests {
         assert_eq!(report["selected_forge_metadata_structure_verified"], true);
         assert_eq!(report["retention_authorized"], false);
         assert!(!report.to_string().contains("fixture-private-title"));
+        assert!(!report.to_string().contains("fixture-private-comment"));
         for entry in std::fs::read_dir(&dest).unwrap() {
             let entry = entry.unwrap();
             let bytes = std::fs::read(entry.path()).unwrap();
             assert!(!bytes
                 .windows(b"fixture-private-title".len())
                 .any(|w| w == b"fixture-private-title"));
+            assert!(!bytes
+                .windows(b"fixture-private-comment".len())
+                .any(|w| w == b"fixture-private-comment"));
         }
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(), 7);
+        assert_eq!(trace.len(), 9);
         assert!(trace.iter().all(|line| line.starts_with("GET ")));
     }
 

@@ -38,6 +38,40 @@ pub struct Issue {
     pub pull_request: Option<serde_json::Value>,
 }
 
+type ForgeFamilies = (Vec<Release>, Vec<Issue>, Vec<Discussion>);
+pub(crate) const FORGE_ROW_LIMIT: usize = 1000;
+const FORGE_BYTES: usize = 15 * 1024 * 1024;
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discussion {
+    pub issue_number: u64,
+    pub comments: Vec<serde_json::Value>,
+    pub reviews: Vec<serde_json::Value>,
+    pub review_comments: Vec<serde_json::Value>,
+}
+
+// Provider response content remains inert JSON in encrypted backup staging.
+// The selected parent binding is checked against the canonical GitHub API URL.
+pub(crate) fn valid_discussion_rows(
+    rows: &[serde_json::Value],
+    parent: &str,
+    binding: &str,
+    seen: &mut BTreeSet<u64>,
+) -> bool {
+    rows.len() <= FORGE_ROW_LIMIT
+        && rows.iter().all(|row| {
+            let Some(id) = row.get("id").and_then(serde_json::Value::as_u64) else {
+                return false;
+            };
+            let body = row.get("body");
+            id != 0
+                && seen.insert(id)
+                && row.get(binding).and_then(serde_json::Value::as_str) == Some(parent)
+                && body.is_some_and(|body| body.is_null() || body.is_string())
+        })
+}
+
 #[derive(Deserialize)]
 struct Identity {
     id: u64,
@@ -1034,6 +1068,7 @@ pub struct ForgeObservation {
     pub has_wiki: bool,
     pub releases: Vec<Release>,
     pub issues_and_pulls: Vec<Issue>,
+    pub discussions: Vec<Discussion>,
     pub observed_at: u64,
     pub complete_backup: bool,
     pub omitted: Vec<&'static str>,
@@ -1394,9 +1429,10 @@ impl Github {
         if before.id != repo.provider_id() || !before.full_name.eq_ignore_ascii_case(path) {
             return Err(Failure::EvidenceChanged);
         }
-        let (releases, issues) = self.forge_families(&prefix)?;
-        let (repeated_releases, repeated_issues) = self.forge_families(&prefix)?;
-        if releases != repeated_releases || issues != repeated_issues {
+        let prefix = format!("repos/{}", before.full_name);
+        let (releases, issues, discussions) = self.forge_families(&prefix, before.id)?;
+        let repeated = self.forge_families(&prefix, before.id)?;
+        if releases != repeated.0 || issues != repeated.1 || discussions != repeated.2 {
             return Err(Failure::EvidenceChanged);
         }
         let (after, _): (Identity, _) = self.get(self.endpoint(&prefix)?)?;
@@ -1412,6 +1448,7 @@ impl Github {
             has_wiki: before.has_wiki,
             releases,
             issues_and_pulls: issues,
+            discussions,
             observed_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
@@ -1419,8 +1456,7 @@ impl Github {
             omitted: vec![
                 "release asset bytes",
                 "wiki Git objects",
-                "issue comments",
-                "PR reviews and threads",
+                "PR thread resolution and complete PR details",
                 "permissions and settings",
                 "secrets",
                 "actions artifacts",
@@ -1432,68 +1468,69 @@ impl Github {
     // Re-read all selected typed fields, sorted by stable IDs so harmless
     // provider ordering changes are not confused with changed evidence.
     // The shared session request/deadline budget remains authoritative.
-    fn forge_families(&self, prefix: &str) -> Result<(Vec<Release>, Vec<Issue>), Failure> {
-        let mut url = self.endpoint(&format!("{prefix}/releases"))?;
-        url.query_pairs_mut().append_pair("per_page", "100");
-        let (mut releases, headers): (Vec<Release>, _) = self.get(url)?;
-        if headers.contains_key(LINK) || releases.len() >= 100 {
-            return Err(Failure::PageBudget);
+    fn forge_pages<T: serde::de::DeserializeOwned + Serialize>(
+        &self,
+        path: &str,
+        repository_id: u64,
+        bytes: &mut usize,
+    ) -> Result<Vec<T>, Failure> {
+        let mut result = Vec::new();
+        for page in 1..=10 {
+            let (rows, headers): (Vec<T>, _) = self.get(self.deep_url(path, page)?)?;
+            let count = rows.len();
+            if count > 100 {
+                return Err(Failure::Malformed);
+            }
+            *bytes = bytes
+                .checked_add(
+                    serde_json::to_vec(&rows)
+                        .map_err(|_| Failure::Malformed)?
+                        .len(),
+                )
+                .ok_or(Failure::Oversized)?;
+            if *bytes > FORGE_BYTES {
+                return Err(Failure::Oversized);
+            }
+            result.extend(rows);
+            if !self.deep_next(path, repository_id, page, count, &headers)? {
+                return Ok(result);
+            }
         }
+        Err(Failure::PageBudget)
+    }
+
+    fn forge_families(
+        &self,
+        prefix: &str,
+        repository_id: u64,
+    ) -> Result<ForgeFamilies, Failure> {
+        let mut bytes = 0;
+        let mut releases: Vec<Release> =
+            self.forge_pages(&format!("{prefix}/releases"), repository_id, &mut bytes)?;
         let label = |value: &str| {
             !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
         };
         let mut seen = BTreeSet::new();
         let mut assets_seen = BTreeSet::new();
-        // Aggregate serialized metadata is bounded as well as each HTTP body.
-        let mut bytes = serde_json::to_vec(&releases)
-            .map_err(|_| Failure::Malformed)?
-            .len();
         for release in &mut releases {
             if release.id == 0 || !seen.insert(release.id) || !label(&release.tag_name) {
                 return Err(Failure::Malformed);
             }
-            let mut url = self.endpoint(&format!("{prefix}/releases/{}/assets", release.id))?;
-            url.query_pairs_mut().append_pair("per_page", "100");
-            let (mut assets, headers): (Vec<ReleaseAsset>, _) = self.get(url)?;
-            if headers.contains_key(LINK) || assets.len() >= 100 {
-                return Err(Failure::PageBudget);
-            }
+            let mut assets: Vec<ReleaseAsset> = self.forge_pages(
+                &format!("{prefix}/releases/{}/assets", release.id),
+                repository_id,
+                &mut bytes,
+            )?;
             for asset in &assets {
                 if asset.id == 0 || !assets_seen.insert(asset.id) || !label(&asset.name) {
                     return Err(Failure::Malformed);
                 }
             }
-            bytes = bytes
-                .checked_add(
-                    serde_json::to_vec(&assets)
-                        .map_err(|_| Failure::Malformed)?
-                        .len(),
-                )
-                .ok_or(Failure::Oversized)?;
-            if bytes > 15 * 1024 * 1024 {
-                return Err(Failure::Oversized);
-            }
             assets.sort_by_key(|asset| asset.id);
             release.assets = assets;
         }
-        let mut url = self.endpoint(&format!("{prefix}/issues"))?;
-        url.query_pairs_mut()
-            .append_pair("state", "all")
-            .append_pair("per_page", "100");
-        let (mut issues, headers): (Vec<Issue>, _) = self.get(url)?;
-        if headers.contains_key(LINK) || issues.len() >= 100 {
-            return Err(Failure::PageBudget);
-        }
-        bytes = bytes
-            .checked_add(
-                serde_json::to_vec(&issues)
-                    .map_err(|_| Failure::Malformed)?
-                    .len(),
-            )
-            .ok_or(Failure::Oversized)?;
-        if bytes > 15 * 1024 * 1024 {
-            return Err(Failure::Oversized);
-        }
+        let mut issues: Vec<Issue> =
+            self.forge_pages(&format!("{prefix}/issues"), repository_id, &mut bytes)?;
         seen.clear();
         let mut numbers = BTreeSet::new();
         for issue in &issues {
@@ -1510,9 +1547,64 @@ impl Github {
                 return Err(Failure::Malformed);
             }
         }
+        let mut discussions = Vec::new();
+        let mut comment_ids = BTreeSet::new();
+        let mut review_ids = BTreeSet::new();
+        let mut review_comment_ids = BTreeSet::new();
+        for issue in &issues {
+            let issue_path = format!("{prefix}/issues/{}", issue.number);
+            let pull_path = format!("{prefix}/pulls/{}", issue.number);
+            let issue_parent = format!("https://api.github.com/{issue_path}");
+            let pull_parent = format!("https://api.github.com/{pull_path}");
+            let mut comments = self.forge_pages(
+                &format!("{issue_path}/comments"),
+                repository_id,
+                &mut bytes,
+            )?;
+            let mut reviews = Vec::new();
+            let mut review_comments = Vec::new();
+            if issue.pull_request.is_some() {
+                reviews = self.forge_pages(
+                    &format!("{pull_path}/reviews"),
+                    repository_id,
+                    &mut bytes,
+                )?;
+                review_comments = self.forge_pages(
+                    &format!("{pull_path}/comments"),
+                    repository_id,
+                    &mut bytes,
+                )?;
+            }
+            if !valid_discussion_rows(&comments, &issue_parent, "issue_url", &mut comment_ids)
+                || !valid_discussion_rows(
+                    &reviews,
+                    &pull_parent,
+                    "pull_request_url",
+                    &mut review_ids,
+                )
+                || !valid_discussion_rows(
+                    &review_comments,
+                    &pull_parent,
+                    "pull_request_url",
+                    &mut review_comment_ids,
+                )
+            {
+                return Err(Failure::Malformed);
+            }
+            for rows in [&mut comments, &mut reviews, &mut review_comments] {
+                rows.sort_by_key(|row| row["id"].as_u64().unwrap_or(0));
+            }
+            discussions.push(Discussion {
+                issue_number: issue.number,
+                comments,
+                reviews,
+                review_comments,
+            });
+        }
         releases.sort_by_key(|release| release.id);
         issues.sort_by_key(|issue| issue.id);
-        Ok((releases, issues))
+        discussions.sort_by_key(|discussion| discussion.issue_number);
+        Ok((releases, issues, discussions))
     }
 }
 

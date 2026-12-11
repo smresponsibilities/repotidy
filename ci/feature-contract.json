@@ -53,6 +53,8 @@
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
       "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
       "github::tests::changed_forge_metadata_refuses_capture_before_key_persistence",
+      "github::tests::forge_discussions_paginate_and_bind_parent_without_following_links",
+      "github::tests::forge_discussions_reject_hostile_links_and_wrong_parent",
       "github::tests::acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output",
       "github::tests::malformed_forge_provider_observation_never_stages_or_persists_keys",
       "github::tests::prior_capture_claim_refuses_both_provider_paths_before_network",

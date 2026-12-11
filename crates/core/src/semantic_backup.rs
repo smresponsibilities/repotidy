@@ -1,7 +1,9 @@
 //! Strict semantic validation of selected release assets and forge observations.
 //! A self-consistent imported observation is not independent provider authority.
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
-use crate::forge_capture::{Issue, Release, ReleaseAsset};
+use crate::forge_capture::{
+    valid_discussion_rows, Discussion, Issue, Release, ReleaseAsset, FORGE_ROW_LIMIT,
+};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs;
@@ -127,6 +129,8 @@ struct ForgeSnapshot {
     _has_wiki: bool,
     releases: Vec<Release>,
     issues_and_pulls: Vec<Issue>,
+    #[serde(default)]
+    discussions: Option<Vec<Discussion>>,
     observed_at: u64,
     complete_backup: bool,
     omitted: Vec<String>,
@@ -137,15 +141,21 @@ struct ForgeSnapshot {
 pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     let observation: ForgeSnapshot = read_json(path)?;
     let omissions: BTreeSet<_> = observation.omitted.iter().map(String::as_str).collect();
+    let expanded = observation.discussions.is_some();
+    let limit = if expanded { FORGE_ROW_LIMIT } else { 99 };
     if observation.repository_id == 0
         || !crate::inventory::valid_path(&observation.full_name)
         || observation.observed_at == 0
         || observation.complete_backup
-        || observation.releases.len() >= 100
-        || observation.issues_and_pulls.len() >= 100
+        || observation.releases.len() > limit
+        || observation.issues_and_pulls.len() > limit
         || omissions.len() != observation.omitted.len()
         || omissions.len() > 64
-        || OMITTED.iter().any(|item| !omissions.contains(item))
+        || OMITTED.iter().any(|item| {
+            !(expanded && matches!(*item, "issue comments" | "PR reviews and threads"))
+                && !omissions.contains(item)
+        })
+        || (expanded && !omissions.contains("PR thread resolution and complete PR details"))
     {
         return Err(StreamError::Invalid);
     }
@@ -155,7 +165,7 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
         if release.id == 0
             || !releases.insert(release.id)
             || !label(&release.tag_name)
-            || release.assets.len() >= 100
+            || release.assets.len() > limit
         {
             return Err(StreamError::Invalid);
         }
@@ -167,15 +177,60 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     }
     let mut issues = BTreeSet::new();
     let mut numbers = BTreeSet::new();
-    for issue in observation.issues_and_pulls {
+    let mut pulls = BTreeSet::new();
+    for issue in &observation.issues_and_pulls {
         if issue.id == 0
             || issue.number == 0
             || !issues.insert(issue.id)
             || !numbers.insert(issue.number)
             || !matches!(issue.state.as_str(), "open" | "closed")
-            || issue.pull_request.is_some_and(|value| !value.is_object())
+            || issue
+                .pull_request
+                .as_ref()
+                .is_some_and(|value| !value.is_object())
         {
             return Err(StreamError::Invalid);
+        }
+        if issue.pull_request.is_some() {
+            pulls.insert(issue.number);
+        }
+    }
+    if let Some(discussions) = observation.discussions {
+        if discussions.len() != numbers.len() {
+            return Err(StreamError::Invalid);
+        }
+        let mut comments = BTreeSet::new();
+        let mut reviews = BTreeSet::new();
+        let mut review_comments = BTreeSet::new();
+        for row in discussions {
+            let number = row.issue_number;
+            let issue_parent = format!(
+                "https://api.github.com/repos/{}/issues/{number}",
+                observation.full_name
+            );
+            let pull_parent = format!(
+                "https://api.github.com/repos/{}/pulls/{number}",
+                observation.full_name
+            );
+            if !numbers.remove(&number)
+                || (!pulls.contains(&number)
+                    && (!row.reviews.is_empty() || !row.review_comments.is_empty()))
+                || !valid_discussion_rows(&row.comments, &issue_parent, "issue_url", &mut comments)
+                || !valid_discussion_rows(
+                    &row.reviews,
+                    &pull_parent,
+                    "pull_request_url",
+                    &mut reviews,
+                )
+                || !valid_discussion_rows(
+                    &row.review_comments,
+                    &pull_parent,
+                    "pull_request_url",
+                    &mut review_comments,
+                )
+            {
+                return Err(StreamError::Invalid);
+            }
         }
     }
     Ok(())
