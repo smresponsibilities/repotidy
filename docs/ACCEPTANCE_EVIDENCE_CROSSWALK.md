@@ -207,3 +207,7 @@ Gate 11.2: MCP startup accepts explicitly selected absolute attention and releas
 ## Candidate backup journal interface parity
 
 Gate 11.2: MCP startup optionally pins explicitly chosen local journal markers using the same read-only inspector as CLI and TUI. The new backup_journal tool takes no arguments; absent selection remains unknown, and no journal marker authenticates its relationship to the selected account or proves recovery. The envelope separately denies scope authentication, restore, retry, retention and remote mutation authority. Mandatory regression checks session pinning after marker changes, forged verified markers, missing selection and scope override. Installed journey compares the underlying report to CLI exactly. Authored, execution pending; not full live-interface parity.
+
+## Candidate local knowledge index interface parity
+
+Gate 11.2: MCP startup optionally selects an absolute local ledger path and pins the same bounded upstream index as CLI knowledge list and TUI Knowledge. Ledger selection is explicitly local, not an authenticated association with an account. Recipe bodies, contribution text and credentials are not exported by this tool. Unknown selection, forbidden path arguments, mismatched scope, missing DB and snapshot stability are covered by regression and installed comparison fixtures. Installed fixture additionally checks the ledger digest is unchanged and that recipe text is not displayed. Authored, execution pending; full ledger export and live interface parity remain open.
