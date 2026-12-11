@@ -152,6 +152,13 @@ def installed_cli(binary, name, out):
         (out / f"terminal-{name}.txt").write_text(screen, encoding="utf-8")
         assert "Resize" in run("tui_small",["tui","--demo","--render","10","4"],2)
         run("tui_noninteractive_refusal",["tui","--demo"],4)
+        run("tui_demo_focus_refusal",["tui","--demo","--live-refresh-on-focus","--render","100","18"],4)
+        absent = root / "never-created-refresh.db"
+        for option in ("--live-refresh", "--live-refresh-on-focus"):
+            run("tui_live_ci_refusal_" + option[2:],[
+                "tui","--db",absent,"--actor","1","--selection","2",
+                option,"--render","100","18"],3)
+        assert not absent.exists()
         attention_file = root / "historical-attention.json"
         attention = {"schema_version":1,"scope":payload["scope"],"completeness":"partial",
                      "search_filter":"open_authored","remote_mutation":False,"absence_proven":False,
