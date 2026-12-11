@@ -153,14 +153,11 @@ pub(crate) fn valid_commit_metadata(detail: &PullDetails) -> bool {
                     .iter()
                     .all(|parent| sha(&parent.sha) && parents.insert(&parent.sha))
         })
-        && detail
-            .files
-            .iter()
-            .all(|file| {
-                file.patch
-                    .as_ref()
-                    .is_none_or(|patch| patch.len() <= 1024 * 1024)
-            })
+        && detail.files.iter().all(|file| {
+            file.patch
+                .as_ref()
+                .is_none_or(|patch| patch.len() <= 1024 * 1024)
+        })
 }
 
 pub(crate) fn valid_pull_details(detail: &PullDetails, repo: u64) -> bool {
