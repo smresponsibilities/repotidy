@@ -558,11 +558,13 @@ pub fn capture_journal_report(
     let phases = ["staged", "captured", "verified", "failed"];
     let mut present = [false; 4];
     let mut unknown_entry = false;
+    let mut journal_exists = false;
     match fs::symlink_metadata(&dir) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(StreamError::Io),
         Ok(_) => {
             safe_directory(&dir)?;
+            journal_exists = true;
             for (index, entry) in fs::read_dir(&dir).map_err(|_| StreamError::Io)?.enumerate() {
                 if index >= 4 {
                     unknown_entry = true;
@@ -605,11 +607,13 @@ pub fn capture_journal_report(
         ([true, true, true, false], false) => "verified_marker_observed",
         ([true, _, false, true], false) => "failed_marker_observed",
         ([true, _, false, false], false) => "incomplete_or_interrupted",
+        ([false, false, false, false], false) if journal_exists => "incomplete_or_interrupted",
         ([false, false, false, false], false) => "no_markers_observed",
         _ => "inconsistent_or_unknown",
     };
     Ok(serde_json::json!({
         "schema_version":1,"snapshot":name,"journal_state":state,
+        "journal_exists":journal_exists,
         "markers":phases.iter().zip(present).filter_map(|(phase, exists)| exists.then_some(phase)).collect::<Vec<_>>(),
         "journal_authenticated":false,"restore_rehearsed":false,"retention_authorized":false,
         "retry_authorized":false,"remote_mutation":false
@@ -1062,6 +1066,24 @@ mod tests {
     }
 
     #[test]
+    fn empty_capture_claim_is_interrupted_not_absent() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = [24; 32];
+        let absent = capture_journal_report(snapshot, root.path()).unwrap();
+        assert_eq!(absent["journal_state"], "no_markers_observed");
+        assert_eq!(absent["journal_exists"], false);
+        let claim = root.path().join(format!("repotidy-capture-{}", "18".repeat(32)));
+        private_directory(&claim).unwrap();
+        let interrupted = capture_journal_report(snapshot, root.path()).unwrap();
+        assert_eq!(interrupted["journal_state"], "incomplete_or_interrupted");
+        assert_eq!(interrupted["journal_exists"], true);
+        assert_eq!(interrupted["retry_authorized"], false);
+        assert_eq!(interrupted["retention_authorized"], false);
+        assert!(CaptureJournal::begin(snapshot, root.path()).is_err());
+        assert_eq!(fs::read_dir(claim).unwrap().count(), 0);
+    }
+
+    #[test]
     fn recovery_faults_preserve_prior_snapshot_and_never_mark_failed_verified() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("asset");
@@ -1127,7 +1149,13 @@ mod tests {
             (&failed, scratch, scratch),
             bytes.as_bytes(),
             save,
-            |_| Err(StreamError::Recovery),
+            |id| {
+                let mut key = load(id)?;
+                if id == &context(&snapshot, "manifest") {
+                    key[0] ^= 1;
+                }
+                Ok(key)
+            },
         )
         .is_err());
         let journal = scratch.join(format!("repotidy-capture-{}", "17".repeat(32)));
