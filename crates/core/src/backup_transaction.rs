@@ -301,6 +301,11 @@ struct SelectedArtifact {
 enum SelectedFormat {
     ReleaseSetV1,
     ForgeObservationV1,
+    GitBundle,
+    WorkingTree,
+    GitDirectory,
+    LfsObjects,
+    LedgerOnline,
 }
 
 #[derive(serde::Deserialize)]
@@ -342,7 +347,67 @@ pub fn capture_rehearsed_report(
             return Err(StreamError::Invalid);
         }
     }
+    let journal = CaptureJournal::begin(snapshot, scratch)?;
+    let result = capture_plan(snapshot, paths, plan, save, load, &journal);
+    match result {
+        Ok(report) => {
+            journal.mark("verified")?;
+            Ok(report)
+        }
+        Err(error) => {
+            journal.mark("failed")?;
+            Err(error)
+        }
+    }
+}
+
+/// The journal is a non-authoritative local attempt record and same-scratch
+/// exclusive claim. It is not a key-store transaction or a global lock.
+struct CaptureJournal {
+    directory: std::path::PathBuf,
+}
+
+impl CaptureJournal {
+    fn begin(snapshot: [u8; 32], scratch: &Path) -> Result<Self, StreamError> {
+        let name: String = snapshot.iter().map(|byte| format!("{byte:02x}")).collect();
+        let directory = scratch.join(format!("repotidy-capture-{name}"));
+        private_directory(&directory)?;
+        crate::backup_stream::sync_directory(scratch)?;
+        let journal = Self { directory };
+        journal.mark("staged")?;
+        Ok(journal)
+    }
+
+    fn mark(&self, phase: &str) -> Result<(), StreamError> {
+        use std::io::Write;
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(self.directory.join(phase))
+            .map_err(|_| StreamError::Io)?;
+        file.write_all(b"repotidy-capture-journal-v1\\n")
+            .map_err(|_| StreamError::Io)?;
+        file.sync_all().map_err(|_| StreamError::Io)?;
+        crate::backup_stream::sync_directory(&self.directory)
+    }
+}
+
+fn capture_plan(
+    snapshot: [u8; 32],
+    paths: (&Path, &Path, &Path),
+    plan: CapturePlan,
+    save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+    journal: &CaptureJournal,
+) -> Result<serde_json::Value, StreamError> {
+    let (destination, scratch, git) = paths;
     let mut sources = std::collections::BTreeSet::new();
+    let mut directories = Vec::new();
     let mut selected = Vec::new();
     let mut semantic = Vec::new();
     let mut staging = Vec::new();
@@ -355,8 +420,69 @@ pub fn capture_rehearsed_report(
             return Err(StreamError::Invalid);
         }
         let canonical = fs::canonicalize(&artifact.path).map_err(|_| StreamError::Io)?;
-        if !sources.insert(canonical) {
+        if artifact.format.is_none() && !sources.insert(canonical.clone()) {
             return Err(StreamError::Invalid);
+        }
+        let scope = match artifact.format {
+            Some(SelectedFormat::WorkingTree) if artifact.component == Component::WorkingTree => {
+                Some(crate::local_archive::TreeScope::WorkingTree)
+            }
+            Some(SelectedFormat::GitDirectory) if artifact.component == Component::GitLocalState => {
+                Some(crate::local_archive::TreeScope::GitDirectory)
+            }
+            Some(SelectedFormat::LfsObjects) if artifact.component == Component::Lfs => {
+                Some(crate::local_archive::TreeScope::LfsObjects)
+            }
+            Some(SelectedFormat::WorkingTree | SelectedFormat::GitDirectory | SelectedFormat::LfsObjects) => {
+                return Err(StreamError::Invalid);
+            }
+            _ => None,
+        };
+        if let Some(scope) = scope {
+            let archive = crate::local_archive::pack_tree(&artifact.path, scratch, scope)
+                .map_err(|_| StreamError::Invalid)?;
+            selected.push((artifact.component, archive.path().to_path_buf()));
+            staging.push(archive);
+            continue;
+        }
+        if artifact.format == Some(SelectedFormat::GitBundle) {
+            if !matches!(artifact.component, Component::GitObjects | Component::Wiki) {
+                return Err(StreamError::Invalid);
+            }
+            let directory = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
+            let pair = directory.path().join("pair");
+            crate::git_capture::capture_trusted_bundle(
+                git,
+                &artifact.path,
+                &pair,
+                MAX_ARTIFACT,
+                std::time::Duration::from_secs(120),
+            )
+            .map_err(|_| StreamError::Invalid)?;
+            let archive = crate::local_archive::pack_tree(
+                &pair,
+                scratch,
+                crate::local_archive::TreeScope::GitCapturePair,
+            )
+            .map_err(|_| StreamError::Invalid)?;
+            selected.push((artifact.component, archive.path().to_path_buf()));
+            staging.push(archive);
+            continue;
+        }
+        if artifact.format == Some(SelectedFormat::LedgerOnline) {
+            if artifact.component != Component::Ledger {
+                return Err(StreamError::Invalid);
+            }
+            let directory = tempfile::tempdir_in(scratch).map_err(|_| StreamError::Io)?;
+            let output = directory.path().join("ledger.db");
+            let ledger = crate::ledger::Ledger::open_read_only(&artifact.path)
+                .map_err(|_| StreamError::Invalid)?;
+            ledger
+                .backup_with_digest(&output, MAX_ARTIFACT)
+                .map_err(|_| StreamError::Authentication)?;
+            selected.push((artifact.component, output));
+            directories.push(directory);
+            continue;
         }
         if artifact.format == Some(SelectedFormat::ReleaseSetV1) {
             if artifact.component != Component::ReleaseAssets {
@@ -399,6 +525,7 @@ pub fn capture_rehearsed_report(
         .map(|(component, path)| (*component, path.as_path()))
         .collect();
     let captured = capture_selected_formats(snapshot, destination, &selected, &semantic, save)?;
+    journal.mark("captured")?;
     let recovered = rehearse_selected_with_git(snapshot, destination, scratch, git, load)?;
     if captured != recovered {
         return Err(StreamError::Authentication);
@@ -411,6 +538,7 @@ pub fn capture_rehearsed_report(
         "schema_version":1,"completeness":"partial",
         "manifest":recovered,"declared_count":declared,"missing_components":missing,
         "manifest_authenticated":true,"declared_artifacts_rehearsed":true,
+        "local_capture_journal":true,"global_capture_lock_verified":false,
         "selected_release_asset_set_verified":recovered.semantic_components.contains(&Component::ReleaseAssets),
         "selected_forge_metadata_structure_verified":recovered.semantic_components.contains(&Component::ForgeMetadata),
         "provider_provenance_verified":false,
@@ -426,6 +554,72 @@ pub fn capture_rehearsed_report(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn journal_claim_refuses_same_snapshot_and_records_failed_capture() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("asset");
+        fs::write(&source, b"asset").unwrap();
+        let plan = serde_json::json!({
+            "schema_version":1,"artifacts":[{"component":"release_assets","path":source}]
+        });
+        let snapshot = [6; 32];
+        let dest = root.path().join("capture");
+        let paths = (dest.as_path(), root.path(), root.path());
+        let load = |_: &[u8; 32]| Err(StreamError::Recovery);
+        assert!(capture_rehearsed_report(
+            snapshot, paths, plan.to_string().as_bytes(), |_, _| Err(StreamError::Recovery), load,
+        ).is_err());
+        let journal = root.path().join(format!("repotidy-capture-{}", "06".repeat(32)));
+        assert!(journal.join("staged").is_file());
+        assert!(journal.join("failed").is_file());
+        assert!(!journal.join("verified").exists());
+        assert!(!dest.join("manifest.sealed").exists());
+        assert!(capture_rehearsed_report(
+            snapshot,
+            (&root.path().join("other"), root.path(), root.path()),
+            plan.to_string().as_bytes(), |_, _| panic!("duplicate claim"), load,
+        ).is_err());
+    }
+
+    #[test]
+    fn acquired_worktree_and_ledger_rehearse_without_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        fs::create_dir(repo.join(".git")).unwrap();
+        fs::write(repo.join("untracked"), b"fixture").unwrap();
+        let db = root.path().join("source.db");
+        crate::ledger::Ledger::in_memory().unwrap().backup(&db).unwrap();
+        let plan = serde_json::json!({"schema_version":1,"artifacts":[
+            {"component":"working_tree","path":repo,"format":"working_tree"},
+            {"component":"ledger","path":db,"format":"ledger_online"}
+        ]});
+        let capture = root.path().join("capture");
+        let keys = std::cell::RefCell::new(BTreeMap::new());
+        let save = |id: &[u8; 32], key: &[u8; 32]| {
+            keys.borrow_mut().insert(*id, Zeroizing::new(*key));
+            Ok(())
+        };
+        let load = |id: &[u8; 32]| {
+            keys.borrow().get(id).map(|key| Zeroizing::new(**key)).ok_or(StreamError::Recovery)
+        };
+        let snapshot = [7; 32];
+        let report = capture_rehearsed_report(
+            snapshot, (&capture, root.path(), root.path()), plan.to_string().as_bytes(), save, load,
+        ).unwrap();
+        assert_eq!(report["declared_count"], 2);
+        assert_eq!(report["retention_authorized"], false);
+        let journal = root.path().join(format!("repotidy-capture-{}", "07".repeat(32)));
+        assert!(journal.join("captured").is_file());
+        assert!(journal.join("verified").is_file());
+        fs::remove_dir_all(repo).unwrap();
+        fs::remove_file(db).unwrap();
+        assert_eq!(
+            rehearse_selected(snapshot, &capture, root.path(), load).unwrap().missing(&snapshot).unwrap().len(),
+            6
+        );
+    }
 
     #[test]
     fn semantic_release_capture_rehearses_selected_files_after_source_loss() {

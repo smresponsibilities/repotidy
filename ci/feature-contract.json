@@ -18,6 +18,8 @@
     ],
     "backup_transaction": [
       "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
+      "backup_transaction::tests::journal_claim_refuses_same_snapshot_and_records_failed_capture",
+      "backup_transaction::tests::acquired_worktree_and_ledger_rehearse_without_sources",
       "backup_transaction::tests::semantic_release_capture_rehearses_selected_files_after_source_loss",
       "backup_transaction::tests::selected_capture_report_checks_rehearsal_and_refuses_existing_destination",
       "e2e_encrypted_repository_lifecycle"
