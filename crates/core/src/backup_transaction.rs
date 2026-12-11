@@ -427,13 +427,19 @@ fn capture_plan(
             Some(SelectedFormat::WorkingTree) if artifact.component == Component::WorkingTree => {
                 Some(crate::local_archive::TreeScope::WorkingTree)
             }
-            Some(SelectedFormat::GitDirectory) if artifact.component == Component::GitLocalState => {
+            Some(SelectedFormat::GitDirectory)
+                if artifact.component == Component::GitLocalState =>
+            {
                 Some(crate::local_archive::TreeScope::GitDirectory)
             }
             Some(SelectedFormat::LfsObjects) if artifact.component == Component::Lfs => {
                 Some(crate::local_archive::TreeScope::LfsObjects)
             }
-            Some(SelectedFormat::WorkingTree | SelectedFormat::GitDirectory | SelectedFormat::LfsObjects) => {
+            Some(
+                SelectedFormat::WorkingTree
+                | SelectedFormat::GitDirectory
+                | SelectedFormat::LfsObjects,
+            ) => {
                 return Err(StreamError::Invalid);
             }
             _ => None,
@@ -568,9 +574,16 @@ mod tests {
         let paths = (dest.as_path(), root.path(), root.path());
         let load = |_: &[u8; 32]| Err(StreamError::Recovery);
         assert!(capture_rehearsed_report(
-            snapshot, paths, plan.to_string().as_bytes(), |_, _| Err(StreamError::Recovery), load,
-        ).is_err());
-        let journal = root.path().join(format!("repotidy-capture-{}", "06".repeat(32)));
+            snapshot,
+            paths,
+            plan.to_string().as_bytes(),
+            |_, _| Err(StreamError::Recovery),
+            load,
+        )
+        .is_err());
+        let journal = root
+            .path()
+            .join(format!("repotidy-capture-{}", "06".repeat(32)));
         assert!(journal.join("staged").is_file());
         assert!(journal.join("failed").is_file());
         assert!(!journal.join("verified").exists());
@@ -578,8 +591,11 @@ mod tests {
         assert!(capture_rehearsed_report(
             snapshot,
             (&root.path().join("other"), root.path(), root.path()),
-            plan.to_string().as_bytes(), |_, _| panic!("duplicate claim"), load,
-        ).is_err());
+            plan.to_string().as_bytes(),
+            |_, _| panic!("duplicate claim"),
+            load,
+        )
+        .is_err());
     }
 
     #[test]
@@ -590,7 +606,10 @@ mod tests {
         fs::create_dir(repo.join(".git")).unwrap();
         fs::write(repo.join("untracked"), b"fixture").unwrap();
         let db = root.path().join("source.db");
-        crate::ledger::Ledger::in_memory().unwrap().backup(&db).unwrap();
+        crate::ledger::Ledger::in_memory()
+            .unwrap()
+            .backup(&db)
+            .unwrap();
         let plan = serde_json::json!({"schema_version":1,"artifacts":[
             {"component":"working_tree","path":repo,"format":"working_tree"},
             {"component":"ledger","path":db,"format":"ledger_online"}
@@ -602,21 +621,35 @@ mod tests {
             Ok(())
         };
         let load = |id: &[u8; 32]| {
-            keys.borrow().get(id).map(|key| Zeroizing::new(**key)).ok_or(StreamError::Recovery)
+            keys.borrow()
+                .get(id)
+                .map(|key| Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
         };
         let snapshot = [7; 32];
         let report = capture_rehearsed_report(
-            snapshot, (&capture, root.path(), root.path()), plan.to_string().as_bytes(), save, load,
-        ).unwrap();
+            snapshot,
+            (&capture, root.path(), root.path()),
+            plan.to_string().as_bytes(),
+            save,
+            load,
+        )
+        .unwrap();
         assert_eq!(report["declared_count"], 2);
         assert_eq!(report["retention_authorized"], false);
-        let journal = root.path().join(format!("repotidy-capture-{}", "07".repeat(32)));
+        let journal = root
+            .path()
+            .join(format!("repotidy-capture-{}", "07".repeat(32)));
         assert!(journal.join("captured").is_file());
         assert!(journal.join("verified").is_file());
         fs::remove_dir_all(repo).unwrap();
         fs::remove_file(db).unwrap();
         assert_eq!(
-            rehearse_selected(snapshot, &capture, root.path(), load).unwrap().missing(&snapshot).unwrap().len(),
+            rehearse_selected(snapshot, &capture, root.path(), load)
+                .unwrap()
+                .missing(&snapshot)
+                .unwrap()
+                .len(),
             6
         );
     }
