@@ -1124,11 +1124,11 @@ mod tests {
         // successful recovery or automatic cleanup from journal markers.
     }
 
-    // Only explicitly invoked on a disposable Windows CI runner. Random IDs
-    // isolate synthetic native credentials from all actual backup keys.
-    #[cfg(windows)]
+    // Only explicitly invoked in a disposable CI native-store fixture. Random
+    // IDs isolate synthetic native credentials from all actual backup keys.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     #[test]
-    #[ignore = "requires disposable Windows native credential store"]
+    #[ignore = "requires isolated native credential fixture"]
     fn native_key_interruption_preserves_prior_capture_and_refuses_retry() {
         use crate::credentials::{CredentialError, NativeStore};
         use ring::rand::{SecureRandom, SystemRandom};
@@ -1140,7 +1140,7 @@ mod tests {
             Ok("1")
         );
         const CHILD: &str = "REPOTIDY_NATIVE_KEY_CHILD";
-        let store = NativeStore::open().expect("native Windows credential store");
+        let store = NativeStore::open().expect("isolated native credential store");
         if let Some(path) = std::env::var_os(CHILD) {
             let root = std::path::PathBuf::from(path);
             let snapshot: [u8; 32] = fs::read(root.join("snapshot")).unwrap().try_into().unwrap();
