@@ -2605,6 +2605,57 @@ mod tests {
     }
 
     #[test]
+    fn invalid_release_labels_refuse_download_before_staging_bytes() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+        );
+        let release = (
+            200,
+            String::new(),
+            r#"{"id":7,"tag_name":"v1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into(),
+        );
+        for name in ["bad\nname".to_owned(), "x".repeat(1025)] {
+            let assets = serde_json::json!([{
+                "id":9,"name":name,"size":12,
+                "digest":format!("sha256:{}", "a".repeat(64)),"state":"uploaded"
+            }]);
+            let m = mock(vec![
+                actor(),
+                identity.clone(),
+                release.clone(),
+                (200, String::new(), assets.to_string()),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            assert_eq!(
+                client.acquire_release_set(&repo, "fixture/repo", 7, root.path()),
+                Err(Failure::Malformed)
+            );
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+        let invalid = (
+            200,
+            String::new(),
+            r#"{"id":7,"tag_name":"bad\nv1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into(),
+        );
+        let m = mock(vec![actor(), identity, invalid]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            client.acquire_release_set(&repo, "fixture/repo", 7, root.path()),
+            Err(Failure::Malformed)
+        );
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+    }
+
+    #[test]
     fn release_report_rechecks_asset_inventory() {
         let identity = (
             200,
