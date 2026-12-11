@@ -65,6 +65,71 @@ jobs:
               shutil.copy2("target/release/repotidy", binary)
               installed_cli(binary, "candidate", Path("evidence"))
           PY
+      - name: Interactive Linux terminal lifecycle and cancellation
+        run: |
+          python - <<'PY'
+          import fcntl, hashlib, json, os, pty, select, struct, subprocess
+          import tempfile, termios, time
+          from pathlib import Path
+          binary = Path("target/release/repotidy").resolve()
+          evidence = Path("evidence")
+          results = []
+          with tempfile.TemporaryDirectory(prefix="repotidy-tty-") as tmp:
+              env = {"HOME":tmp, "PATH":os.environ["PATH"], "TERM":"xterm-256color",
+                     "GITHUB_ACTIONS":"true"}
+              for name, exit_key in (("quit", b"q"), ("interrupt", b"\x03")):
+                  master, slave = pty.openpty()
+                  process = None
+                  transcript = bytearray()
+                  try:
+                      fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+                      original = termios.tcgetattr(slave)
+                      process = subprocess.Popen([str(binary), "tui", "--demo"],
+                          stdin=slave, stdout=slave, stderr=slave, cwd=tmp, env=env)
+                      def expect(token, start=0):
+                          deadline = time.monotonic() + 10
+                          while token not in transcript[start:]:
+                              if time.monotonic() >= deadline or process.poll() is not None:
+                                  raise AssertionError((name, token, bytes(transcript[-3000:])))
+                              if select.select([master], [], [], 0.1)[0]:
+                                  transcript.extend(os.read(master, 65536))
+                                  assert len(transcript) < 1024 * 1024
+                      expect(b"HISTORICAL")
+                      assert b"\x1b[?1049h" in transcript
+                      assert termios.tcgetattr(slave) != original
+                      start = len(transcript)
+                      os.write(master, b"\t")
+                      expect(b"Changes", start)
+                      start = len(transcript)
+                      os.write(master, b"/zzzzzzzzzz\r")
+                      expect(b"not absence proof", start)
+                      os.write(master, exit_key)
+                      deadline = time.monotonic() + 10
+                      while process.poll() is None and time.monotonic() < deadline:
+                          if select.select([master], [], [], 0.1)[0]:
+                              transcript.extend(os.read(master, 65536))
+                      assert process.poll() == 2, (name, process.poll())
+                      while select.select([master], [], [], 0)[0]:
+                          transcript.extend(os.read(master, 65536))
+                      assert b"\x1b[?1049l" in transcript
+                      assert b"\x1b[?25h" in transcript
+                      assert termios.tcgetattr(slave) == original
+                      results.append({"exit":name,"returncode":2,
+                                      "terminal_restored":True,"navigation":True})
+                  finally:
+                      if process is not None and process.poll() is None:
+                          process.kill()
+                          process.wait(timeout=5)
+                      os.close(master)
+                      os.close(slave)
+                      (evidence / ("terminal-" + name + ".ansi")).write_bytes(transcript)
+              assert not list(Path(tmp).iterdir()), "demo created unexpected files"
+          (evidence / "terminal-lifecycle.json").write_text(json.dumps({
+              "commit":os.environ["GITHUB_SHA"], "results":results,
+              "binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
+              "scope":"Linux PTY, offline synthetic demo; no native desktop or live refresh claim"
+          }, indent=2), encoding="utf-8")
+          PY
       - name: Offline Cargo source installation and removal fixture
         run: |
           set -euo pipefail
