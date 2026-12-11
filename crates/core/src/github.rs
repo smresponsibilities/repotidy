@@ -74,12 +74,30 @@ pub struct Github {
     attempted: Cell<usize>,
     stopped: Cell<Option<Failure>>,
     rate_hint: Cell<Option<RateLimitHint>>,
+    conditional_reused: usize,
 }
 
 #[derive(Clone)]
 struct CachedPage {
     etag: HeaderValue,
     page: Page,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct CacheWire {
+    version: u32,
+    scope: Scope,
+    origin: String,
+    api: String,
+    pages: Vec<CachePageWire>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct CachePageWire {
+    number: u64,
+    etag: String,
+    repositories: Vec<Repository>,
+    continuation: Continuation,
 }
 
 impl Github {
@@ -168,6 +186,7 @@ impl Github {
             attempted: Cell::new(0),
             stopped: Cell::new(None),
             rate_hint: Cell::new(None),
+            conditional_reused: 0,
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
@@ -196,6 +215,105 @@ impl Github {
         let mut output = serde_json::json!(self.request_progress());
         output["rate_limit_hint"] = serde_json::json!(self.rate_hint.get());
         output
+    }
+
+    /// Opt-in, credential-bound conditional cache. Every reused page still
+    /// requires a fresh provider 304. No local cache establishes completeness.
+    pub fn cached_inventory_report(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<serde_json::Value, Failure> {
+        use rusqlite::{params, OptionalExtension, TransactionBehavior};
+        if !path.is_absolute() {
+            return Err(Failure::InvalidPath);
+        }
+        let mut db = crate::db_guard::open(path, true, true).map_err(|_| Failure::Unavailable)?;
+        db.busy_timeout(Duration::from_secs(3)).map_err(|_| Failure::Unavailable)?;
+        const SCHEMA: &str = "CREATE TABLE cache (host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL, payload BLOB NOT NULL, tag BLOB NOT NULL, PRIMARY KEY(host,actor,selection)); PRAGMA application_id=1381253955; PRAGMA user_version=1;";
+        const MAX: usize = 16 * 1024 * 1024;
+        let canonical = rusqlite::Connection::open_in_memory().map_err(|_| Failure::Unavailable)?;
+        canonical.execute_batch(SCHEMA).map_err(|_| Failure::Unavailable)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| Failure::Unavailable)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| Failure::Malformed)?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0)).map_err(|_| Failure::Malformed)?;
+        if version == 0 && app == 0 && crate::db_guard::schema_objects(&tx).map_err(|_| Failure::Malformed)?.is_empty() {
+            tx.execute_batch(SCHEMA).map_err(|_| Failure::Unavailable)?;
+        }
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| Failure::Malformed)?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0)).map_err(|_| Failure::Malformed)?;
+        if version != 1 || app != 1381253955 || crate::db_guard::schema_objects(&tx).map_err(|_| Failure::Malformed)?
+            != crate::db_guard::schema_objects(&canonical).map_err(|_| Failure::Malformed)? {
+            return Err(Failure::Malformed);
+        }
+        let scope = self.scope();
+        let actor = scope.actor.provider_id().to_string();
+        let selection = scope.selection.to_string();
+        let identity = params![scope.actor.host(), actor, selection];
+        let prior: Option<(Vec<u8>, Vec<u8>)> = tx.query_row(
+            "SELECT payload,tag FROM cache WHERE host=?1 AND actor=?2 AND selection=?3 AND length(payload)<=16777216 AND length(tag)=32",
+            identity, |r| Ok((r.get(0)?,r.get(1)?)),
+        ).optional().map_err(|_| Failure::Malformed)?;
+        tx.commit().map_err(|_| Failure::Unavailable)?;
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.authorization.as_bytes());
+        self.pages.clear();
+        self.conditional_reused = 0;
+        if let Some((payload, tag)) = prior {
+            if ring::hmac::verify(&key, &payload, &tag).is_ok() {
+                if let Ok(wire) = serde_json::from_slice::<CacheWire>(&payload) {
+                    if wire.scope == scope && wire.origin == self.base.as_str() && wire.api == API_VERSION
+                        && wire.version == 1 && wire.pages.len() <= 128 {
+                        let mut restored = BTreeMap::new();
+                        for row in wire.pages {
+                            let Ok(etag) = HeaderValue::from_str(&row.etag) else {
+                                restored.clear();
+                                break;
+                            };
+                            if !(1..=100).contains(&row.number) || !valid_etag(&etag)
+                                || row.repositories.len() > PAGE_SIZE
+                                || !row.repositories.iter().all(|r| r.id.host() == HOST && crate::inventory::valid_path(&r.path))
+                                || row.repositories.iter().map(|r| &r.id).collect::<BTreeSet<_>>().len() != row.repositories.len()
+                                || !matches!(&row.continuation, Continuation::End | Continuation::Next(_))
+                                || matches!(&row.continuation, Continuation::Next(next) if next != &(row.number + 1).to_string())
+                                || restored.contains_key(&row.number) {
+                                restored.clear();
+                                break;
+                            }
+                            restored.insert(row.number, CachedPage {etag, page:Page {
+                                repositories:row.repositories, continuation:row.continuation,
+                            }});
+                        }
+                        self.pages = restored;
+                    }
+                }
+            }
+        }
+        let loaded = self.pages.len();
+        let inventory = crate::inventory::scan(self, scope.clone(), 100);
+        let mut report = inventory.json();
+        let mut recorded = false;
+        if inventory.complete() {
+            let wire = CacheWire {
+                version:1, scope:scope.clone(), origin:self.base.as_str().to_owned(), api:API_VERSION.to_owned(),
+                pages:self.pages.iter().filter(|(number,_)| **number <= inventory.pages as u64).map(|(number,page)| CachePageWire {
+                    number:*number, etag:page.etag.to_str().expect("validated tag").to_owned(),
+                    repositories:page.page.repositories.clone(), continuation:page.page.continuation.clone(),
+                }).collect(),
+            };
+            let payload = serde_json::to_vec(&wire).map_err(|_| Failure::Malformed)?;
+            if payload.len() <= MAX {
+                let tag = ring::hmac::sign(&key, &payload);
+                db.execute("INSERT INTO cache VALUES (?1,?2,?3,?4,?5) ON CONFLICT(host,actor,selection) DO UPDATE SET payload=excluded.payload,tag=excluded.tag",
+                    params![scope.actor.host(),actor,selection,payload,tag.as_ref()]).map_err(|_| Failure::Unavailable)?;
+                recorded = true;
+            }
+        }
+        report["request_progress"] = self.request_progress_json();
+        report["conditional_cache"] = serde_json::json!({
+            "loaded_pages":loaded,"provider_304_pages":self.conditional_reused,"recorded":recorded,
+            "request_count_reduction_proven":false,"credential_bound":true,"encrypted_at_rest":false,
+            "atomic_snapshot":false,"retention_authorized":false
+        });
+        Ok(report)
     }
 
     pub fn scope(&self) -> Scope {
@@ -610,7 +728,13 @@ impl ReadPages for Github {
                 self.pages.clear();
                 return Err(Failure::Malformed);
             }
-            return previous.map(|p| p.page).ok_or(Failure::CacheMiss);
+            let cached = previous.ok_or(Failure::CacheMiss)?;
+            if response.headers().get(ETAG).is_some_and(|tag| tag != &cached.etag) {
+                self.pages.clear();
+                return Err(Failure::EvidenceChanged);
+            }
+            self.conditional_reused += 1;
+            return Ok(cached.page);
         }
         // Do not retain a stale cached page after any non-304 response.
         self.pages.remove(&page);
@@ -1091,6 +1215,39 @@ mod tests {
             Some(Failure::CacheMiss)
         );
         assert_eq!(m.handle.join().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache.db");
+        let m = mock(vec![
+            actor(),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(1, 1)),
+            actor(),
+            (304, "X-Fixture-Expect-Conditional: yes\r\n".into(), String::new()),
+            actor(),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(2, 1)),
+        ]);
+        let mut cold = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let first = cold.cached_inventory_report(&path).unwrap();
+        assert_eq!(first["conditional_cache"]["loaded_pages"],0);
+        assert_eq!(first["conditional_cache"]["recorded"],true);
+        drop(cold);
+        let mut warm = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let second = warm.cached_inventory_report(&path).unwrap();
+        assert_eq!(second["conditional_cache"]["provider_304_pages"],1);
+        assert_eq!(first["repositories"],second["repositories"]);
+        assert_eq!(second["conditional_cache"]["request_count_reduction_proven"],false);
+        drop(warm);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE cache SET tag=zeroblob(32)",[]).unwrap();
+        drop(db);
+        let mut next = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let third = next.cached_inventory_report(&path).unwrap();
+        assert_eq!(third["conditional_cache"]["loaded_pages"],0);
+        assert_eq!(third["repositories"][0]["id"]["provider_id"],2);
+        assert_eq!(m.handle.join().unwrap().len(),6);
     }
 
     #[test]

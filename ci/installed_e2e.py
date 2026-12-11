@@ -307,6 +307,7 @@ def installed_cli(binary, name, out):
             ("scan_graphql_organizations",["scan-graphql","--organizations","--token-stdin","--json"]),
             ("scan_graphql_org",["scan-graphql","--org","fixture-org","7","--token-stdin","--json"]),
             ("scan",["scan","--token-stdin","--json"]),
+            ("scan_cache",["scan","--token-stdin","--json","--cache",root/"inventory-cache.db"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),
             ("pulls",["pulls","--token-stdin","--json"]),
             ("pull_checks",["pull-checks","fixture/repo","42","1","--token-stdin","--json"]),

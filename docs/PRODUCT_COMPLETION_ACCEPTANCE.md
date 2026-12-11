@@ -387,3 +387,8 @@ Explicit `backup capture-forge SNAPSHOT DEST SCRATCH GIT OWNER/REPO ID --token-s
 ### Persistent historical attention projections
 
 Explicit `attention record --db PATH --actor ID --selection ID --revision N --stdin --json`, `attention history` and TUI `--attention-db PATH` provide a guarded SQLite revision store. Only projected known fields are persisted; scope and revision are explicit, retries idempotent, stale/conflicting revisions refused, stored payload revalidated on read, missing read-only DB never created. Caller controls private DB directory; no encrypted or authenticated live evidence, no current task/merge/retention authority. Unit and installed fixture authored; exact-head CI pending.
+
+
+### Persistent conditional inventory cache
+
+Opt-in `scan --token-stdin --json --cache ABSOLUTE_DB` stores bounded validated REST page payloads in a private caller-selected SQLite database. Cache HMAC is bound to the supplied session credential, API version, origin and stable scope; no token is stored. Only fresh provider 304 replies can reuse cached rows. Tampered, mismatched or expired credential cache entries are cold misses; completed observations alone update the cache. Reports count reused pages, not fewer HTTP requests: conditional requests can reduce payload and eligible provider rate-limit use, not round trips. Private repository metadata is not encrypted at rest; use a private directory and do not share the database. This is not authenticated live deletion authority or an atomic snapshot. Mandatory warm/cold/tamper fixture and installed CI refusal authored; exact runtime pending.
