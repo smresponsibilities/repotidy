@@ -958,3 +958,32 @@ mod thread_binding_tests {
         assert!(!thread_matches_pull(&report, &pull));
     }
 }
+
+#[cfg(test)]
+mod historical_attention_tests {
+    use super::*;
+
+    #[test]
+    fn historical_attention_rejects_scope_and_authority_and_projects_only_known_fields() {
+        let scope = crate::report::demo().scope;
+        let mut report = serde_json::json!({
+            "schema_version":1,"scope":scope,"completeness":"partial",
+            "search_filter":"open_authored","remote_mutation":false,"absence_proven":false,
+            "rows":[{"pull":{"upstream_path":"fixture/repo","upstream":{"host":"github.com","provider_id":42},
+                "author":scope.actor,"number":7,"provider_pr_id":71,"head_sha":"a".repeat(40),"observed_at":10},
+                "actor":"contributor","action":"review_requested","merge_authorized":false,"secret":"not projected"}]
+        });
+        let parse =
+            |value: &serde_json::Value| historical_attention(&scope, value.to_string().as_bytes());
+        let view = parse(&report).unwrap();
+        assert_eq!(view["rows"][0]["historical_actor"], "contributor");
+        assert_eq!(view["rows"][0]["current_actor"], "unknown");
+        assert_eq!(view["live_authority"], false);
+        assert!(!view.to_string().contains("not projected"));
+        report["rows"][0]["merge_authorized"] = true.into();
+        assert!(parse(&report).is_err());
+        report["rows"][0]["merge_authorized"] = false.into();
+        report["scope"]["selection"] = (scope.selection + 1).into();
+        assert_eq!(parse(&report), Err(Failure::Forbidden));
+    }
+}
