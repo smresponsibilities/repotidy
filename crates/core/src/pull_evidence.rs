@@ -548,6 +548,64 @@ impl Github {
     }
 }
 
+/// Import only a bounded, scope-bound, explicitly historical display projection.
+/// The caller's JSON is not authenticated provider evidence or current authority.
+pub fn historical_attention(scope: &crate::inventory::Scope, bytes: &[u8]) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 1024 * 1024 {
+        return Err(Failure::Oversized);
+    }
+    let report: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let actual: crate::inventory::Scope =
+        serde_json::from_value(report["scope"].clone()).map_err(|_| Failure::Malformed)?;
+    if &actual != scope {
+        return Err(Failure::Forbidden);
+    }
+    if report["schema_version"] != 1 || report["completeness"] != "partial"
+        || report["search_filter"] != "open_authored" || report["remote_mutation"] != false
+        || report["absence_proven"] != false {
+        return Err(Failure::Malformed);
+    }
+    let rows = report["rows"].as_array().ok_or(Failure::Malformed)?;
+    if rows.len() > 20 {
+        return Err(Failure::Oversized);
+    }
+    let mut projected = Vec::new();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let pull = &row["pull"];
+        let path = pull["upstream_path"].as_str().filter(|p| valid_path(p)).ok_or(Failure::Malformed)?;
+        let upstream: crate::inventory::RepoId =
+            serde_json::from_value(pull["upstream"].clone()).map_err(|_| Failure::Malformed)?;
+        let author: crate::inventory::RepoId =
+            serde_json::from_value(pull["author"].clone()).map_err(|_| Failure::Malformed)?;
+        let number = pull["number"].as_u64().filter(|n| *n > 0).ok_or(Failure::Malformed)?;
+        let id = pull["provider_pr_id"].as_u64().filter(|n| *n > 0).ok_or(Failure::Malformed)?;
+        let head = pull["head_sha"].as_str().filter(|h| sha_valid(h)).ok_or(Failure::Malformed)?;
+        let observed = pull["observed_at"].as_u64().filter(|n| *n > 0).ok_or(Failure::Malformed)?;
+        if author != scope.actor || upstream.host() != scope.actor.host()
+            || !seen.insert(id) || row["merge_authorized"] != false {
+            return Err(Failure::Malformed);
+        }
+        let actor = row["actor"].as_str().filter(|a| matches!(*a,
+            "contributor" | "maintainer" | "external" | "automation" | "unknown" | "none"
+        )).ok_or(Failure::Malformed)?;
+        let action = row["action"].as_str().filter(|a| matches!(*a,
+            "insufficient_evidence" | "merged" | "closed_unmerged" | "draft" |
+            "review_requested" | "required_head_check_failed" | "observed_head_check_running"
+        )).ok_or(Failure::Malformed)?;
+        projected.push(serde_json::json!({
+            "path":path,"number":number,"provider_pr_id":id,"head":head,
+            "observed_at_unix":observed,"historical_actor":actor,
+            "historical_action":action,"current_actor":"unknown","merge_authorized":false
+        }));
+    }
+    Ok(serde_json::json!({
+        "schema_version":1,"scope":scope,"completeness":"historical",
+        "provenance":"unverified_import","rows":projected,"observed_count":projected.len(),
+        "live_authority":false,"absence_proven":false,"remote_mutation":false
+    }))
+}
+
 /// Saved presentation preferences only; the complete observed queue stays intact.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

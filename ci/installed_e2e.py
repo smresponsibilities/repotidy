@@ -152,6 +152,21 @@ def installed_cli(binary, name, out):
         (out / f"terminal-{name}.txt").write_text(screen, encoding="utf-8")
         assert "Resize" in run("tui_small",["tui","--demo","--render","10","4"],2)
         run("tui_noninteractive_refusal",["tui","--demo"],4)
+        attention_file = root / "historical-attention.json"
+        attention = {"schema_version":1,"scope":payload["scope"],"completeness":"partial",
+                     "search_filter":"open_authored","remote_mutation":False,"absence_proven":False,
+                     "rows":[{"pull":{"upstream_path":"fixture/repo","upstream":{"host":"github.com","provider_id":42},
+                                      "author":payload["scope"]["actor"],"number":7,"provider_pr_id":71,
+                                      "head_sha":"a"*40,"observed_at":10},
+                              "actor":"contributor","action":"review_requested","merge_authorized":False}]}
+        attention_file.write_text(json.dumps(attention))
+        attention_args = ["tui","--db",db,"--actor","1","--selection","2","--attention",attention_file,
+                          "--view","attention","--render","100","18"]
+        screen = run("tui_attention_import",attention_args,2)
+        assert "UNVERIFIED IMPORT" in screen and "current actor UNKNOWN" in screen
+        attention["scope"]["selection"] = 3
+        attention_file.write_text(json.dumps(attention))
+        run("tui_attention_wrong_scope",attention_args,4)
         if os.name == "posix":
             terminal_pty_smoke(binary, root, out, name)
             rows.append({"case":"tui_pty_lifecycle","exit":2,"expected":2})

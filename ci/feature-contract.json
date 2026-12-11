@@ -100,7 +100,8 @@
       "github::tests::attention_queue_preserves_unknown_when_policy_unavailable",
       "github::tests::fixed_review_thread_query_preserves_partial_errors",
       "pull_evidence::thread_binding_tests::attention_thread_binding_rejects_old_head_and_other_pr",
-      "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage"
+      "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage",
+      "pull_evidence::historical_attention_tests::historical_attention_rejects_scope_and_authority_and_projects_only_known_fields"
     ],
     "pulls": [
       "github::tests::authored_external_pr_survives_deleted_head_repository",

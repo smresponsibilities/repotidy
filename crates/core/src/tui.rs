@@ -129,6 +129,23 @@ impl Dashboard {
         }
     }
 
+    /// Explicit imported observations are rendered as stale, never current tasks.
+    pub fn with_attention(mut self, report: &Value) -> Self {
+        self.rows[5] = vec!["UNVERIFIED IMPORT: current actor UNKNOWN".into()];
+        self.rows[5].extend(json_rows(Some(report), "rows"));
+        self
+    }
+
+    pub fn select_view(&mut self, name: &str) -> bool {
+        let Some(tab) = TABS.iter().position(|tab| tab.eq_ignore_ascii_case(name)) else {
+            return false;
+        };
+        self.tab = tab;
+        self.cursor = 0;
+        self.query.clear();
+        true
+    }
+
     fn filtered(&self) -> Vec<&str> {
         let query = self.query.to_ascii_lowercase();
         self.rows[self.tab]
