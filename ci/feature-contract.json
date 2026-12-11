@@ -4,6 +4,9 @@
       "attention::tests::review_threads_and_waiting",
       "attention::tests::stale_and_old_head_never_assign_wrong_actor"
     ],
+    "attention_store": [
+      "attention_store::tests::immutable_attention_store_reopens_isolates_and_refuses_tampering"
+    ],
     "backup": [
       "backup::tests::changed_unique_tag_and_failed_restore_are_blocked"
     ],

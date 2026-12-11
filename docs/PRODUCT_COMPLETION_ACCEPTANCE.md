@@ -382,3 +382,8 @@ Explicit `scan-graphql --organizations --token-stdin --json` discovers up to 20 
 ### Provider-acquired encrypted forge metadata
 
 Explicit `backup capture-forge SNAPSHOT DEST SCRATCH GIT OWNER/REPO ID --token-stdin --trusted --json` now joins fixed authenticated GET observation, a bounded aggregate metadata budget, temporary private source, encrypted manifest-last capture, native key callbacks and independent semantic rehearsal. No issue/release content is printed. Temporary plaintext exists in trusted scratch and is removed on normal completion, not securely erased or crash-proof; Windows ACL and authenticated portable provenance remain unverified. Omitted release bytes, wiki, comments, reviews, permissions, secrets, artifacts and original identities remain explicit. No full backup/retention authority. Mandatory mocked encrypted capture and installed CI credential refusal authored; exact-head runtime pending.
+
+
+### Persistent historical attention projections
+
+Explicit `attention record --db PATH --actor ID --selection ID --revision N --stdin --json`, `attention history` and TUI `--attention-db PATH` provide a guarded SQLite revision store. Only projected known fields are persisted; scope and revision are explicit, retries idempotent, stale/conflicting revisions refused, stored payload revalidated on read, missing read-only DB never created. Caller controls private DB directory; no encrypted or authenticated live evidence, no current task/merge/retention authority. Unit and installed fixture authored; exact-head CI pending.

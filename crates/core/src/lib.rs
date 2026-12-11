@@ -3,6 +3,7 @@
 //! Read-only evidence primitives. Missing evidence is never permission.
 
 pub mod attention;
+pub mod attention_store;
 pub mod backup;
 pub mod backup_crypto;
 pub mod backup_manifest;

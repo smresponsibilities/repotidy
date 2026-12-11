@@ -164,6 +164,16 @@ def installed_cli(binary, name, out):
                           "--view","attention","--render","100","18"]
         screen = run("tui_attention_import",attention_args,2)
         assert "UNVERIFIED IMPORT" in screen and "current actor UNKNOWN" in screen
+        attention_db = root / "attention.db"
+        record_attention = ["attention","record","--db",attention_db,"--actor","1","--selection","2","--revision","1","--stdin","--json"]
+        persisted = json.loads(run("attention_record",record_attention,2,json.dumps(attention)))
+        assert persisted["live_authority"] is False
+        run("attention_record_retry",record_attention,2,json.dumps(attention))
+        stored = json.loads(run("attention_history",["attention","history","--db",attention_db,"--actor","1","--selection","2","--json"],2))
+        assert stored == persisted
+        assert run("attention_history_other_scope",["attention","history","--db",attention_db,"--actor","1","--selection","3","--json"],2) == ""
+        screen = run("tui_attention_db",["tui","--db",db,"--actor","1","--selection","2","--attention-db",attention_db,"--view","attention","--render","100","18"],2)
+        assert "UNVERIFIED IMPORT" in screen
         attention["scope"]["selection"] = 3
         attention_file.write_text(json.dumps(attention))
         run("tui_attention_wrong_scope",attention_args,4)

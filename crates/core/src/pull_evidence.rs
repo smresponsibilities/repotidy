@@ -638,7 +638,7 @@ pub fn historical_attention(
             })
             .ok_or(Failure::Malformed)?;
         projected.push(serde_json::json!({
-            "path":path,"number":number,"provider_pr_id":id,"head":head,
+            "path":path,"upstream":upstream,"number":number,"provider_pr_id":id,"head":head,
             "observed_at_unix":observed,"historical_actor":actor,
             "historical_action":action,"current_actor":"unknown","merge_authorized":false
         }));
