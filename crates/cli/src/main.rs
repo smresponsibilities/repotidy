@@ -1603,7 +1603,8 @@ fn tui_command(args: &[&str]) -> Outcome {
             dashboard = dashboard.with_attention(&report);
         }
         if let Some((id, scratch)) = journal {
-            let Ok(report) = repotidy_core::backup_transaction::capture_journal_report(id, scratch) else {
+            let Ok(report) = repotidy_core::backup_transaction::capture_journal_report(id, scratch)
+            else {
                 return Outcome::Operational;
             };
             dashboard = dashboard.with_journal(&report);
@@ -1647,7 +1648,9 @@ fn read_historical_attention(path: &Path, scope: &Scope) -> Result<serde_json::V
     }
     let file = std::fs::File::open(path).map_err(|_| Outcome::Operational)?;
     let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|_| Outcome::Operational)?;
+    file.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Outcome::Operational)?;
     repotidy_core::pull_evidence::historical_attention(scope, &bytes).map_err(|_| Outcome::Invalid)
 }
 

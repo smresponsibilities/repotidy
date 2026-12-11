@@ -139,7 +139,10 @@ impl Dashboard {
     pub fn with_journal(mut self, report: &Value) -> Self {
         self.rows[6] = vec![
             "UNAUTHENTICATED JOURNAL: restore UNKNOWN".into(),
-            format!("State: {}", inert(report["journal_state"].as_str().unwrap_or("unknown"))),
+            format!(
+                "State: {}",
+                inert(report["journal_state"].as_str().unwrap_or("unknown"))
+            ),
             "No retention or retry authority".into(),
         ];
         self

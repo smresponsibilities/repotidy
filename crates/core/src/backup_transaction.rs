@@ -399,7 +399,10 @@ impl CaptureJournal {
 
 /// Inspect a trusted, quiescent private scratch directory without opening keys,
 /// restoring data or authorizing cleanup. Journal markers are not authenticated.
-pub fn capture_journal_report(snapshot: [u8; 32], scratch: &Path) -> Result<serde_json::Value, StreamError> {
+pub fn capture_journal_report(
+    snapshot: [u8; 32],
+    scratch: &Path,
+) -> Result<serde_json::Value, StreamError> {
     use std::io::Read;
     if snapshot == [0; 32] || !scratch.is_absolute() {
         return Err(StreamError::Invalid);
@@ -436,7 +439,10 @@ pub fn capture_journal_report(snapshot: [u8; 32], scratch: &Path) -> Result<serd
                 }
                 let entry = entry.map_err(|_| StreamError::Io)?;
                 let filename = entry.file_name();
-                let Some(index) = phases.iter().position(|phase| filename == std::ffi::OsStr::new(phase)) else {
+                let Some(index) = phases
+                    .iter()
+                    .position(|phase| filename == std::ffi::OsStr::new(phase))
+                else {
                     unknown_entry = true;
                     continue;
                 };
@@ -452,8 +458,11 @@ pub fn capture_journal_report(snapshot: [u8; 32], scratch: &Path) -> Result<serd
                     }
                 }
                 let mut bytes = Vec::new();
-                fs::File::open(entry.path()).map_err(|_| StreamError::Io)?
-                    .take(29).read_to_end(&mut bytes).map_err(|_| StreamError::Io)?;
+                fs::File::open(entry.path())
+                    .map_err(|_| StreamError::Io)?
+                    .take(29)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| StreamError::Io)?;
                 if bytes != b"repotidy-capture-journal-v1\n" {
                     return Err(StreamError::Invalid);
                 }
@@ -647,7 +656,10 @@ mod tests {
         let report = |root: &Path| capture_journal_report(snapshot, root).unwrap();
         assert_eq!(report(root.path())["journal_state"], "no_markers_observed");
         let journal = CaptureJournal::begin(snapshot, root.path()).unwrap();
-        assert_eq!(report(root.path())["journal_state"], "incomplete_or_interrupted");
+        assert_eq!(
+            report(root.path())["journal_state"],
+            "incomplete_or_interrupted"
+        );
         journal.mark("captured").unwrap();
         journal.mark("verified").unwrap();
         let result = report(root.path());
@@ -655,7 +667,10 @@ mod tests {
         assert_eq!(result["journal_authenticated"], false);
         assert_eq!(result["retention_authorized"], false);
         journal.mark("failed").unwrap();
-        assert_eq!(report(root.path())["journal_state"], "inconsistent_or_unknown");
+        assert_eq!(
+            report(root.path())["journal_state"],
+            "inconsistent_or_unknown"
+        );
         fs::write(journal.directory.join("staged"), b"tampered").unwrap();
         assert!(capture_journal_report(snapshot, root.path()).is_err());
     }
