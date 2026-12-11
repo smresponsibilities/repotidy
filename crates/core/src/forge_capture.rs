@@ -78,6 +78,35 @@ pub struct PullDetails {
     pub changed_files: u64,
     pub commits: Vec<String>,
     pub files: Vec<PullFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_metadata: Option<Vec<PullCommit>>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PullCommit {
+    pub sha: String,
+    pub commit: CommitMetadata,
+    pub parents: Vec<CommitParent>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommitParent {
+    pub sha: String,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommitMetadata {
+    pub message: String,
+    pub author: CommitPerson,
+    pub committer: CommitPerson,
+    pub tree: CommitParent,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommitPerson {
+    pub name: String,
+    pub email: String,
+    pub date: String,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -89,6 +118,49 @@ pub struct PullFile {
     pub deletions: u64,
     pub changes: u64,
     pub previous_filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+}
+
+pub(crate) fn valid_commit_metadata(detail: &PullDetails) -> bool {
+    let Some(rows) = &detail.commit_metadata else {
+        return false;
+    };
+    let sha = |value: &str| {
+        value.len() == 40
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    };
+    let person = |value: &CommitPerson| {
+        value.name.len() <= 4096
+            && value.email.len() <= 4096
+            && !value.date.is_empty()
+            && value.date.len() <= 64
+            && !value.date.chars().any(char::is_control)
+    };
+    rows.len() == detail.commits.len()
+        && rows.iter().zip(&detail.commits).all(|(row, expected)| {
+            let mut parents = BTreeSet::new();
+            &row.sha == expected
+                && sha(&row.commit.tree.sha)
+                && row.commit.message.len() <= 1024 * 1024
+                && person(&row.commit.author)
+                && person(&row.commit.committer)
+                && row.parents.len() <= 128
+                && row
+                    .parents
+                    .iter()
+                    .all(|parent| sha(&parent.sha) && parents.insert(&parent.sha))
+        })
+        && detail
+            .files
+            .iter()
+            .all(|file| {
+                file.patch
+                    .as_ref()
+                    .is_none_or(|patch| patch.len() <= 1024 * 1024)
+            })
 }
 
 pub(crate) fn valid_pull_details(detail: &PullDetails, repo: u64) -> bool {
@@ -1609,7 +1681,7 @@ impl Github {
             omitted: vec![
                 "release asset bytes",
                 "wiki Git objects",
-                "PR file patches, commit metadata and remaining PR details",
+                "PR patches unavailable or truncated by provider, remaining PR details",
                 "permissions and settings",
                 "secrets",
                 "actions artifacts",
@@ -1696,17 +1768,9 @@ impl Github {
             return Err(Failure::PageBudget);
         }
         let pull_path = format!("repos/{path}/pulls/{}", issue.number);
-        let commit_rows: Vec<serde_json::Value> =
+        let commit_rows: Vec<PullCommit> =
             self.forge_pages(&format!("{pull_path}/commits"), repository_id, bytes)?;
-        let commits = commit_rows
-            .iter()
-            .map(|row| {
-                row["sha"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or(Failure::Malformed)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let commits = commit_rows.iter().map(|row| row.sha.clone()).collect();
         let mut files: Vec<PullFile> =
             self.forge_pages(&format!("{pull_path}/files"), repository_id, bytes)?;
         files.sort_by(|a, b| a.filename.cmp(&b.filename));
@@ -1729,8 +1793,9 @@ impl Github {
             changed_files,
             commits,
             files,
+            commit_metadata: Some(commit_rows),
         };
-        if !valid_pull_details(&captured, repository_id) {
+        if !valid_pull_details(&captured, repository_id) || !valid_commit_metadata(&captured) {
             return Err(Failure::EvidenceChanged);
         }
         result.detail = Some(captured);

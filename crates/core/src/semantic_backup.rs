@@ -2,7 +2,8 @@
 //! A self-consistent imported observation is not independent provider authority.
 use crate::backup_stream::{StreamError, MAX_ARTIFACT};
 use crate::forge_capture::{
-    valid_discussion_rows, valid_pull_details, valid_thread_membership, valid_thread_snapshot,
+    valid_commit_metadata, valid_discussion_rows, valid_pull_details, valid_thread_membership,
+    valid_thread_snapshot,
     Discussion, Issue, Release, ReleaseAsset, FORGE_ROW_LIMIT,
 };
 use serde::Deserialize;
@@ -143,8 +144,10 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
     let observation: ForgeSnapshot = read_json(path)?;
     let omissions: BTreeSet<_> = observation.omitted.iter().map(String::as_str).collect();
     let expanded = observation.discussions.is_some();
-    let detail_bound =
-        omissions.contains("PR file patches, commit metadata and remaining PR details");
+    let metadata_bound =
+        omissions.contains("PR patches unavailable or truncated by provider, remaining PR details");
+    let detail_bound = metadata_bound
+        || omissions.contains("PR file patches, commit metadata and remaining PR details");
     let membership_bound = detail_bound || omissions.contains("complete PR details");
     let thread_bound =
         membership_bound || omissions.contains("complete PR details and thread-comment membership");
@@ -233,6 +236,7 @@ pub(crate) fn verify_forge_snapshot(path: &Path) -> Result<(), StreamError> {
                     || (detail_bound && thread.detail.is_none())
                     || thread.detail.as_ref().is_some_and(|detail| {
                         !valid_pull_details(detail, observation.repository_id)
+                            || (metadata_bound && !valid_commit_metadata(detail))
                     })
                     || !pull_ids.insert(thread.pull_id)
                     || thread
@@ -294,6 +298,31 @@ mod tests {
         fs::remove_file(root.path().join("unlisted")).unwrap();
         fs::remove_file(asset).unwrap();
         assert!(verify_release_set(root.path()).is_err());
+    }
+
+    #[test]
+    fn commit_metadata_must_match_exact_ordered_sha_inventory() {
+        let mut detail: crate::forge_capture::PullDetails =
+            serde_json::from_value(serde_json::json!({
+                "base_repo_id":42,"base_sha":"b".repeat(40),"base_ref":"main",
+                "head_ref":"feature","head_repo_id":43,"commit_count":1,"changed_files":0,
+                "commits":["a".repeat(40)],"files":[],
+                "commit_metadata":[{"sha":"a".repeat(40),
+                    "commit":{"message":"fixture","tree":{"sha":"d".repeat(40)},
+                        "author":{"name":"fixture","email":"fixture@example.invalid","date":"2026-01-01T00:00:00Z"},
+                        "committer":{"name":"fixture","email":"fixture@example.invalid","date":"2026-01-01T00:00:00Z"}},
+                    "parents":[{"sha":"b".repeat(40)}]}]
+            }))
+            .unwrap();
+        assert!(valid_commit_metadata(&detail));
+        detail.commits[0] = "c".repeat(40);
+        assert!(!valid_commit_metadata(&detail));
+        detail.commits[0] = "a".repeat(40);
+        let rows = detail.commit_metadata.as_mut().unwrap();
+        rows[0].commit.tree.sha = "invalid".into();
+        assert!(!valid_commit_metadata(&detail));
+        detail.commit_metadata = None;
+        assert!(!valid_commit_metadata(&detail));
     }
 
     #[test]

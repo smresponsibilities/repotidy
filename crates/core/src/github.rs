@@ -2484,10 +2484,16 @@ mod tests {
             "head":{"sha":"a".repeat(40),"ref":"feature","repo":{"id":43}},
             "commits":1,"changed_files":1
         }));
-        let commit_rows = deep_json(serde_json::json!([{"sha":"a".repeat(40)}]));
+        let commit_rows = deep_json(serde_json::json!([{
+            "sha":"a".repeat(40),
+            "commit":{"message":"fixture commit","tree":{"sha":"d".repeat(40)},
+                "author":{"name":"fixture","email":"fixture@example.invalid","date":"2026-01-01T00:00:00Z"},
+                "committer":{"name":"fixture","email":"fixture@example.invalid","date":"2026-01-01T00:00:00Z"}},
+            "parents":[{"sha":"b".repeat(40)}]
+        }]));
         let file_rows = deep_json(serde_json::json!([{
             "sha":"c".repeat(40),"filename":"fixture.txt","status":"added",
-            "additions":1,"deletions":0,"changes":1
+            "additions":1,"deletions":0,"changes":1,"patch":"@@ -0,0 +1 @@\n+fixture"
         }]));
         let thread = |next: bool, id: &str| {
             deep_json(serde_json::json!({"data":{"repository":{
@@ -2558,6 +2564,14 @@ mod tests {
         let detail = threads.detail.as_ref().unwrap();
         assert_eq!(detail.commits, vec!["a".repeat(40)]);
         assert_eq!(detail.files[0].filename, "fixture.txt");
+        assert_eq!(
+            detail.files[0].patch.as_deref(),
+            Some("@@ -0,0 +1 @@\n+fixture")
+        );
+        assert_eq!(
+            detail.commit_metadata.as_ref().unwrap()[0].commit.message,
+            "fixture commit"
+        );
         assert_eq!(trace.len(), 31);
         assert_eq!(&trace[2..16], &trace[16..30]);
         assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
