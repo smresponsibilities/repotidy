@@ -65,6 +65,7 @@ pub struct Supplemental {
     attention: Option<Value>,
     releases: Option<Value>,
     journal: Option<Value>,
+    knowledge: Option<Value>,
 }
 
 impl Supplemental {
@@ -113,6 +114,7 @@ impl Supplemental {
             attention,
             releases,
             journal: None,
+            knowledge: None,
         })
     }
 
@@ -137,6 +139,25 @@ impl Supplemental {
         Ok(self)
     }
 
+    /// The explicitly selected ledger is local, not an account-scoped database.
+    /// Expose only the bounded upstream index, never recipe bodies.
+    pub fn with_knowledge(mut self, path: &std::path::Path) -> io::Result<Self> {
+        if self.scope.is_none() || !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "explicit scope and absolute ledger required",
+            ));
+        }
+        self.knowledge = Some(
+            crate::ledger::Ledger::open_read_only(path)
+                .and_then(|db| db.knowledge_index())
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "invalid selected ledger")
+                })?,
+        );
+        Ok(self)
+    }
+
     fn report(&self, snapshot: &Snapshot, name: &str) -> Option<Value> {
         if self
             .scope
@@ -144,6 +165,14 @@ impl Supplemental {
             .is_some_and(|scope| scope != &snapshot.scope)
         {
             return None;
+        }
+        if name == "knowledge_index" {
+            return Some(json!({
+                "schema_version":1,"session_scope":snapshot.scope,
+                "ledger":self.knowledge,"ledger_scope_authenticated":false,
+                "completeness":if self.knowledge.is_some() {"historical"} else {"unknown"},
+                "live_authority":false,"remote_mutation":false
+            }));
         }
         if name == "backup_journal" {
             return Some(json!({
@@ -183,6 +212,7 @@ fn tools() -> Vec<Value> {
         supplemental_tool("attention_history", "Read the explicitly selected historical attention projection, never current merge authority."),
         supplemental_tool("release_queue", "Read the explicitly selected historical release obligations, never installation or submission authority."),
         supplemental_tool("backup_journal", "Inspect explicitly selected local journal markers; no authenticated scope, restore, retention or retry authority."),
+        supplemental_tool("knowledge_index", "Read the selected local upstream index only; no recipe bodies or authenticated account association."),
     ]
 }
 
@@ -213,7 +243,7 @@ fn tool_result(
                 })),
             }
         }
-        Some(name @ ("attention_history" | "release_queue" | "backup_journal"))
+        Some(name @ ("attention_history" | "release_queue" | "backup_journal" | "knowledge_index"))
             if arguments.is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())) =>
         {
             supplemental.report(snapshot, name)
@@ -460,7 +490,7 @@ mod tests {
             false
         );
         assert_eq!(rows[1]["result"]["supportedVersions"][0], MODERN_VERSION);
-        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(rows[2]["result"]["tools"].as_array().unwrap().len(), 7);
         for row in &rows[1..=2] {
             assert_eq!(row["result"]["cacheScope"], "private");
             assert_eq!(row["result"]["ttlMs"], 0);
@@ -500,7 +530,12 @@ mod tests {
     fn supplemental_tools_refuse_unselected_and_cross_scope_evidence() {
         let snapshot = crate::report::demo();
         let empty = Supplemental::default();
-        for name in ["attention_history", "release_queue", "backup_journal"] {
+        for name in [
+            "attention_history",
+            "release_queue",
+            "backup_journal",
+            "knowledge_index",
+        ] {
             let result = tool_result(&snapshot, None, &empty, &json!({"name":name})).unwrap();
             assert_eq!(result["completeness"], "unknown");
             assert_eq!(result["live_authority"], false);
@@ -563,6 +598,39 @@ mod tests {
             .unwrap()
             .with_journal([0; 32], root.path())
             .is_err());
+    }
+
+    #[test]
+    fn knowledge_tool_pins_index_without_disclosing_recipe_bodies() {
+        let snapshot = crate::report::demo();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger.db");
+        let mut ledger = crate::ledger::Ledger::open(&path).unwrap();
+        let upstream = crate::inventory::RepoId::new("github.com", 42).unwrap();
+        ledger.observe_upstream(&upstream, "fixture/old").unwrap();
+        ledger
+            .record_recipe(&upstream, "private", 1, "fixture-private-body")
+            .unwrap();
+        let expected = ledger.knowledge_index().unwrap();
+        let selected = Supplemental::load(&snapshot.scope, None, None, 1)
+            .unwrap()
+            .with_knowledge(&path)
+            .unwrap();
+        ledger.observe_upstream(&upstream, "fixture/new").unwrap();
+        let report =
+            tool_result(&snapshot, None, &selected, &json!({"name":"knowledge_index"})).unwrap();
+        assert_eq!(report["ledger"], expected);
+        assert_eq!(report["ledger_scope_authenticated"], false);
+        assert_eq!(report["live_authority"], false);
+        assert!(!report.to_string().contains("fixture-private-body"));
+        assert!(!report.to_string().contains("fixture/new"));
+        assert!(Supplemental::default().with_knowledge(&path).is_err());
+        let missing = root.path().join("missing.db");
+        assert!(Supplemental::load(&snapshot.scope, None, None, 1)
+            .unwrap()
+            .with_knowledge(&missing)
+            .is_err());
+        assert!(!missing.exists());
     }
 
     #[test]
