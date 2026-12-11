@@ -253,10 +253,142 @@ fn rehearse_impl(
     Ok(manifest)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectedArtifact {
+    component: Component,
+    path: std::path::PathBuf,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CapturePlan {
+    schema_version: u32,
+    artifacts: Vec<SelectedArtifact>,
+}
+
+/// Explicitly selected, quiescent local artifacts only. The key callbacks
+/// must independently persist and recover each generated key. No rollback
+/// deletes ciphertext or keys after a failed rehearsal.
+pub fn capture_rehearsed_report(
+    snapshot: [u8; 32],
+    paths: (&Path, &Path, &Path),
+    bytes: &[u8],
+    save: impl FnMut(&[u8; 32], &[u8; 32]) -> Result<(), StreamError>,
+    load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<serde_json::Value, StreamError> {
+    let (destination, scratch, git) = paths;
+    if bytes.len() > 64 * 1024
+        || snapshot == [0; 32]
+        || [destination, scratch, git].iter().any(|p| !p.is_absolute())
+    {
+        return Err(StreamError::Invalid);
+    }
+    let plan: CapturePlan = serde_json::from_slice(bytes).map_err(|_| StreamError::Invalid)?;
+    if plan.schema_version != 1 || !(1..=8).contains(&plan.artifacts.len()) {
+        return Err(StreamError::Invalid);
+    }
+    let scratch_meta = fs::symlink_metadata(scratch).map_err(|_| StreamError::Io)?;
+    if !scratch_meta.is_dir() || scratch_meta.file_type().is_symlink() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if scratch_meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    let mut sources = std::collections::BTreeSet::new();
+    let mut selected = Vec::new();
+    for artifact in &plan.artifacts {
+        if !artifact.path.is_absolute()
+            || selected
+                .iter()
+                .any(|(component, _)| *component == artifact.component)
+        {
+            return Err(StreamError::Invalid);
+        }
+        let meta = fs::symlink_metadata(&artifact.path).map_err(|_| StreamError::Io)?;
+        if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_ARTIFACT {
+            return Err(StreamError::Invalid);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(StreamError::Invalid);
+            }
+        }
+        let canonical = fs::canonicalize(&artifact.path).map_err(|_| StreamError::Io)?;
+        if !sources.insert(canonical) {
+            return Err(StreamError::Invalid);
+        }
+        selected.push((artifact.component, artifact.path.as_path()));
+    }
+    let captured = capture_selected(snapshot, destination, &selected, save)?;
+    let recovered = rehearse_selected_with_git(snapshot, destination, scratch, git, load)?;
+    if captured != recovered {
+        return Err(StreamError::Authentication);
+    }
+    let missing = recovered
+        .missing(&snapshot)
+        .map_err(|_| StreamError::Invalid)?;
+    let declared = recovered.components.len() - missing.len();
+    Ok(serde_json::json!({
+        "schema_version":1,"completeness":"partial",
+        "manifest":recovered,"declared_count":declared,"missing_components":missing,
+        "manifest_authenticated":true,"declared_artifacts_rehearsed":true,
+        "release_assets_semantic_coverage_verified":false,
+        "forge_metadata_semantic_coverage_verified":false,
+        "portable_key_package_created":false,"complete_backup":false,
+        "original_forge_identity_restorable":false,"live_restore_performed":false,
+        "retention_authorized":false,"remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn selected_capture_report_checks_rehearsal_and_refuses_existing_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("asset");
+        let dest = root.path().join("capture");
+        fs::write(&source, b"fixture bytes").unwrap();
+        let config = serde_json::json!({
+            "schema_version":1,"artifacts":[{"component":"release_assets","path":source}]
+        });
+        let keys = std::cell::RefCell::new(BTreeMap::new());
+        let save = |id: &[u8; 32], key: &[u8; 32]| {
+            if keys
+                .borrow_mut()
+                .insert(*id, Zeroizing::new(*key))
+                .is_some()
+            {
+                return Err(StreamError::Recovery);
+            }
+            Ok(())
+        };
+        let load = |id: &[u8; 32]| {
+            keys.borrow()
+                .get(id)
+                .map(|key| Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        };
+        let bytes = config.to_string();
+        let paths = (dest.as_path(), root.path(), root.path());
+        let result =
+            capture_rehearsed_report([5; 32], paths, bytes.as_bytes(), save, load).unwrap();
+        assert_eq!(result["declared_count"], 1);
+        assert_eq!(result["missing_components"].as_array().unwrap().len(), 7);
+        assert_eq!(result["retention_authorized"], false);
+        assert_eq!(result["declared_artifacts_rehearsed"], true);
+        assert_eq!(fs::read(source).unwrap(), b"fixture bytes");
+        assert!(capture_rehearsed_report([5; 32], paths, bytes.as_bytes(), save, load).is_err());
+    }
 
     #[test]
     fn interrupted_transaction_never_publishes_manifest() {

@@ -1455,6 +1455,94 @@ struct PackagePlan {
     preview: serde_json::Value,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MultiDestinationPlan {
+    schema_version: u32,
+    destination: Destination,
+    release_plan: serde_json::Value,
+}
+
+fn multi_destination_matches(destination: &Destination) -> bool {
+    destination.repository.host() == "github.com"
+        && crate::inventory::valid_path(&destination.path)
+        && crate::forge_capture::valid_package_target(&destination.branch, &destination.file)
+        && destination.file.starts_with("Formula/")
+        && destination.file.ends_with(".rb")
+}
+
+fn reconcile_destination(
+    preview: &serde_json::Value,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    destination: &Destination,
+) -> Result<&'static str, Failure> {
+    let state = destination_review_state(preview, before, destination)?;
+    let final_state = destination_review_state(preview, after, destination)?;
+    let keys = [
+        "repository",
+        "path",
+        "branch",
+        "base_commit",
+        "file",
+        "git_blob_sha",
+        "file_sha256",
+        "overlapping_open_pull_numbers",
+        "open_pull_count_observed",
+        "open_pull_bindings_sha256",
+    ];
+    if state != final_state || keys.iter().any(|key| before[*key] != after[*key]) {
+        return Err(Failure::EvidenceChanged);
+    }
+    Ok(state)
+}
+
+impl Github {
+    /// Verify the complete release first, then reconcile the actual selected
+    /// formula and its open PR bindings. No imported evidence is accepted.
+    pub fn brew_multi_plan(
+        &self,
+        release_id: u64,
+        sums: &std::path::Path,
+        bytes: &[u8],
+    ) -> Result<serde_json::Value, Failure> {
+        if bytes.len() > 512 * 1024 {
+            return Err(Failure::Oversized);
+        }
+        let plan: MultiDestinationPlan =
+            serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        let destination = &plan.destination;
+        if plan.schema_version != 1 || !multi_destination_matches(destination) {
+            return Err(Failure::InvalidPath);
+        }
+        let config = serde_json::to_vec(&plan.release_plan).map_err(|_| Failure::Malformed)?;
+        let mut verified = self.verified_brew_multi(release_id, sums, &config)?;
+        let observe = || {
+            self.package_target_report(
+                &destination.repository,
+                &destination.path,
+                &destination.branch,
+                &destination.file,
+            )
+        };
+        let before = observe()?;
+        let after = observe()?;
+        let state = reconcile_destination(&verified["preview"], &before, &after, destination)?;
+        // Never expose a ready-to-copy candidate in a blocked destination plan.
+        if state != "manual_candidate_review" {
+            verified["preview"]["candidate"] = serde_json::Value::Null;
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,"completeness":"partial","state":state,
+            "verified_preview":verified,"destination":after,
+            "existing_definition_binding_verified":true,
+            "destination_observations_agree":true,
+            "duplicate_absence_proven":false,"installation_verified":false,
+            "submission_authorized":false,"remote_mutation":false
+        }))
+    }
+}
+
 impl Github {
     /// First-add Scoop candidate review, gated by fresh release and destination
     /// evidence. Never return a candidate for a known collision or overlap.
@@ -1566,29 +1654,13 @@ impl Github {
             &destination.branch,
             &destination.file,
         )?;
-        let state = destination_review_state(&result["preview"], &before, destination)?;
         let after = self.package_target_report(
             &destination.repository,
             &destination.path,
             &destination.branch,
             &destination.file,
         )?;
-        // Observation timestamps are not stable identity fields.
-        let keys = [
-            "repository",
-            "path",
-            "branch",
-            "base_commit",
-            "file",
-            "git_blob_sha",
-            "file_sha256",
-            "overlapping_open_pull_numbers",
-            "open_pull_count_observed",
-            "open_pull_bindings_sha256",
-        ];
-        if keys.iter().any(|key| before[*key] != after[*key]) {
-            return Err(Failure::EvidenceChanged);
-        }
+        let state = reconcile_destination(&result["preview"], &before, &after, destination)?;
         Ok(serde_json::json!({
             "schema_version":1,
             "completeness":"partial",
@@ -1843,6 +1915,43 @@ mod tests {
         );
         input["existing_sha256"] = "b".repeat(64).into();
         assert_eq!(run(&input), Err(Failure::EvidenceChanged));
+    }
+
+    #[test]
+    fn multi_destination_reconciliation_preserves_conflicts_and_detects_drift() {
+        let destination = Destination {
+            repository: crate::inventory::RepoId::new("github.com", 42).unwrap(),
+            path: "fixture/tap".into(),
+            branch: "main".into(),
+            file: "Formula/fixture.rb".into(),
+        };
+        assert!(multi_destination_matches(&destination));
+        let preview = serde_json::json!({
+            "existing_sha256":"fixture-hash","state":"manual_candidate_review"
+        });
+        let before = serde_json::json!({
+            "repository":destination.repository,"path":destination.path,
+            "branch":destination.branch,"file":destination.file,
+            "file_sha256":"fixture-hash","base_commit":"fixture-base",
+            "git_blob_sha":"fixture-blob","open_pull_bindings_rechecked":true,
+            "overlapping_open_pull_numbers":[],"open_pull_count_observed":0,
+            "open_pull_bindings_sha256":"fixture-bindings"
+        });
+        assert_eq!(
+            reconcile_destination(&preview, &before, &before, &destination),
+            Ok("manual_candidate_review")
+        );
+        let mut after = before.clone();
+        after["open_pull_bindings_sha256"] = "different".into();
+        assert_eq!(
+            reconcile_destination(&preview, &before, &after, &destination),
+            Err(Failure::EvidenceChanged)
+        );
+        after["overlapping_open_pull_numbers"] = serde_json::json!([7]);
+        assert_eq!(
+            reconcile_destination(&preview, &after, &after, &destination),
+            Ok("overlapping_pull_review_required")
+        );
     }
 
     #[test]

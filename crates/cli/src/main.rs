@@ -11,7 +11,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy scan --token-stdin --json --snapshot-db PATH --page-budget N\n       repotidy scan --token-stdin --json --snapshot-db PATH --resume N\n       repotidy history --db PATH --actor ID --selection ID [--changes] --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy preferences record --db PATH --actor ID --selection ID --stdin --json\n       repotidy inventory-view --db PATH --preferences PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT [--view ABSOLUTE_JSON_FILE] --token-stdin --json\n       repotidy pull-threads OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy winget-presence PACKAGE VERSION --token-stdin --json\n       repotidy winget-content PACKAGE VERSION --token-stdin --json\n       repotidy scoop-manifest BUCKET PACKAGE --token-stdin --json\n       repotidy package-target OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy transfer-preflight OWNER/REPO ID TARGET_OWNER NAME --token-stdin --json\n       repotidy package-presence OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-history OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-first-add OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-preview scoop|brew|winget ARTIFACT --stdin --json\n       repotidy package-preview brew-multi --stdin --json\n       repotidy package-verify-multi RELEASE_ID SUMS CONFIG --token-stdin --json\n       repotidy package-verify-preview KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-plan KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-scoop RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-brew RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy crate-index PACKAGE VERSION --json\n       repotidy brew-info KIND PACKAGE --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy knowledge recheck --db PATH HOST ID NAME REVISION --stdin --json\n       repotidy knowledge guideline OWNER/REPO ID COMMIT DOCUMENT --token-stdin --json\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy backup rehearse-bundle GIT CAPTURE SCRATCH --trusted --json\n       repotidy backup rehearse-portable SNAPSHOT CAPTURE SCRATCH GIT PACKAGE --key-stdin --trusted --json\n       repotidy retention preview --stdin --json\n       repotidy local status --stdin --json\n       repotidy local worktrees --stdin --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release verify-asset OWNER/REPO REPO_ID RELEASE_ID ASSET_ID NAME ARTIFACT SUMS --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release record --db PATH --actor ID --selection ID --stdin --json\n       repotidy release queue --db PATH --actor ID --selection ID --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
+const HELP: &str = "RepoTidy (read-only foundation)\n\nUsage: repotidy <doctor|demo> [--json]\n       repotidy --help | --version\n\n       repotidy scan --token-stdin --json [--snapshot-db PATH]\n       repotidy scan --token-stdin --json --snapshot-db PATH --page-budget N\n       repotidy scan --token-stdin --json --snapshot-db PATH --resume N\n       repotidy history --db PATH --actor ID --selection ID [--changes] --json\n       repotidy groups --db PATH --actor ID --selection ID --json\n       repotidy preferences record --db PATH --actor ID --selection ID --stdin --json\n       repotidy inventory-view --db PATH --preferences PATH --actor ID --selection ID --json\n       repotidy mcp --db PATH --actor ID --selection ID\n       repotidy pulls --token-stdin --json\n       repotidy attention LIMIT [--view ABSOLUTE_JSON_FILE] --token-stdin --json\n       repotidy pull-threads OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy pull-checks OWNER/REPO BASE_ID PR --token-stdin --json\n       repotidy winget-manifest PACKAGE VERSION --token-stdin --json\n       repotidy winget-presence PACKAGE VERSION --token-stdin --json\n       repotidy winget-content PACKAGE VERSION --token-stdin --json\n       repotidy scoop-manifest BUCKET PACKAGE --token-stdin --json\n       repotidy package-target OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy transfer-preflight OWNER/REPO ID TARGET_OWNER NAME --token-stdin --json\n       repotidy package-presence OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-history OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-first-add OWNER/REPO ID BRANCH FILE --token-stdin --json\n       repotidy package-preview scoop|brew|winget ARTIFACT --stdin --json\n       repotidy package-preview brew-multi --stdin --json\n       repotidy package-verify-multi RELEASE_ID SUMS CONFIG --token-stdin --json\n       repotidy package-plan-multi RELEASE_ID SUMS CONFIG --token-stdin --json\n       repotidy package-verify-preview KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-plan KIND RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-scoop RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy package-new-brew RELEASE_ID ASSET_ID ARTIFACT SUMS CONFIG --token-stdin --json\n       repotidy crate-index PACKAGE VERSION --json\n       repotidy brew-info KIND PACKAGE --json\n       repotidy inspect OWNER/REPO ID --token-stdin --json\n       repotidy network OWNER/REPO ID MEMBERS --token-stdin --json\n       repotidy credential-save --actor ID --selection ID --token-stdin\n       repotidy credential-remove --actor ID --selection ID\n       repotidy scan --credential ACTOR SELECTION --json\n       repotidy knowledge list --db PATH --json\n       repotidy knowledge show --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge export --db PATH HOST ID NAME REVISION --json\n       repotidy knowledge import --db PATH --stdin\n       repotidy knowledge recheck --db PATH HOST ID NAME REVISION --stdin --json\n       repotidy knowledge guideline OWNER/REPO ID COMMIT DOCUMENT --token-stdin --json\n       repotidy backup verify-ledger PATH BYTES SHA256 --json\n       repotidy backup rehearse-bundle GIT CAPTURE SCRATCH --trusted --json\n       repotidy backup rehearse-portable SNAPSHOT CAPTURE SCRATCH GIT PACKAGE --key-stdin --trusted --json\n       repotidy backup capture-native SNAPSHOT DEST SCRATCH GIT --stdin --trusted --json\n       repotidy retention preview --stdin --json\n       repotidy local status --stdin --json\n       repotidy local worktrees --stdin --json\n       repotidy discover ROOT DEPTH LIMIT --json\n       repotidy release inspect OWNER/REPO REPO_ID RELEASE_ID --token-stdin --json\n       repotidy release verify-asset OWNER/REPO REPO_ID RELEASE_ID ASSET_ID NAME ARTIFACT SUMS --token-stdin --json\n       repotidy release status --stdin --json\n       repotidy release record --db PATH --actor ID --selection ID --stdin --json\n       repotidy release queue --db PATH --actor ID --selection ID --json\n       repotidy release demo --json\n       repotidy report --demo --output PATH\n       repotidy report --db PATH --actor ID --selection ID --output PATH\n\nScan is read-only; credentials must be supplied through noninteractive stdin. Native credential storage is explicit opt-in; no remote mutation.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -84,8 +84,13 @@ fn main() -> ExitCode {
             )
         }
         ["package-preview", "brew-multi", "--stdin", "--json"] => brew_multi_preview(),
-        ["package-verify-multi", release, sums, config, "--token-stdin", "--json"] => {
-            verified_multi(release, Path::new(sums), Path::new(config))
+        [command @ ("package-verify-multi" | "package-plan-multi"), release, sums, config, "--token-stdin", "--json"] => {
+            verified_multi(
+                release,
+                Path::new(sums),
+                Path::new(config),
+                *command == "package-plan-multi",
+            )
         }
         ["package-preview", kind @ ("scoop" | "brew" | "winget"), artifact, "--stdin", "--json"] => {
             package_preview(Path::new(artifact), kind)
@@ -168,6 +173,9 @@ fn main() -> ExitCode {
         }
         ["backup", "verify-ledger", path, bytes, sha, "--json"] if !path.is_empty() => {
             verify_ledger(Path::new(path), bytes, sha)
+        }
+        ["backup", "capture-native", snapshot, destination, scratch, git, "--stdin", "--trusted", "--json"] => {
+            capture_native(snapshot, destination, scratch, git)
         }
         ["backup", "rehearse-portable", snapshot, capture, scratch, git, package, "--key-stdin", "--trusted", "--json"] => {
             portable_rehearsal(snapshot, capture, scratch, git, package)
@@ -462,7 +470,7 @@ fn verified_preview(
     Outcome::Partial
 }
 
-fn verified_multi(release: &str, sums: &Path, config: &Path) -> Outcome {
+fn verified_multi(release: &str, sums: &Path, config: &Path, plan: bool) -> Outcome {
     use std::io::Read;
     let Ok(release) = release.parse::<u64>() else {
         return Outcome::Invalid;
@@ -494,7 +502,12 @@ fn verified_multi(release: &str, sums: &Path, config: &Path) -> Outcome {
     if file.take(512 * 1024 + 1).read_to_end(&mut bytes).is_err() {
         return Outcome::Operational;
     }
-    match provider.verified_brew_multi(release, sums, &bytes) {
+    let result = if plan {
+        provider.brew_multi_plan(release, sums, &bytes)
+    } else {
+        provider.verified_brew_multi(release, sums, &bytes)
+    };
+    match result {
         Ok(mut report) => {
             report["request_progress"] = serde_progress(&provider);
             println!("{report}");
@@ -1197,6 +1210,60 @@ fn imported_git_report(worktrees: bool) -> Outcome {
             Outcome::Partial
         }
         Err(_) => Outcome::Invalid,
+    }
+}
+
+fn capture_native(snapshot: &str, destination: &str, scratch: &str, git: &str) -> Outcome {
+    use repotidy_core::backup_stream::StreamError;
+    use std::io::Read;
+    let Some(snapshot) = repotidy_core::recovery_export::snapshot_id(snapshot) else {
+        return Outcome::Invalid;
+    };
+    let paths = (Path::new(destination), Path::new(scratch), Path::new(git));
+    let stdin = std::io::stdin();
+    if stdin.is_terminal()
+        || !paths.0.is_absolute()
+        || !paths.1.is_absolute()
+        || !paths.2.is_absolute()
+    {
+        return Outcome::Invalid;
+    }
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        return Outcome::Blocked;
+    }
+    let mut bytes = Vec::new();
+    if stdin
+        .lock()
+        .take(64 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Outcome::Operational;
+    }
+    let Ok(store) = NativeStore::open() else {
+        return Outcome::Blocked;
+    };
+    let save = |id: &[u8; 32], key: &[u8; 32]| {
+        store
+            .save_recovery_key(id, key)
+            .map_err(|_| StreamError::Recovery)
+    };
+    let load = |id: &[u8; 32]| {
+        store
+            .load_recovery_key(id)
+            .map_err(|_| StreamError::Recovery)
+    };
+    match repotidy_core::backup_transaction::capture_rehearsed_report(
+        snapshot, paths, &bytes, save, load,
+    ) {
+        Ok(report) => {
+            println!("{report}");
+            Outcome::Partial
+        }
+        Err(_) => {
+            eprintln!("Capture or rehearsal failed; inspect the destination and recovery keys before retrying.");
+            Outcome::Operational
+        }
     }
 }
 

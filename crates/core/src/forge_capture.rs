@@ -1288,6 +1288,7 @@ impl Github {
             "scope": "github_release_metadata",
             "completeness": "partial",
             "repository": repo,
+            "repository_path": path,
             "release": release,
             "assets": assets,
             "asset_bytes_verified": false,

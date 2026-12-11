@@ -18,6 +18,7 @@
     ],
     "backup_transaction": [
       "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
+      "backup_transaction::tests::selected_capture_report_checks_rehearsal_and_refuses_existing_destination",
       "e2e_encrypted_repository_lifecycle"
     ],
     "credentials": [
@@ -132,6 +133,7 @@
       "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references",
       "winget::tests::brew_multi_requires_all_platforms_and_distinct_verified_bytes",
       "winget::tests::multi_release_binding_rejects_cross_release_and_checksum_drift",
+      "winget::tests::multi_destination_reconciliation_preserves_conflicts_and_detects_drift",
       "winget::tests::winget_preview_binds_three_files_and_refuses_duplicate_aliases",
       "winget::tests::verified_preview_binding_rejects_release_and_asset_drift",
       "winget::tests::destination_review_refuses_stale_definition_and_flags_overlap",

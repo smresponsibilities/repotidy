@@ -174,6 +174,7 @@ def installed_cli(binary, name, out):
         run("multi_release_invalid",["package-verify-multi","0",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"],4,secret)
         blocked = [
             ("multi_release",["package-verify-multi","7",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),
+            ("multi_plan",["package-plan-multi","7",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),
             ("transfer_preflight",["transfer-preflight","fixture/source","42","target","source","--token-stdin","--json"]),
             ("winget_plan",["package-plan","winget","7","9",root/"fixture.zip",root/"SHA256SUMS.txt",root/"config.json","--token-stdin","--json"]),
             ("winget_presence",["winget-presence","Fixture.Product","1.0.0","--token-stdin","--json"]),
@@ -187,6 +188,7 @@ def installed_cli(binary, name, out):
             ("release_asset",["release","verify-asset","fixture/repo","42","7","9","fixture.zip",root/"fixture.zip",root/"SHA256SUMS.txt","--token-stdin","--json"]),
             ("package_target",["package-target","fixture/tap","42","main","Formula/fixture.rb","--token-stdin","--json"]),
             ("guideline",["knowledge","guideline","fixture/upstream","42","a"*40,"CONTRIBUTING.md","--token-stdin","--json"]),
+            ("capture_native",["backup","capture-native","09"*32,root/"never-capture",root/"scratch",root/"git","--stdin","--trusted","--json"]),
             ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),
