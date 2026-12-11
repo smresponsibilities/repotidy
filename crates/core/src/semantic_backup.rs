@@ -264,6 +264,60 @@ mod tests {
     }
 
     #[test]
+    fn expanded_forge_snapshot_requires_exact_discussion_coverage_and_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("forge.json");
+        let data = serde_json::json!({
+            "repository_id":42,"full_name":"fixture/repo","has_wiki":false,
+            "releases":[],"observed_at":1,"complete_backup":false,
+            "omitted":[
+                "release asset bytes","wiki Git objects",
+                "PR thread resolution and complete PR details",
+                "permissions and settings","secrets","actions artifacts",
+                "original forge identities"
+            ],
+            "issues_and_pulls":[
+                {"id":11,"number":1,"title":"issue","state":"open"},
+                {"id":12,"number":2,"title":"pull","state":"closed","pull_request":{}}
+            ],
+            "discussions":[
+                {"issue_number":1,"comments":[
+                    {"id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1","body":"comment"}
+                ],"reviews":[],"review_comments":[]},
+                {"issue_number":2,"comments":[],"reviews":[
+                    {"id":91,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/2","body":"review"}
+                ],"review_comments":[]}
+            ]
+        });
+        let verify = |value: &serde_json::Value| {
+            fs::write(&path, value.to_string()).unwrap();
+            verify_forge_snapshot(&path)
+        };
+        assert_eq!(verify(&data), Ok(()));
+        for scenario in 0..6 {
+            let mut changed = data.clone();
+            match scenario {
+                0 => changed["discussions"][1]["issue_number"] = 1.into(),
+                1 => {
+                    changed["discussions"][0]["comments"][0]["issue_url"] =
+                        "https://api.github.com/repos/other/repo/issues/1".into()
+                }
+                2 => {
+                    changed["discussions"][0]["reviews"] =
+                        data["discussions"][1]["reviews"].clone()
+                }
+                3 => changed["discussions"] = serde_json::json!([]),
+                4 => changed["discussions"] = serde_json::Value::Null,
+                _ => changed["discussions"][0]["comments"] = serde_json::json!([
+                    data["discussions"][0]["comments"][0],
+                    data["discussions"][0]["comments"][0]
+                ]),
+            }
+            assert_eq!(verify(&changed), Err(StreamError::Invalid), "{scenario}");
+        }
+    }
+
+    #[test]
     fn forge_snapshot_refuses_missing_omissions_and_duplicate_identity() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("forge.json");

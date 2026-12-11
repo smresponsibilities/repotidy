@@ -2365,6 +2365,51 @@ mod tests {
     }
 
     #[test]
+    fn changed_discussion_refuses_backup_before_staging_or_keys() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","state":"open"
+        }]));
+        let comment = |body: &str| {
+            deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+                "body":body
+            }]))
+        };
+        let m = mock(vec![
+            actor(),
+            identity,
+            deep_empty(),
+            issue.clone(),
+            comment("original"),
+            deep_empty(),
+            issue,
+            comment("edited"),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("capture");
+        assert_eq!(
+            crate::backup_transaction::capture_forge_report(
+                [43; 32],
+                (&dest, root.path(), root.path()),
+                (&provider, &repo, "fixture/repo"),
+                |_, _| panic!("changed discussion must not save keys"),
+                |_| panic!("changed discussion must not load keys"),
+            ),
+            Err(crate::backup_stream::StreamError::Recovery)
+        );
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 8);
+        assert_eq!(&trace[2..5], &trace[5..8]);
+    }
+
+    #[test]
     fn forge_discussions_reject_hostile_links_and_wrong_parent() {
         let repo = RepoId::new("github.com", 42).unwrap();
         for hostile in [false, true] {
