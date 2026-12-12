@@ -5,6 +5,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,14 +37,49 @@ def serve_exact_files(files):
             if path is None:
                 self.send_error(404)
                 return
-            requests.append({"method": self.command, "path": self.path})
-            self.send_response(200)
+            size = path.stat().st_size
+            start, end = 0, size - 1
+            status = 200
+            raw_range = self.headers.get("Range")
+            if raw_range is not None:
+                match = re.fullmatch(r"bytes=(\d*)-(\d*)", raw_range)
+                if match and (match[1] or match[2]) and size:
+                    if match[1]:
+                        start = int(match[1])
+                        end = min(int(match[2]), size - 1) if match[2] else size - 1
+                    else:
+                        start = max(0, size - int(match[2]))
+                    if 0 <= start <= end < size:
+                        status = 206
+                    else:
+                        status = 416
+                else:
+                    status = 416
+            requests.append({"method": self.command, "path": self.path,
+                             "status": status, "range": raw_range})
+            self.send_response(status)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("Accept-Ranges", "bytes")
+            if status == 416:
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            length = end - start + 1
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(length))
             self.end_headers()
             if send_body:
                 with path.open("rb") as stream:
-                    shutil.copyfileobj(stream, self.wfile)
+                    stream.seek(start)
+                    remaining = length
+                    while remaining:
+                        chunk = stream.read(min(remaining, 65536))
+                        if not chunk:
+                            raise RuntimeError("fixture changed while serving")
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
 
         def do_GET(self):
             self.respond(True)
@@ -294,6 +330,26 @@ def winget_fixture(root, binary, msi, evidence):
             evidence.info["winget_local_requests"] = list(requests)
 
 
+
+def run_channels(root, evidence, channels):
+    """Attempt independent channels even after one fails; fail the overall gate."""
+    results = {}
+    for name, execute in channels:
+        try:
+            channel_root = root / name
+            channel_root.mkdir()
+            execute(channel_root)
+        except Exception as error:
+            results[name] = {"status": "failed", "error": repr(error)}
+            print(name, repr(error), flush=True)
+        else:
+            results[name] = {"status": "passed"}
+    evidence.info["channel_results"] = results
+    failures = [name for name, row in results.items() if row["status"] != "passed"]
+    if failures:
+        raise RuntimeError("local package channels failed: " + ", ".join(failures))
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("RUNNER_TEMP"):
         raise SystemExit("Disposable hosted CI only")
@@ -312,10 +368,14 @@ def main():
                 zip_path = out / ("repotidy-" + build["target"] + ".zip")
                 msi_path = out / "repotidy-ci-fixture-x64.msi"
                 assert zip_path.is_file() and msi_path.is_file()
-                scoop_fixture(root, binary, zip_path, evidence)
-                winget_fixture(root, binary, msi_path, evidence)
+                run_channels(root, evidence, [
+                    ("scoop", lambda isolated: scoop_fixture(isolated, binary, zip_path, evidence)),
+                    ("winget", lambda isolated: winget_fixture(isolated, binary, msi_path, evidence)),
+                ])
             else:
-                brew_fixture(root, binary, evidence)
+                run_channels(root, evidence, [
+                    ("homebrew", lambda isolated: brew_fixture(isolated, binary, evidence)),
+                ])
         evidence.run("clean-source", ["git", "diff", "--exit-code"])
     finally:
         evidence.report()

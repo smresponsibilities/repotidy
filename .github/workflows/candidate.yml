@@ -39,6 +39,8 @@ jobs:
         run: python -m unittest discover -s ci -p test_coverage_contract.py -v
       - name: Test ANSI terminal evidence matcher
         run: python -m unittest discover -s ci -p test_terminal_match.py -v
+      - name: Test local package-channel fixture infrastructure
+        run: python -m unittest discover -s ci -p test_channel_smoke.py -v
       - name: Locked dependency metadata
         run: cargo metadata --locked --format-version 1 > evidence/metadata.json
       - name: Generate and verify locked workspace source SBOM
