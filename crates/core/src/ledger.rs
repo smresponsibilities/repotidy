@@ -1768,13 +1768,17 @@ mod tests {
         let releases_path = root.path().join("releases.db");
         let upstream = id(10);
         let mut ledger = Ledger::open(&ledger_path).unwrap();
-        ledger.observe_upstream(&upstream, "fixture/upstream").unwrap();
+        ledger
+            .observe_upstream(&upstream, "fixture/upstream")
+            .unwrap();
         let rule = serde_json::json!({
             "schema_version":1,"upstream":upstream,"commit_sha":"a".repeat(40),
             "document_sha256":"b".repeat(64),"human_confirmed":true,
             "requirements":["license_compatible"]
         });
-        ledger.record_recipe(&upstream, "eligibility", 1, &rule.to_string()).unwrap();
+        ledger
+            .record_recipe(&upstream, "eligibility", 1, &rule.to_string())
+            .unwrap();
         let scope = Scope {
             actor: id(99),
             selection: 1,
@@ -1784,7 +1788,9 @@ mod tests {
             let product = id(product_id);
             let workspace = id(workspace_id);
             ledger.attach_workspace(&workspace, &upstream).unwrap();
-            ledger.record_contribution(&upstream, number, &product, Some(&workspace)).unwrap();
+            ledger
+                .record_contribution(&upstream, number, &product, Some(&workspace))
+                .unwrap();
             let event = ContributionEvent {
                 event_id: format!("merged-{number}"),
                 kind: EventKind::Merged,
@@ -1794,8 +1800,13 @@ mod tests {
             ledger.record_event(&upstream, number, &event).unwrap();
             ledger.record_event(&upstream, number, &event).unwrap();
             ledger.retire_workspace(&workspace).unwrap();
-            ledger.attach_workspace(&id(workspace_id + 100), &upstream).unwrap();
-            assert_eq!(ledger.contribution_event_count(&upstream, number).unwrap(), 1);
+            ledger
+                .attach_workspace(&id(workspace_id + 100), &upstream)
+                .unwrap();
+            assert_eq!(
+                ledger.contribution_event_count(&upstream, number).unwrap(),
+                1
+            );
             assert!(ledger.attach_workspace(&workspace, &upstream).is_err());
             let package = format!("Fixture.Product{product_id}");
             let input = serde_json::json!({
@@ -1804,36 +1815,77 @@ mod tests {
                 "facts":{"license_compatible":{"value":"pass","observed_at":95}},
                 "previous_rejection":null
             });
-            let eligibility = ledger.eligibility_recheck(&upstream, "eligibility", 1, input.to_string().as_bytes(), 100).unwrap();
+            let eligibility = ledger
+                .eligibility_recheck(
+                    &upstream,
+                    "eligibility",
+                    1,
+                    input.to_string().as_bytes(),
+                    100,
+                )
+                .unwrap();
             assert_eq!(eligibility["state"], "recipe_revalidation_required");
             assert_eq!(eligibility["submission_authorized"], false);
-            let first = ob::Artifact { arch: ob::Arch::X64, sha256: "a".repeat(64) };
-            let second = ob::Artifact { arch: ob::Arch::X64, sha256: "b".repeat(64) };
+            let first = ob::Artifact {
+                arch: ob::Arch::X64,
+                sha256: "a".repeat(64),
+            };
+            let second = ob::Artifact {
+                arch: ob::Arch::X64,
+                sha256: "b".repeat(64),
+            };
             for channel in [ob::Channel::WinGet, ob::Channel::Scoop, ob::Channel::Manual] {
                 let mapping = ob::Mapping {
-                    product: product.clone(), channel, package: package.clone(),
-                    arch: ob::Arch::X64, stable_only: true, automatic: channel == ob::Channel::Scoop,
+                    product: product.clone(),
+                    channel,
+                    package: package.clone(),
+                    arch: ob::Arch::X64,
+                    stable_only: true,
+                    automatic: channel == ob::Channel::Scoop,
                 };
                 for version in ["1.0.0", "1.1.0"] {
                     let initial = version == "1.0.0";
                     let release = ob::Release {
-                        product: product.clone(), version: version.into(), prerelease: false,
-                        artifact: if initial { first.clone() } else { second.clone() },
+                        product: product.clone(),
+                        version: version.into(),
+                        prerelease: false,
+                        artifact: if initial {
+                            first.clone()
+                        } else {
+                            second.clone()
+                        },
                     };
                     let submission = if !initial && channel == ob::Channel::WinGet {
                         ob::Submission::Present {
-                            version: version.into(), artifact: second.clone(), state: ob::SubmissionState::Open,
+                            version: version.into(),
+                            artifact: second.clone(),
+                            state: ob::SubmissionState::Open,
                         }
-                    } else { ob::Submission::NoneConfirmed };
+                    } else {
+                        ob::Submission::NoneConfirmed
+                    };
                     let observation = ob::Observation {
-                        channel, package: package.clone(), observed_at: 95,
-                        publication: ob::Publication::Published { version: "1.0.0".into(), artifact: Some(first.clone()) },
+                        channel,
+                        package: package.clone(),
+                        observed_at: 95,
+                        publication: ob::Publication::Published {
+                            version: "1.0.0".into(),
+                            artifact: Some(first.clone()),
+                        },
                         submission,
-                        install: Some(ob::Installation { version: "1.0.0".into(), artifact: first.clone(), observed_at: 96, succeeded: true }),
-                        auto_wait_until: Some(120), manual_exception: false,
+                        install: Some(ob::Installation {
+                            version: "1.0.0".into(),
+                            artifact: first.clone(),
+                            observed_at: 96,
+                            succeeded: true,
+                        }),
+                        auto_wait_until: Some(120),
+                        manual_exception: false,
                     };
                     let decision = ob::evaluate(&mapping, &release, &observation, 100, 20);
-                    let expected = if initial { ob::State::Verified } else {
+                    let expected = if initial {
+                        ob::State::Verified
+                    } else {
                         match channel {
                             ob::Channel::WinGet => ob::State::AwaitingMaintainer,
                             ob::Channel::Scoop => ob::State::AwaitingAutomation,
@@ -1854,7 +1906,10 @@ mod tests {
         drop(ledger);
         drop(releases);
         let ledger = Ledger::open_read_only(&ledger_path).unwrap();
-        assert_eq!(ledger.recipe(&upstream, "eligibility", 1).unwrap(), Some(rule.to_string()));
+        assert_eq!(
+            ledger.recipe(&upstream, "eligibility", 1).unwrap(),
+            Some(rule.to_string())
+        );
         let store = ob::ReleaseStore::open_read_only(&releases_path).unwrap();
         let queue = store.queue(&scope, 100).unwrap();
         let rows = queue["rows"].as_array().unwrap();
@@ -1864,7 +1919,9 @@ mod tests {
             assert_eq!(row["live_authority"], false);
             assert_eq!(row["submission_authorized"], false);
             assert_eq!(row["remote_mutation"], false);
-            let state = if row["version"] == "1.0.0" { "verified" } else {
+            let state = if row["version"] == "1.0.0" {
+                "verified"
+            } else {
                 match row["channel"].as_str().unwrap() {
                     "win_get" => "awaiting_maintainer",
                     "scoop" => "awaiting_automation",
@@ -1875,19 +1932,60 @@ mod tests {
             assert_eq!(row["decision"]["state"], state);
         }
         let mut pull = at::Pull {
-            state: at::State::Open, observed_at: 95, head: Some("b".repeat(40)),
-            draft: false, wants_ready: false, conflict: Some(false), stack: at::Stack::Clear,
-            review: Some(at::Observation { value: at::Review::Waiting, head: "b".repeat(40), observed_at: 96 }),
-            check: Some(at::Observation { value: at::Check::Passed, head: "b".repeat(40), observed_at: 97 }),
-            unresolved_contributor_request: Some(at::Observation { value: false, head: "b".repeat(40), observed_at: 98 }),
+            state: at::State::Open,
+            observed_at: 95,
+            head: Some("b".repeat(40)),
+            draft: false,
+            wants_ready: false,
+            conflict: Some(false),
+            stack: at::Stack::Clear,
+            review: Some(at::Observation {
+                value: at::Review::Waiting,
+                head: "b".repeat(40),
+                observed_at: 96,
+            }),
+            check: Some(at::Observation {
+                value: at::Check::Passed,
+                head: "b".repeat(40),
+                observed_at: 97,
+            }),
+            unresolved_contributor_request: Some(at::Observation {
+                value: false,
+                head: "b".repeat(40),
+                observed_at: 98,
+            }),
         };
         let action = at::recommend(&pull, 100, 20);
-        assert_eq!((action.actor, action.reason, action.source, action.observed_at),
-            (at::Actor::Maintainer, at::Reason::AwaitingReview, at::Source::Review, 96));
+        assert_eq!(
+            (
+                action.actor,
+                action.reason,
+                action.source,
+                action.observed_at
+            ),
+            (
+                at::Actor::Maintainer,
+                at::Reason::AwaitingReview,
+                at::Source::Review,
+                96
+            )
+        );
         pull.unresolved_contributor_request.as_mut().unwrap().value = true;
         let action = at::recommend(&pull, 100, 20);
-        assert_eq!((action.actor, action.reason, action.source, action.observed_at),
-            (at::Actor::Contributor, at::Reason::ThreadRequested, at::Source::Thread, 98));
+        assert_eq!(
+            (
+                action.actor,
+                action.reason,
+                action.source,
+                action.observed_at
+            ),
+            (
+                at::Actor::Contributor,
+                at::Reason::ThreadRequested,
+                at::Source::Thread,
+                98
+            )
+        );
         pull.head = Some("c".repeat(40));
         let action = at::recommend(&pull, 100, 20);
         assert_eq!(action.actor, at::Actor::Unknown);
