@@ -80,6 +80,30 @@ jobs:
               shutil.copy2("target/release/repotidy", binary)
               installed_cli(binary, "candidate", Path("evidence"))
           PY
+      - name: Mandatory Linux synthetic syscall refusal audit
+        run: |
+          set -euo pipefail
+          command -v cc
+          sha256sum target/release/repotidy > evidence/linux-refusal-binary.sha256
+          digest="$(cut -d ' ' -f 1 evidence/linux-refusal-binary.sha256)"
+          python ci/independent_linux_refusal_audit.py target/release/repotidy "$digest" > evidence/linux-refusal-audit.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("evidence/linux-refusal-audit.json").read_text())
+          cases = result["cases"]
+          assert len(cases) == 32
+          assert len({tuple(case["command"]) for case in cases}) == 32
+          assert all(case["syscall_entries"] > 0 for case in cases)
+          assert all(case[key] == 0 for case in cases for key in
+                     ("network", "spawn", "fs_mutation_attempts", "stdin_reads"))
+          assert result["positive_control"]["fork_refusal_exit"] == 126
+          assert all(result["positive_control"][key] > 0 for key in
+                     ("network", "fs_mutation_attempts", "stdin_reads"))
+          digest = Path("evidence/linux-refusal-binary.sha256").read_text().split()[0]
+          assert result["binary_sha256"] == digest
+          print("32 distinct synthetic refusal/offline cases and positive controls passed")
+          PY
       - name: Interactive Linux terminal lifecycle, focus, resize and cancellation
         run: |
           EXPECTED_TARGET=x86_64-unknown-linux-gnu PYTHONPATH=ci python - <<'PY'
