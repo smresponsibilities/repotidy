@@ -91,9 +91,13 @@ jobs:
           import json
           from pathlib import Path
           result = json.loads(Path("evidence/linux-refusal-audit.json").read_text())
-          cases = result["cases"]
-          assert len(cases) == 32
-          assert len({tuple(case["command"]) for case in cases}) == 32
+          from collections import Counter
+          assert len(result["cases"]) == 32
+          assert len(result["extended_cases"]) == 27
+          cases = result["cases"] + result["extended_cases"]
+          assert len(cases) == 59
+          assert len({tuple(case["command"]) for case in cases}) == 59
+          assert Counter(case["expected_exit"] for case in cases) == {3: 43, 4: 12, 2: 4}
           assert all(case["syscall_entries"] > 0 for case in cases)
           assert all(case[key] == 0 for case in cases for key in
                      ("network", "spawn", "fs_mutation_attempts", "stdin_reads"))
@@ -102,7 +106,8 @@ jobs:
                      ("network", "fs_mutation_attempts", "stdin_reads"))
           digest = Path("evidence/linux-refusal-binary.sha256").read_text().split()[0]
           assert result["binary_sha256"] == digest
-          print("32 distinct synthetic refusal/offline cases and positive controls passed")
+          print(f"{len(cases)} distinct synthetic refusal/offline cases and positive controls passed; "
+                f"{sum(case['syscall_entries'] for case in cases)} syscall entries")
           PY
       - name: Interactive Linux terminal lifecycle, focus, resize and cancellation
         run: |
