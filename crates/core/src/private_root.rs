@@ -7,37 +7,44 @@ use std::path::Path;
 const VERIFY: &str = r#"
 $ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
+$stage = 'directory'
 try {
     $path = $env:REPOTIDY_ACL_TARGET
     $item = [IO.DirectoryInfo]::new($path)
-    if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
+    if (-not $item.Exists -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { exit 11 }
+    $stage = 'owner'
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner
+    $sections = [Security.AccessControl.AccessControlSections]'Access, Owner'
     $acl = $item.GetAccessControl($sections)
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 4 }
-    if (-not $acl.AreAccessRulesCanonical) { exit 4 }
-    $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-    if ($null -eq $raw.DiscretionaryAcl -or -not ($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)) { exit 4 }
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 12 }
+    if (-not $acl.AreAccessRulesCanonical) { exit 13 }
+    $stage = 'descriptor'
+    [byte[]]$descriptor = $acl.GetSecurityDescriptorBinaryForm()
+    $raw = [Security.AccessControl.RawSecurityDescriptor]::new($descriptor, 0)
+    if ($null -eq $raw.DiscretionaryAcl -or -not $raw.ControlFlags.HasFlag([Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)) { exit 14 }
     $allowed = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
+    $stage = 'ace'
     $full = [int][Security.AccessControl.FileSystemRights]::FullControl
     $hasInheritedOwnerAccess = $false
-    foreach ($ace in $raw.DiscretionaryAcl) {
+    $dacl = $raw.DiscretionaryAcl
+    for ($i = 0; $i -lt $dacl.Count; $i++) {
+        $ace = $dacl[$i]
         if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
             $ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed -or
-            $allowed -notcontains $ace.SecurityIdentifier.Value) { exit 4 }
+            $allowed -notcontains $ace.SecurityIdentifier.Value) { exit 15 }
         $flags = $ace.AceFlags
         if ($ace.SecurityIdentifier.Value -eq $sid.Value -and
             ($ace.AccessMask -band $full) -eq $full -and
-            ($flags -band [Security.AccessControl.AceFlags]::ObjectInherit) -and
-            ($flags -band [Security.AccessControl.AceFlags]::ContainerInherit) -and
-            -not ($flags -band [Security.AccessControl.AceFlags]::InheritOnly) -and
-            -not ($flags -band [Security.AccessControl.AceFlags]::NoPropagateInherit)) {
+            $flags.HasFlag([Security.AccessControl.AceFlags]::ObjectInherit) -and
+            $flags.HasFlag([Security.AccessControl.AceFlags]::ContainerInherit) -and
+            -not $flags.HasFlag([Security.AccessControl.AceFlags]::InheritOnly) -and
+            -not $flags.HasFlag([Security.AccessControl.AceFlags]::NoPropagateInherit)) {
             $hasInheritedOwnerAccess = $true
         }
     }
-    if (-not $hasInheritedOwnerAccess) { exit 4 }
+    if (-not $hasInheritedOwnerAccess) { exit 16 }
     exit 0
-} catch { [Console]::Error.WriteLine($_.Exception.GetType().FullName); exit 5 }
+} catch { [Console]::Error.WriteLine($stage + ':' + $_.Exception.GetType().FullName); exit 5 }
 "#;
 
 // Windows PowerShell expects UTF-16LE Base64 for -EncodedCommand. Encode only
@@ -238,7 +245,7 @@ $acl.AddAccessRule($rule)
             const BROAD: &str = r#"
 $ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
-$sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner
+$sections = [Security.AccessControl.AccessControlSections]'Access, Owner'
 $acl = [IO.DirectoryInfo]::new($env:REPOTIDY_ACL_TARGET).GetAccessControl($sections)
 $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
 $rule = [Security.AccessControl.FileSystemAccessRule]::new($everyone, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
