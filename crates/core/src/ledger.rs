@@ -602,6 +602,15 @@ impl Ledger {
     /// backs up the last committed source, so no write can slip between backup
     /// and migration. Never overwrite a backup. Failure leaves source rolled back.
     pub fn migrate_v1(path: &Path, backup: &Path) -> Result<Self> {
+        Self::migrate_v1_with(path, backup, || Ok(()))
+    }
+
+    // Deterministic interruption seam after transactional DDL, before commit.
+    fn migrate_v1_with(
+        path: &Path,
+        backup: &Path,
+        after_ddl: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
         let mut conn = open_existing(path)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_legacy(&tx)?;
@@ -612,6 +621,7 @@ impl Ledger {
         drop(reader);
         tx.execute_batch(UPGRADE_SCHEMA)?;
         integrity(&tx)?;
+        after_ddl()?;
         tx.commit()?;
         Self::initialize(conn)
     }
@@ -1422,6 +1432,38 @@ mod tests {
             .unwrap();
         assert_eq!(body, "wal-evidence");
         drop(writer);
+    }
+
+    #[test]
+    fn migration_interrupt_after_ddl_rolls_back_exact_legacy_schema() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("legacy.db");
+        let backup = root.path().join("backup.db");
+        let writer = legacy(&source);
+        let mut reached = false;
+        assert!(matches!(
+            Ledger::migrate_v1_with(&source, &backup, || {
+                reached = true;
+                Err(LedgerError::BackupFailed)
+            }),
+            Err(LedgerError::BackupFailed)
+        ));
+        assert!(reached);
+        drop(writer);
+        for path in [&source, &backup] {
+            let reopened =
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .unwrap();
+            validate_legacy(&reopened).unwrap();
+            assert_eq!(schema(&reopened).unwrap(), (1, 0));
+            let body: String = reopened
+                .query_row("SELECT body FROM recipe", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(body, "wal-evidence");
+        }
+        let retry_backup = root.path().join("retry.db");
+        let migrated = Ledger::migrate_v1(&source, &retry_backup).unwrap();
+        assert_eq!(schema(&migrated.conn).unwrap(), (2, 1381256276));
     }
 
     #[test]
