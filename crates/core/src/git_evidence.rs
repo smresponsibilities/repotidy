@@ -91,10 +91,7 @@ pub fn parse_status(input: &[u8]) -> Result<WorktreeStatus, ParseError> {
                 let dirty_submodule = fields[2] != b"N..." && fields[2] != b"S...";
                 // Tracked ordinary records describe changes, not clean paths.
                 // Conflict codes belong exclusively to unmerged records.
-                let conflict = matches!(
-                    xy,
-                    b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU"
-                );
+                let conflict = matches!(xy, b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU");
                 if (kind == b'u' && !conflict)
                     || (kind != b'u' && (conflict || xy.contains(&b'U')))
                     || (kind == b'1' && xy.iter().any(|b| matches!(b, b'R' | b'C')))
@@ -322,9 +319,7 @@ mod tests {
         let parsed = parse_status(submodule.as_bytes()).unwrap();
         assert_eq!(parsed.submodule_changes, 1);
         assert!(!parsed.clean_observed());
-        let conflict = format!(
-            "u UU N... 100644 100644 100644 100644 {sha} {sha} {sha} file\0"
-        );
+        let conflict = format!("u UU N... 100644 100644 100644 100644 {sha} {sha} {sha} file\0");
         assert_eq!(parse_status(conflict.as_bytes()).unwrap().conflicts, 1);
         let wide = format!("1 M. N... 100644 100644 100644 {wide} {wide} file\0");
         assert_eq!(parse_status(wide.as_bytes()).unwrap().staged, 1);
