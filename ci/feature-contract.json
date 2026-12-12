@@ -61,6 +61,7 @@
       "github::tests::changed_forge_metadata_refuses_capture_before_key_persistence",
       "github::tests::forge_discussions_paginate_and_bind_parent_without_following_links",
       "github::tests::forge_discussions_reject_hostile_links_and_wrong_parent",
+      "github::tests::malformed_pull_discussion_parent_stops_before_nested_requests",
       "github::tests::changed_discussion_refuses_backup_before_staging_or_keys",
       "github::tests::acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output",
       "github::tests::malformed_forge_provider_observation_never_stages_or_persists_keys",
@@ -93,6 +94,7 @@
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
       "github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id",
       "github::tests::exact_get_trace_and_101_rows",
+      "github::tests::renamed_identity_and_cancellation_have_bounded_http_traces",
       "github::tests::persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows",
       "github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors",
       "github::tests::organization_memberships_and_nested_repository_pages_preserve_partial_scope",
@@ -178,6 +180,7 @@
     ],
     "snapshots": [
       "snapshots::tests::history_survives_reopen_without_scope_leakage",
+      "snapshots::tests::historical_inventory_and_rename_json_golden",
       "snapshots::tests::preferences_survive_rename_and_reject_scope_conflict",
       "snapshots::tests::historical_views_bound_output_without_losing_counts",
       "snapshots::tests::historical_changes_preserve_partial_missing_and_stable_identity",

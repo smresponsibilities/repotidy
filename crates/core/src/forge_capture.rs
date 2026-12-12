@@ -2001,14 +2001,33 @@ impl Github {
             let pull_parent = format!("https://api.github.com/{pull_path}");
             let mut comments =
                 self.forge_pages(&format!("{issue_path}/comments"), repository_id, &mut bytes)?;
+            if !valid_discussion_rows(&comments, &issue_parent, "issue_url", &mut comment_ids) {
+                return Err(Failure::Malformed);
+            }
             let mut reviews = Vec::new();
             let mut review_comments = Vec::new();
             let mut thread_snapshot = None;
             if issue.pull_request.is_some() {
                 reviews =
                     self.forge_pages(&format!("{pull_path}/reviews"), repository_id, &mut bytes)?;
+                if !valid_discussion_rows(
+                    &reviews,
+                    &pull_parent,
+                    "pull_request_url",
+                    &mut review_ids,
+                ) {
+                    return Err(Failure::Malformed);
+                }
                 review_comments =
                     self.forge_pages(&format!("{pull_path}/comments"), repository_id, &mut bytes)?;
+                if !valid_discussion_rows(
+                    &review_comments,
+                    &pull_parent,
+                    "pull_request_url",
+                    &mut review_comment_ids,
+                ) {
+                    return Err(Failure::Malformed);
+                }
                 let path = prefix.strip_prefix("repos/").ok_or(Failure::InvalidPath)?;
                 let mut threads = self.forge_threads(path, repository_id, issue, &mut bytes)?;
                 self.forge_thread_comments(repository_id, &mut threads)?;
@@ -2026,22 +2045,6 @@ impl Github {
                     return Err(Failure::Oversized);
                 }
                 thread_snapshot = Some(threads);
-            }
-            if !valid_discussion_rows(&comments, &issue_parent, "issue_url", &mut comment_ids)
-                || !valid_discussion_rows(
-                    &reviews,
-                    &pull_parent,
-                    "pull_request_url",
-                    &mut review_ids,
-                )
-                || !valid_discussion_rows(
-                    &review_comments,
-                    &pull_parent,
-                    "pull_request_url",
-                    &mut review_comment_ids,
-                )
-            {
-                return Err(Failure::Malformed);
             }
             for rows in [&mut comments, &mut reviews, &mut review_comments] {
                 rows.sort_by_key(|row| row["id"].as_u64().unwrap_or(0));

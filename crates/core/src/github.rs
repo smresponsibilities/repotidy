@@ -1507,10 +1507,12 @@ mod tests {
         let first = cold.cached_inventory_report(&path).unwrap();
         assert_eq!(first["conditional_cache"]["loaded_pages"], 0);
         assert_eq!(first["conditional_cache"]["recorded"], true);
+        assert_eq!(first["request_progress"]["attempted"], 2);
         drop(cold);
         let mut warm = Github::connect_at("fixture-only", m.base.clone()).unwrap();
         let second = warm.cached_inventory_report(&path).unwrap();
         assert_eq!(second["conditional_cache"]["provider_304_pages"], 1);
+        assert_eq!(second["request_progress"]["attempted"], 2);
         assert_eq!(first["repositories"], second["repositories"]);
         assert_eq!(
             second["conditional_cache"]["request_count_reduction_proven"],
@@ -1523,6 +1525,7 @@ mod tests {
         let mut next = Github::connect_at("fixture-only", m.base.clone()).unwrap();
         let third = next.cached_inventory_report(&path).unwrap();
         assert_eq!(third["conditional_cache"]["loaded_pages"], 0);
+        assert_eq!(third["request_progress"]["attempted"], 2);
         assert_eq!(third["repositories"][0]["id"]["provider_id"], 2);
         assert_eq!(m.handle.join().unwrap().len(), 6);
     }
@@ -2441,6 +2444,45 @@ mod tests {
     }
 
     #[test]
+    fn renamed_identity_and_cancellation_have_bounded_http_traces() {
+        let renamed = rows(1, 1).replace("fixture/r1", "fixture/renamed");
+        let m = mock(vec![
+            actor(),
+            (200, String::new(), rows(1, 100)),
+            (200, String::new(), renamed),
+        ]);
+        let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = provider.scope();
+        let result = scan(&mut provider, scope, 10);
+        assert_eq!(result.failure, Some(Failure::DuplicateIdentity));
+        assert_eq!(result.repositories.len(), 100);
+        assert_eq!(
+            result.repositories[&RepoId::new("github.com", 1).unwrap()].path,
+            "fixture/r1"
+        );
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 3);
+        assert!(trace[1].contains("page=1"));
+        assert!(trace[2].contains("page=2"));
+
+        let m = mock(vec![actor(), (200, String::new(), rows(1, 100))]);
+        let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = provider.scope();
+        let mut session = crate::inventory::ScanSession::new(&mut provider, scope);
+        assert_eq!(session.advance(1).repositories.len(), 100);
+        session.cancel();
+        assert!(!session.is_paused());
+        assert_eq!(session.advance(10).failure, Some(Failure::Cancelled));
+        let result = session.finish();
+        assert_eq!(result.repositories.len(), 100);
+        assert!(!result.complete());
+        assert_eq!(provider.request_progress().attempted, 2);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 2);
+        assert!(trace[1].contains("page=1"));
+    }
+
+    #[test]
     fn full_page_without_link_probes_terminal_page() {
         let m = mock(vec![
             actor(),
@@ -2709,6 +2751,48 @@ mod tests {
                 Err(error) if error == expected
             ));
             assert_eq!(m.handle.join().unwrap().len(), 5);
+        }
+    }
+
+    #[test]
+    fn malformed_pull_discussion_parent_stops_before_nested_requests() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","state":"open","pull_request":{}
+        }]));
+        let wrong_issue = deep_json(serde_json::json!([{
+            "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/9",
+            "body":"wrong parent"
+        }]));
+        let wrong_review = deep_json(serde_json::json!([{
+            "id":82,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/9",
+            "body":"wrong parent"
+        }]));
+        for family in 0..3 {
+            let mut responses = vec![actor(), identity.clone(), deep_empty(), issue.clone()];
+            if family == 0 {
+                responses.push(wrong_issue.clone());
+            } else {
+                responses.push(deep_empty());
+                if family == 2 {
+                    responses.push(deep_empty());
+                }
+                responses.push(wrong_review.clone());
+            }
+            let expected = responses.len();
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(Failure::Malformed)
+            ));
+            assert_eq!(client.request_progress().attempted, expected);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), expected);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
         }
     }
 

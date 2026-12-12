@@ -273,6 +273,14 @@ impl<'a, P: ReadPages> ScanSession<'a, P> {
             && same
     }
 
+    /// Cancel a still-active traversal at a page boundary. Accepted rows
+    /// remain partial evidence; cancellation cannot be resumed.
+    pub fn cancel(&mut self) {
+        if !self.terminal {
+            self.stop(Some(Failure::Cancelled));
+        }
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused
     }

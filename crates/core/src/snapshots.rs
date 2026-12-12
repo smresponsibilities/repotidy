@@ -651,6 +651,48 @@ mod tests {
     }
 
     #[test]
+    fn historical_inventory_and_rename_json_golden() {
+        let first = fixture(scope(1, 1), 10);
+        let mut next = fixture(scope(1, 1), 20);
+        next.repositories[0].path = "fixture/renamed".into();
+        next.failure = Some(Failure::Cancelled);
+        let scope = serde_json::json!({
+            "actor":{"host":"github.com","provider_id":1},"selection":1
+        });
+        let before = serde_json::json!({
+            "id":{"host":"github.com","provider_id":42},
+            "path":"fixture/repo","fork":true,"archived":false
+        });
+        let after = serde_json::json!({
+            "id":{"host":"github.com","provider_id":42},
+            "path":"fixture/renamed","fork":true,"archived":false
+        });
+        assert_eq!(
+            next.inventory_page(0, 100).unwrap(),
+            serde_json::json!({
+                "schema_version":1,"scope":scope,"completeness":"historical",
+                "source_complete":false,"observed_at_unix":20,"warnings":["cancelled"],
+                "repositories":[after],"total_count":1,"next_offset":null,
+                "live_authority":false,"retention_authorized":false,"remote_mutation":false
+            })
+        );
+        assert_eq!(
+            next.changes_since(&first).unwrap(),
+            serde_json::json!({
+                "schema_version":1,"scope":scope,"completeness":"historical",
+                "previous_observed_at_unix":10,"observed_at_unix":20,
+                "previous_source_complete":true,"source_complete":false,
+                "previous_warnings":[],"warnings":["cancelled"],
+                "unchanged_count":0,"changed_count":1,"newly_observed_count":0,
+                "not_observed_count":0,"changed":[{"before":before,"after":after}],
+                "newly_observed":[],"not_observed":[],"truncated":false,
+                "absence_proven":false,"live_authority":false,
+                "retention_authorized":false,"remote_mutation":false
+            })
+        );
+    }
+
+    #[test]
     fn history_survives_reopen_without_scope_leakage() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("inventory.db");
