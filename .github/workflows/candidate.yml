@@ -168,7 +168,10 @@ jobs:
                   async with Client(server, mode=mode, read_timeout_seconds=15) as client:
                       assert client.protocol_version == version
                       tools = await client.list_tools()
-                      assert {t.name for t in tools.tools} == {"inventory_summary","inventory_page"}
+                      expected_tools = {"inventory_summary", "inventory_page", "inventory_changes",
+                                        "attention_history", "release_queue", "backup_journal", "knowledge_index"}
+                      assert {t.name for t in tools.tools} == expected_tools
+                      assert len(tools.tools) == len(expected_tools)
                       summary = await client.call_tool("inventory_summary", {})
                       assert not summary.is_error and summary.structured_content == groups
                       page = await client.call_tool("inventory_page", {"offset":0,"limit":1})
@@ -176,7 +179,15 @@ jobs:
                       assert page.structured_content["repositories"] == payload["repositories"]
                       assert page.structured_content["live_authority"] is False
                       assert page.structured_content["next_offset"] is None
-                  return {"mode":mode,"negotiated":version,"read_models_match":True}
+                      for name in ("inventory_changes", "attention_history", "release_queue",
+                                   "backup_journal", "knowledge_index"):
+                          unavailable = await client.call_tool(name, {})
+                          assert not unavailable.is_error, name
+                          assert unavailable.structured_content["completeness"] == "unknown", name
+                          assert unavailable.structured_content["live_authority"] is False, name
+                          assert unavailable.structured_content["remote_mutation"] is False, name
+                  return {"mode":mode,"negotiated":version,"read_models_match":True,
+                          "tool_count":7,"unselected_evidence_unknown":True}
               async def main():
                   return [await check("auto","2026-07-28"),
                           await check("legacy","2025-11-25"),
