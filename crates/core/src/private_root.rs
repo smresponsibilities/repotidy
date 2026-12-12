@@ -13,10 +13,18 @@ try {
     $item = [IO.DirectoryInfo]::new($path)
     if (-not $item.Exists -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { exit 11 }
     $stage = 'owner'
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = $identity.User
     $sections = [Security.AccessControl.AccessControlSections]'Access, Owner'
     $acl = $item.GetAccessControl($sections)
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 12 }
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    # Elevated Windows tokens may create directories owned by BUILTIN\Administrators.
+    # Accept only the effective token's actual default owner in that already
+    # trusted group; all DACL checks still require explicit current-user access.
+    $admin = 'S-1-5-32-544'
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    $trustedDefault = $owner -eq $admin -and $identity.Owner.Value -eq $admin -and $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($owner -ne $sid.Value -and -not $trustedDefault) { exit 12 }
     if (-not $acl.AreAccessRulesCanonical) { exit 13 }
     $stage = 'descriptor'
     [byte[]]$descriptor = $acl.GetSecurityDescriptorBinaryForm()
@@ -160,8 +168,9 @@ fn run_script(path: &Path, script: &str) -> bool {
     }
 }
 
-/// On Windows require a locally owned root with no access grants beyond the
-/// current account, SYSTEM or Administrators, and inheritable owner access.
+/// On Windows require current-user ownership or the effective administrator
+/// token's trusted default owner, with no access grants beyond the current
+/// account, SYSTEM or Administrators, and inheritable current-user access.
 /// Other platforms retain their existing private-path contract.
 pub fn backup_root_allowed(path: &Path) -> bool {
     #[cfg(windows)]
