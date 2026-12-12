@@ -325,7 +325,7 @@ def installed_cli(binary, name, out):
         run("tui_hostile_attention_path_refused", attention_args, 4)
         next_revision = record_attention.copy()
         next_revision[next_revision.index("--revision")+1] = "2"
-        rejected = run("attention_hostile_path_refused", next_revision, 5, json.dumps(invalid_attention))
+        rejected = run("attention_hostile_path_refused", next_revision, 4, json.dumps(invalid_attention))
         assert rejected == ""
         assert hashlib.sha256(attention_db.read_bytes()).hexdigest() == attention_before
         attention_file.write_text(json.dumps(attention))
