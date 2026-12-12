@@ -386,7 +386,8 @@ def run_channels(root, evidence, channels):
             execute(channel_root)
         except Exception as error:
             results[name] = {"status": "failed", "error": repr(error)}
-            print(name, repr(error), flush=True)
+            # Do not let a legacy console encoding abort independent channels.
+            print(name, ascii(error), flush=True)
         else:
             results[name] = {"status": "passed"}
     evidence.info["channel_results"] = results
@@ -395,9 +396,15 @@ def run_channels(root, evidence, channels):
         raise RuntimeError("local package channels failed: " + ", ".join(failures))
 
 
-def main():
-    if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("RUNNER_TEMP"):
+def require_hosted_runner():
+    if (os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or not os.environ.get("RUNNER_TEMP")):
         raise SystemExit("Disposable hosted CI only")
+
+
+def main():
+    require_hosted_runner()
     if os.name != "nt" and sys.platform != "darwin":
         raise SystemExit("Native Windows or macOS runner required")
     out = Path("evidence").resolve()

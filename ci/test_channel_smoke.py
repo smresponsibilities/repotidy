@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
 
-from channel_smoke import Evidence, run_channels, serve_exact_files
+from channel_smoke import Evidence, main, require_hosted_runner, run_channels, serve_exact_files
 
 
 class ChannelInfrastructureTests(unittest.TestCase):
@@ -62,6 +62,54 @@ class ChannelInfrastructureTests(unittest.TestCase):
             self.assertEqual(evidence.rows[0]["exit"], 23)
             self.assertIn("\u2603", (Path(tmp) / "channel-non-ascii.log").read_text(encoding="utf-8"))
             console.detach()
+
+    def test_hosted_runner_required_before_evidence_or_install(self):
+        valid = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                 "RUNNER_TEMP": "/fixture"}
+        with patch.dict("os.environ", valid, clear=True):
+            require_hosted_runner()
+        rejected = [{k: v for k, v in valid.items() if k != missing}
+                    for missing in valid]
+        rejected.extend([
+            dict(valid, RUNNER_ENVIRONMENT="self-hosted"),
+            dict(valid, GITHUB_ACTIONS="false"),
+            dict(valid, RUNNER_TEMP=""),
+        ])
+        for env in rejected:
+            with self.subTest(env=env), patch.dict("os.environ", env, clear=True):
+                with patch("channel_smoke.Path") as path:
+                    with self.assertRaisesRegex(SystemExit, "Disposable hosted CI only"):
+                        main()
+                    path.assert_not_called()
+
+    def test_unicode_channel_exception_does_not_abort_later_channels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = Evidence(root)
+            raw = io.BytesIO()
+            console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+            visited = []
+
+            def fail(path):
+                visited.append(path.name)
+                raise RuntimeError("synthetic fixture failure \u2603")
+
+            def succeed(path):
+                visited.append(path.name)
+
+            try:
+                with contextlib.redirect_stdout(console):
+                    with self.assertRaisesRegex(RuntimeError, "failed: first"):
+                        run_channels(root, evidence, [("first", fail), ("second", succeed)])
+                console.flush()
+                self.assertIn(b"\\u2603", raw.getvalue())
+            finally:
+                console.detach()
+            self.assertEqual(visited, ["first", "second"])
+            results = evidence.info["channel_results"]
+            self.assertEqual(results["first"]["status"], "failed")
+            self.assertIn("\u2603", results["first"]["error"])
+            self.assertEqual(results["second"]["status"], "passed")
 
     def test_failed_channel_does_not_hide_independent_results(self):
         with tempfile.TemporaryDirectory() as tmp:
