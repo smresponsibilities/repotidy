@@ -361,7 +361,8 @@ impl Dashboard {
         let heading = if compact {
             format!(
                 "{} [{}]\nNOT LIVE AUTHORITY",
-                if self.refresh_status.is_some() && self.tab < 3
+                if self.refresh_status.is_some()
+                    && self.tab < 3
                     && self.heading.starts_with("SESSION OBSERVATION")
                 {
                     "SESSION"
