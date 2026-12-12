@@ -1,6 +1,10 @@
 """Test loopback package fixture infrastructure without installing any packages."""
 import tempfile
 import unittest
+import io
+import contextlib
+import sys
+from unittest.mock import patch
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
@@ -43,6 +47,21 @@ class ChannelInfrastructureTests(unittest.TestCase):
                     error.exception.close()
                 self.assertEqual([row["status"] for row in seen],
                                  [200, 200, 206, 206, 206, 416, 416, 416, 416])
+
+    def test_non_ascii_failure_preserves_native_status_on_legacy_console(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Evidence(Path(tmp))
+            raw = io.BytesIO()
+            console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+            with contextlib.redirect_stdout(console):
+                with self.assertRaisesRegex(RuntimeError, "exit 23, expected 0"):
+                    evidence.run("non-ascii", [sys.executable, "-c",
+                        "import sys; sys.stdout.buffer.write(bytes.fromhex('e29883')); sys.exit(23)"])
+            console.flush()
+            self.assertIn(b"exit=23", raw.getvalue())
+            self.assertEqual(evidence.rows[0]["exit"], 23)
+            self.assertIn("\u2603", (Path(tmp) / "channel-non-ascii.log").read_text(encoding="utf-8"))
+            console.detach()
 
     def test_failed_channel_does_not_hide_independent_results(self):
         with tempfile.TemporaryDirectory() as tmp:

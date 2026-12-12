@@ -445,7 +445,47 @@ def installed_cli(binary, name, out):
         restore_args = ["knowledge","restore-ledger","--db",restored,"--stdin","--include-private"]
         run("ledger_restore_bad_json",restore_args,4,"{}")
         assert not restored.exists()
-        run("ledger_restore_new",restore_args,0,original_portable.decode("utf-8"))
+        # Valid schema, invalid domain rows and size limits must fail before
+        # creating a destination or exposing any private body on stdout.
+        portable_text = original_portable.decode("utf-8")
+        def refused_ledger(label, payload):
+            target = private / (label + ".db")
+            stdout = run(label, ["knowledge","restore-ledger","--db",target,
+                                "--stdin","--include-private"],4,payload)
+            assert "fixture-private-recipe-body" not in stdout
+            assert not target.exists()
+            assert not any(Path(str(target) + suffix).exists()
+                           for suffix in ("-wal", "-shm", "-journal"))
+        tampered = json.loads(portable_text)
+        tampered["upstreams"][0][2] = "../outside"
+        refused_ledger("ledger_restore_invalid_repo_path", json.dumps(tampered))
+        tampered = json.loads(portable_text)
+        tampered["recipes"][0][4] = "x" * 65537
+        refused_ledger("ledger_restore_oversized_recipe", json.dumps(tampered))
+        tampered = json.loads(portable_text)
+        tampered["token"] = "fixture-not-a-real-token"
+        refused_ledger("ledger_restore_unknown_field", json.dumps(tampered))
+        refused_ledger("ledger_restore_oversized_input",
+                       portable_text + " " * (16 * 1024 * 1024))
+        run("ledger_restore_relative_refused",
+            ["knowledge","restore-ledger","--db","relative-restore.db",
+             "--stdin","--include-private"],4,portable_text)
+        assert not (root / "relative-restore.db").exists()
+        broad_restore = broad / "never-restored.db"
+        run("ledger_restore_broad_root_refused",
+            ["knowledge","restore-ledger","--db",broad_restore,
+             "--stdin","--include-private"],5,portable_text)
+        assert not broad_restore.exists()
+        sidecar_target = private / "sidecar-blocked.db"
+        sidecar = Path(str(sidecar_target) + "-wal")
+        sidecar.write_bytes(b"synthetic existing sidecar")
+        run("ledger_restore_sidecar_refused",
+            ["knowledge","restore-ledger","--db",sidecar_target,
+             "--stdin","--include-private"],5,portable_text)
+        assert not sidecar_target.exists()
+        assert sidecar.read_bytes() == b"synthetic existing sidecar"
+        assert hashlib.sha256(ledger.read_bytes()).hexdigest() == ledger_before
+        run("ledger_restore_new",restore_args,0,portable_text)
         run("ledger_restore_no_overwrite",restore_args,5,original_portable.decode("utf-8"))
         second = private / "restored.json"
         run("ledger_reexport",["knowledge","export-ledger","--db",restored,"--output",second,"--include-private"],0)
