@@ -1516,6 +1516,54 @@ mod tests {
     }
 
     #[test]
+    fn every_ledger_connection_enforces_foreign_keys_and_rejects_orphans() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger.db");
+        let copy = root.path().join("copy.db");
+        let memory = Ledger::in_memory().unwrap();
+        let first = Ledger::open(&path).unwrap();
+        let second = Ledger::open(&path).unwrap();
+        let reader = Ledger::open_read_only(&path).unwrap();
+        let fk = |conn: &Connection| -> i64 {
+            conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+                .unwrap()
+        };
+        for conn in [&memory.conn, &first.conn, &second.conn, &reader.conn] {
+            assert_eq!(fk(conn), 1);
+        }
+        let orphan = "INSERT INTO recipe VALUES ('github.com','999','fixture',1,'orphan')";
+        for conn in [&memory.conn, &first.conn, &second.conn] {
+            let err = conn.execute(orphan, []).unwrap_err();
+            match err {
+                rusqlite::Error::SqliteFailure(error, _) => {
+                    assert_eq!(error.extended_code, 787);
+                }
+                other => panic!("expected SQLite foreign key violation: {other:?}"),
+            }
+        }
+        first.backup(&copy).unwrap();
+        drop(reader);
+        drop(second);
+        drop(first);
+        let restored = Ledger::open_read_only(&copy).unwrap();
+        assert_eq!(fk(&restored.conn), 1);
+        assert!(restored.recipe(&id(999), "fixture", 1).unwrap().is_none());
+        drop(restored);
+
+        // Simulate a foreign writer that deliberately bypassed FK enforcement.
+        // The schema is still canonical, but the content must not be accepted.
+        let foreign = Connection::open(&copy).unwrap();
+        foreign.pragma_update(None, "foreign_keys", false).unwrap();
+        foreign.execute(orphan, []).unwrap();
+        drop(foreign);
+        assert!(matches!(
+            Ledger::open_read_only(&copy),
+            Err(LedgerError::Integrity)
+        ));
+        assert!(matches!(Ledger::open(&copy), Err(LedgerError::Integrity)));
+    }
+
+    #[test]
     fn online_backup_isolates_uncommitted_writes_and_restarts_after_commit() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("live.db");

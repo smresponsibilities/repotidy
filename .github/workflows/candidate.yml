@@ -20,7 +20,10 @@ jobs:
           git rev-parse HEAD > evidence/base.txt
           test "$(cat evidence/base.txt)" = "$GITHUB_SHA"
           git rev-parse 'HEAD^{tree}' | tee evidence/source-tree.txt
+          git show HEAD:Cargo.lock > evidence/committed-lock.bytes
+          cmp Cargo.lock evidence/committed-lock.bytes
           sha256sum Cargo.lock | tee evidence/lock-sha256.txt
+          rm evidence/committed-lock.bytes
           rustc -vV | tee evidence/rustc.txt
           cargo --version | tee evidence/cargo-version.txt
       - name: Strict formatting check (never rewrite passing candidate)

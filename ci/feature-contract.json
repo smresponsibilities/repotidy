@@ -114,6 +114,7 @@
       "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup",
       "ledger::tests::migration_interrupt_after_ddl_rolls_back_exact_legacy_schema",
       "ledger::tests::online_backup_isolates_uncommitted_writes_and_restarts_after_commit",
+      "ledger::tests::every_ledger_connection_enforces_foreign_keys_and_rejects_orphans",
       "ledger::tests::knowledge_read_only_index_and_recipe_preserve_history",
       "ledger::tests::portable_recipe_roundtrip_conflict_and_missing_target",
       "ledger::tests::full_portable_ledger_preserves_all_six_tables_and_rejects_tampering",

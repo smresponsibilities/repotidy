@@ -34,6 +34,11 @@ try:
     sha = run("commit", ["git", "rev-parse", "HEAD"]).strip()
     assert sha == os.environ["GITHUB_SHA"], "Unexpected checked-out commit"
     tree = run("source-tree", ["git", "rev-parse", "HEAD^{tree}"]).strip()
+    # Hash both committed and actual build input bytes, not a text-mode read.
+    lock_blob = subprocess.check_output(["git", "show", "HEAD:Cargo.lock"], timeout=30)
+    lock_bytes = Path("Cargo.lock").read_bytes()
+    assert lock_blob == lock_bytes, "Cargo.lock working bytes differ from committed blob"
+    lock_sha = hashlib.sha256(lock_blob).hexdigest()
     rust = run("rust", ["rustc", "-vV"])
     assert "host: " + os.environ["EXPECTED_TARGET"] in rust
     run("cargo", ["cargo", "--version"])
@@ -278,13 +283,16 @@ try:
             shutil.copy2(manifest, out / manifest.name)
     assert upgrade_versions == ["0.1.0", "0.1.1"], "Native upgrade was not exercised"
     run("source-clean", ["git", "diff", "--exit-code"])
+    assert Path("Cargo.lock").read_bytes() == lock_blob, "Lockfile changed during certification"
     shutil.copy2(binary, out / name)
     packages.append(out / name)
     checksums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(packages, key=lambda p: p.name))
     (out / "SHA256SUMS.txt").write_text(checksums, encoding="utf-8")
     build = {
         "commit": sha, "source_tree": tree, "target": os.environ["EXPECTED_TARGET"],
-        "rustc": rust, "binary_sha256": digest(binary), "lock_sha256": digest("Cargo.lock"),
+        "rustc": rust, "binary_sha256": digest(binary), "lock_sha256": lock_sha,
+        "lock_blob_sha256": lock_sha,
+        "lock_checkout_sha256": digest("Cargo.lock"),
         "package_versions": upgrade_versions,
         "rollback": "0.1.1 to 0.1.0 package receipt and installed journey; native DEB downgrade or PKG/MSI remove-reinstall",
         "install": "portable ZIP plus native DEB, PKG or MSI fixture install/upgrade/launch/remove; unsigned, not release",
