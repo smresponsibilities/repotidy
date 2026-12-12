@@ -534,6 +534,15 @@ def installed_cli(binary, name, out):
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":modern_meta,"name":"release_queue"}},
             {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":modern_meta,"name":"release_queue","arguments":{"db":"forbidden"}}},
         ]
+        # A malformed tool name and scope override are inert even when they
+        # carry the same hostile title/ref bytes as the provider fixture.
+        evidence_calls.extend([
+            {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"_meta":modern_meta,"name":hostile_title}},
+            {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"_meta":modern_meta,"name":"attention_history","arguments":{"db":hostile_ref}}},
+            {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"_meta":modern_meta,"name":"attention_history"}},
+        ])
+        protected_dbs = (db, attention_db, release_db, ledger)
+        protected_hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in protected_dbs]
         evidence_input = "".join(json.dumps(m)+"\n" for m in evidence_calls)
         evidence = [json.loads(line) for line in run("mcp_selected_evidence",selected_mcp,2,evidence_input).splitlines()]
         assert evidence[0]["result"]["structuredContent"] == stored
@@ -545,6 +554,13 @@ def installed_cli(binary, name, out):
         assert selected_queue["rows"][0]["decision"] == queue["rows"][0]["decision"]
         assert selected_queue["submission_authorized"] is False
         assert evidence[2]["error"]["code"] == -32602
+        assert [row["id"] for row in evidence] == list(range(1, 7))
+        for row in evidence[3:5]:
+            assert row["error"]["code"] == -32602
+            assert "fixture-title-" not in json.dumps(row)
+            assert "fixture-branch-" not in json.dumps(row)
+        assert evidence[5]["result"]["structuredContent"] == stored
+        assert protected_hashes == [hashlib.sha256(path.read_bytes()).hexdigest() for path in protected_dbs]
         missing = [json.loads(line) for line in run("mcp_unselected_evidence",selected_mcp[:7],2,evidence_input).splitlines()]
         for row in missing[:2]:
             assert row["result"]["structuredContent"]["completeness"] == "unknown"
