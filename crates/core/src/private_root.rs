@@ -127,6 +127,31 @@ pub(crate) fn require_backup_root(path: &Path) -> Result<(), crate::backup_strea
     }
 }
 
+/// Test-only: configure a newly created disposable directory, never a user path.
+#[cfg(test)]
+pub(crate) fn private_fixture(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        const PRIVATE: &str = r#"
+$ErrorActionPreference = 'Stop'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetOwner($sid)
+$acl.SetAccessRuleProtection($true, $false)
+$rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+$acl.AddAccessRule($rule)
+Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
+"#;
+        assert!(run_script(path, PRIVATE));
+        assert!(backup_root_allowed(path));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
