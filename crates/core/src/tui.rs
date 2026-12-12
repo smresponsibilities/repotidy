@@ -615,8 +615,10 @@ fn run_inner(
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     loop {
-        let size = terminal::size()?;
-        terminal.draw(|frame| dashboard.draw(frame))?;
+        // Ratatui samples the backend again during draw. A pre-draw size
+        // can differ from the actual frame if a resize arrives between calls.
+        let area = terminal.draw(|frame| dashboard.draw(frame))?.area;
+        let size = (area.width, area.height);
         loop {
             if let Some(active) = &job {
                 let result = active.result.try_recv();
@@ -862,6 +864,38 @@ mod tests {
                 .replace("theme: dark", "theme: auto"),
             before
         );
+    }
+
+    #[test]
+    fn rendered_geometry_detects_coalesced_resize_back_to_original_size() {
+        use ratatui::backend::Backend;
+
+        let snapshot = crate::report::demo();
+        let dashboard = Dashboard::new(&snapshot, None, None, None);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let before = terminal.backend().size().unwrap();
+        // A resize after the old pre-draw sample but before autoresize.
+        terminal.backend_mut().resize(100, 6);
+        let rendered = terminal.draw(|frame| dashboard.draw(frame)).unwrap().area;
+        assert_eq!((rendered.width, rendered.height), (100, 6));
+        // The second resize returns to the original size without an event.
+        terminal.backend_mut().resize(100, 24);
+        let current = terminal.backend().size().unwrap();
+        assert_eq!(before, current);
+        assert_ne!(
+            (rendered.width, rendered.height),
+            (current.width, current.height)
+        );
+        let restored = terminal.draw(|frame| dashboard.draw(frame)).unwrap().area;
+        assert_eq!((restored.width, restored.height), (100, 24));
+        let content: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(content.contains("NOT LIVE AUTHORITY"));
     }
 
     #[test]
