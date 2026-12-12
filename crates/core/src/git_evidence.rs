@@ -87,13 +87,31 @@ pub fn parse_status(input: &[u8]) -> Result<WorktreeStatus, ParseError> {
                 {
                     return Err(ParseError::Invalid);
                 }
+                let xy = fields[1];
+                let dirty_submodule = fields[2] != b"N..." && fields[2] != b"S...";
+                // Tracked ordinary records describe changes, not clean paths.
+                // Conflict codes belong exclusively to unmerged records.
+                let conflict = matches!(
+                    xy,
+                    b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU"
+                );
+                if (kind == b'u' && !conflict)
+                    || (kind != b'u' && (conflict || xy.contains(&b'U')))
+                    || (kind == b'1' && xy.iter().any(|b| matches!(b, b'R' | b'C')))
+                    || (xy == b".." && !dirty_submodule)
+                {
+                    return Err(ParseError::Invalid);
+                }
                 let (modes, hashes) = if kind == b'u' {
                     (3..7, 7..10)
                 } else {
                     (3..6, 6..8)
                 };
                 if !fields[modes].iter().all(|f| mode(f))
-                    || !fields[hashes].iter().all(|f| hex_oid(f))
+                    || !fields[hashes.clone()].iter().all(|f| hex_oid(f))
+                    || fields[hashes.clone()]
+                        .iter()
+                        .any(|f| f.len() != fields[hashes.start].len())
                 {
                     return Err(ParseError::Invalid);
                 }
@@ -102,6 +120,11 @@ pub fn parse_status(input: &[u8]) -> Result<WorktreeStatus, ParseError> {
                     if score.len() < 2
                         || !matches!(score[0], b'R' | b'C')
                         || !score[1..].iter().all(u8::is_ascii_digit)
+                        || !xy.contains(&score[0])
+                        || std::str::from_utf8(&score[1..])
+                            .ok()
+                            .and_then(|s| s.parse::<u8>().ok())
+                            .is_none_or(|n| n > 100)
                     {
                         return Err(ParseError::Invalid);
                     }
@@ -118,7 +141,7 @@ pub fn parse_status(input: &[u8]) -> Result<WorktreeStatus, ParseError> {
                 if kind == b'u' {
                     status.conflicts += 1;
                 }
-                if fields[2] != b"N..." && fields[2] != b"S..." {
+                if dirty_submodule {
                     status.submodule_changes += 1;
                 }
             }
@@ -279,6 +302,34 @@ mod tests {
         let row = format!("2 R. N... 100644 100644 100644 {hash} {hash} R100 new\0");
         assert_eq!(parse_status(row.as_bytes()), Err(ParseError::Truncated));
     }
+    #[test]
+    fn malformed_tracked_records_do_not_claim_clean_status() {
+        let sha = "a".repeat(40);
+        let wide = "b".repeat(64);
+        for row in [
+            format!("1 .. N... 100644 100644 100644 {sha} {sha} file\0"),
+            format!("1 .. S... 160000 160000 160000 {sha} {sha} sub\0"),
+            format!("1 UU N... 100644 100644 100644 {sha} {sha} file\0"),
+            format!("1 R. N... 100644 100644 100644 {sha} {sha} file\0"),
+            format!("1 M. N... 100644 100644 100644 {sha} {wide} file\0"),
+            format!("2 R. N... 100644 100644 100644 {sha} {sha} R101 new\0old\0"),
+            format!("2 M. N... 100644 100644 100644 {sha} {sha} R100 new\0old\0"),
+            format!("u M. N... 100644 100644 100644 100644 {sha} {sha} {sha} file\0"),
+        ] {
+            assert_eq!(parse_status(row.as_bytes()), Err(ParseError::Invalid));
+        }
+        let submodule = format!("1 .M S.MU 160000 160000 160000 {sha} {sha} sub\0");
+        let parsed = parse_status(submodule.as_bytes()).unwrap();
+        assert_eq!(parsed.submodule_changes, 1);
+        assert!(!parsed.clean_observed());
+        let conflict = format!(
+            "u UU N... 100644 100644 100644 100644 {sha} {sha} {sha} file\0"
+        );
+        assert_eq!(parse_status(conflict.as_bytes()).unwrap().conflicts, 1);
+        let wide = format!("1 M. N... 100644 100644 100644 {wide} {wide} file\0");
+        assert_eq!(parse_status(wide.as_bytes()).unwrap().staged, 1);
+    }
+
     #[test]
     fn worktree_duplicate_or_missing_end_is_unknown() {
         let hash = "a".repeat(40);

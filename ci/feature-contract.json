@@ -88,6 +88,7 @@
     ],
     "git_evidence": [
       "git_evidence::tests::malformed_and_truncated_status_never_becomes_clean",
+      "git_evidence::tests::malformed_tracked_records_do_not_claim_clean_status",
       "git_evidence::tests::imported_porcelain_reports_never_authorize_retention"
     ],
     "github": [
