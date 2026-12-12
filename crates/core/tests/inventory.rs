@@ -1,5 +1,5 @@
 use repotidy_core::inventory::{
-    scan, Continuation, Failure, Page, ReadPages, RepoId, Repository, Scope,
+    scan, Continuation, Failure, Page, ReadPages, RepoId, Repository, ScanSession, Scope,
 };
 use std::collections::VecDeque;
 
@@ -213,4 +213,62 @@ fn unsafe_path_is_rejected_as_data() {
             Some(Failure::InvalidPath)
         );
     }
+}
+
+#[test]
+fn checkpoint_replays_prefix_and_continues_without_repeating_requests() {
+    let mut provider = mock(vec![
+        page(1..3, Continuation::Next("next".into())),
+        page(3..5, Continuation::Next("last".into())),
+        page(5..6, Continuation::End),
+    ]);
+    let mut session = ScanSession::new(&mut provider, scope(1));
+    let result = session.advance(1);
+    assert_eq!(result.failure, Some(Failure::PageBudget));
+    let saved = vec![repo(2), repo(1)];
+    assert!(session.prefix_matches(&scope(1), 1, &saved));
+    assert!(!session.prefix_matches(&scope(2), 1, &saved));
+    assert!(!session.prefix_matches(&scope(1), 2, &saved));
+    assert!(!session.prefix_matches(&scope(1), 1, &[repo(1), repo(1)]));
+    let mut changed = saved.clone();
+    changed[0].archived = true;
+    assert!(!session.prefix_matches(&scope(1), 1, &changed));
+    assert_eq!(session.advance(1).repositories.len(), 4);
+    assert!(session.advance(1).complete());
+    assert!(session.advance(10).complete());
+    assert_eq!(session.finish().repositories.len(), 5);
+    assert_eq!(provider.requests.len(), 3);
+    assert_eq!(provider.requests[1].1.as_deref(), Some("next"));
+    assert_eq!(provider.requests[2].1.as_deref(), Some("last"));
+}
+
+#[test]
+fn checkpoint_never_resumes_provider_failure_or_invalid_cursor() {
+    for failure in [
+        Failure::RateLimited,
+        Failure::PageBudget,
+        Failure::Forbidden,
+    ] {
+        let mut provider = mock(vec![
+            page(1..2, Continuation::Next("next".into())),
+            Err(failure),
+        ]);
+        let mut session = ScanSession::new(&mut provider, scope(1));
+        session.advance(1);
+        assert_eq!(session.advance(1).failure, Some(failure));
+        assert!(!session.prefix_matches(&scope(1), 1, &[repo(1)]));
+        assert_eq!(session.advance(10).failure, Some(failure));
+        assert_eq!(session.finish().repositories.len(), 1);
+        assert_eq!(provider.requests.len(), 2);
+    }
+    let mut provider = mock(vec![
+        page(1..2, Continuation::Next("next".into())),
+        page(2..3, Continuation::Next("next".into())),
+    ]);
+    let mut session = ScanSession::new(&mut provider, scope(1));
+    session.advance(1);
+    assert_eq!(session.advance(1).failure, Some(Failure::RepeatedCursor));
+    assert_eq!(session.advance(10).failure, Some(Failure::RepeatedCursor));
+    assert_eq!(session.finish().pages, 2);
+    assert_eq!(provider.requests.len(), 2);
 }

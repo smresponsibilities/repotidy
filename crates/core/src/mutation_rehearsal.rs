@@ -1,0 +1,366 @@
+//! Fixture-only restricted-operation journal. No network transport or live approval.
+use crate::db_guard;
+use crate::inventory::RepoId;
+use crate::retention::{still_matches, Decision, Input, POLICY_VERSION};
+use ring::digest::{digest, SHA256};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::Serialize;
+use std::path::Path;
+
+const SCHEMA: &str = "CREATE TABLE rehearsal (
+    nonce TEXT PRIMARY KEY NOT NULL,
+    plan TEXT UNIQUE NOT NULL,
+    target TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','uncertain','succeeded','failed'))
+);
+PRAGMA application_id=1381255754;
+PRAGMA user_version=1;";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JournalError {
+    Invalid,
+    Blocked,
+    Replay,
+    Database,
+}
+
+impl From<rusqlite::Error> for JournalError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Database
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Archive,
+    Delete,
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct Plan {
+    target: RepoId,
+    action: Action,
+    policy: u32,
+    retention_digest: String,
+    nonce: String,
+    issued_at: u64,
+    expires_at: u64,
+}
+
+fn hex(s: &str, length: usize) -> bool {
+    s.len() == length
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+impl Plan {
+    pub fn prepare(
+        decision: &Decision,
+        action: Action,
+        nonce: &str,
+        now: u64,
+        expires_at: u64,
+    ) -> Result<Self, JournalError> {
+        let hash = decision
+            .plan_sha256
+            .as_ref()
+            .filter(|hash| hex(hash, 64))
+            .ok_or(JournalError::Blocked)?;
+        if now == 0
+            || !hex(nonce, 64)
+            || nonce.bytes().all(|b| b == b'0')
+            || expires_at <= now
+            || expires_at - now > 900
+            || decision.expires_at.is_none_or(|at| at < expires_at)
+            || decision.policy_version != POLICY_VERSION
+            || decision.classification != crate::retention::Classification::PreliminaryCandidate
+        {
+            return Err(JournalError::Blocked);
+        }
+        Ok(Self {
+            target: decision.target.clone(),
+            action,
+            policy: POLICY_VERSION,
+            retention_digest: hash.clone(),
+            nonce: nonce.to_owned(),
+            issued_at: now,
+            expires_at,
+        })
+    }
+
+    pub fn digest(&self) -> String {
+        let bytes = serde_json::to_vec(&("repotidy/fixture-only/v1", self)).expect("plan");
+        digest(&SHA256, &bytes)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    pub fn confirmation(&self) -> String {
+        format!(
+            "REHEARSE {:?} {}:{} {}",
+            self.action,
+            self.target.host(),
+            self.target.provider_id(),
+            self.digest()
+        )
+    }
+}
+
+pub struct Journal {
+    conn: Connection,
+}
+
+impl Journal {
+    /// Private explicit database. Never opens a different existing schema.
+    pub fn open(path: &Path) -> Result<Self, JournalError> {
+        if !path.is_absolute() {
+            return Err(JournalError::Invalid);
+        }
+        let mut conn = db_guard::open(path, true, true).map_err(|_| JournalError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        let expected = Connection::open_in_memory()?;
+        expected.execute_batch(SCHEMA)?;
+        // Inspect and initialize under a single write reservation. A second
+        // opener must see either the entire schema or the untouched database.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let objects = db_guard::schema_objects(&tx)?;
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: u32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if objects.is_empty() && version == 0 && app == 0 {
+            tx.execute_batch(SCHEMA)?;
+        }
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: u32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if version != 1
+            || app != 1381255754
+            || db_guard::schema_objects(&tx)? != db_guard::schema_objects(&expected)?
+        {
+            return Err(JournalError::Invalid);
+        }
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    /// Record a synthetic intent only after exact confirmation and fresh preflight.
+    pub fn begin(
+        &mut self,
+        plan: &Plan,
+        decision: &Decision,
+        current: &Input,
+        confirmation: &str,
+        now: u64,
+    ) -> Result<(), JournalError> {
+        if now < plan.issued_at
+            || now >= plan.expires_at
+            || confirmation != plan.confirmation()
+            || decision.target != plan.target
+            || decision.plan_sha256.as_deref() != Some(plan.retention_digest.as_str())
+            || !still_matches(decision, current, now)
+        {
+            return Err(JournalError::Blocked);
+        }
+        let target = format!("{}:{}", plan.target.host(), plan.target.provider_id());
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM rehearsal WHERE nonce=?1 OR plan=?2 OR (target=?3 AND state IN ('pending','uncertain')))",
+            params![plan.nonce, plan.digest(), target],
+            |row| row.get(0),
+        )?;
+        if existing {
+            return Err(JournalError::Replay);
+        }
+        tx.execute(
+            "INSERT INTO rehearsal VALUES (?1,?2,?3,'pending')",
+            params![plan.nonce, plan.digest(), target],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn state(&self, plan: &Plan) -> Result<Option<String>, JournalError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT state FROM rehearsal WHERE nonce=?1 AND plan=?2",
+                params![plan.nonce, plan.digest()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Synthetic interrupted response: ambiguous stays uncertain.
+    pub fn mark_uncertain(&mut self, plan: &Plan) -> Result<(), JournalError> {
+        self.transition(plan, "pending", "uncertain")
+    }
+
+    /// Only explicit simulated postcondition evidence can resolve an attempt.
+    /// No live reconciliation or production success is implied.
+    pub fn reconcile_fixture(
+        &mut self,
+        plan: &Plan,
+        target: &RepoId,
+        postcondition: Option<bool>,
+    ) -> Result<(), JournalError> {
+        if target != &plan.target {
+            return Err(JournalError::Blocked);
+        }
+        let Some(passed) = postcondition else {
+            return Err(JournalError::Blocked);
+        };
+        self.transition(
+            plan,
+            "uncertain",
+            if passed { "succeeded" } else { "failed" },
+        )
+    }
+
+    fn transition(&mut self, plan: &Plan, before: &str, after: &str) -> Result<(), JournalError> {
+        let changed = self.conn.execute(
+            "UPDATE rehearsal SET state=?1 WHERE nonce=?2 AND plan=?3 AND state=?4",
+            params![after, plan.nonce, plan.digest(), before],
+        )?;
+        if changed != 1 {
+            return Err(JournalError::Blocked);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retention::{evaluate, Evidence, Verdict, GATES};
+    use std::collections::BTreeSet;
+
+    fn fixture() -> Input {
+        let target = RepoId::new("github.com", 7).unwrap();
+        Input {
+            target: target.clone(),
+            scope: "fixture".into(),
+            head: "a".repeat(40),
+            revision: "v1".into(),
+            protections: BTreeSet::new(),
+            evidence: GATES
+                .iter()
+                .map(|&gate| Evidence {
+                    gate,
+                    target: target.clone(),
+                    head: "a".repeat(40),
+                    revision: "v1".into(),
+                    verdict: Verdict::Pass,
+                    id: format!("{gate:?}"),
+                    scope: "fixture".into(),
+                    observed_at: 10,
+                    expires_at: 100,
+                    justification: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn concurrent_rehearsal_initialization_and_target_claim_are_serialized() {
+        use std::sync::{Arc, Barrier};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal.db");
+        // Existing empty private file: no unrelated race in file creation.
+        drop(db_guard::open(&path, true, true).unwrap());
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = [Action::Archive, Action::Delete]
+            .into_iter()
+            .enumerate()
+            .map(|(index, action)| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let input = fixture();
+                    let decision = evaluate(&input, 20);
+                    let nonce = format!("{:064x}", index + 1);
+                    let plan = Plan::prepare(&decision, action, &nonce, 20, 90).unwrap();
+                    barrier.wait();
+                    let mut journal = Journal::open(&path).unwrap();
+                    let result = journal.begin(&plan, &decision, &input, &plan.confirmation(), 21);
+                    (plan, result)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|(_, r)| r.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|(_, r)| *r == Err(JournalError::Replay))
+                .count(),
+            1
+        );
+        let mut journal = Journal::open(&path).unwrap();
+        let winner = &results.iter().find(|(_, r)| r.is_ok()).unwrap().0;
+        let loser = &results.iter().find(|(_, r)| r.is_err()).unwrap().0;
+        assert_eq!(journal.state(winner).unwrap().as_deref(), Some("pending"));
+        assert_eq!(journal.state(loser).unwrap(), None);
+        journal.mark_uncertain(winner).unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        let input = fixture();
+        let decision = evaluate(&input, 20);
+        assert_eq!(
+            journal.begin(loser, &decision, &input, &loser.confirmation(), 22),
+            Err(JournalError::Replay)
+        );
+        assert_eq!(journal.state(winner).unwrap().as_deref(), Some("uncertain"));
+    }
+
+    #[test]
+    fn rehearsal_journal_rejects_replay_drift_and_uncertain_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal.db");
+        let input = fixture();
+        let decision = evaluate(&input, 20);
+        let plan = Plan::prepare(&decision, Action::Archive, &"1".repeat(64), 20, 90).unwrap();
+        let other = Plan::prepare(&decision, Action::Delete, &"2".repeat(64), 20, 90).unwrap();
+        let mut journal = Journal::open(&path).unwrap();
+        assert_ne!(plan.digest(), other.digest());
+        assert!(journal
+            .begin(&other, &decision, &input, &plan.confirmation(), 21)
+            .is_err());
+        let mut drift = input.clone();
+        drift.head = "b".repeat(40);
+        assert!(journal
+            .begin(&plan, &decision, &drift, &plan.confirmation(), 21)
+            .is_err());
+        assert!(journal
+            .begin(&plan, &decision, &input, &plan.confirmation(), 90)
+            .is_err());
+        journal
+            .begin(&plan, &decision, &input, &plan.confirmation(), 21)
+            .unwrap();
+        journal.mark_uncertain(&plan).unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("uncertain"));
+        assert_eq!(
+            journal.begin(&other, &decision, &input, &other.confirmation(), 22),
+            Err(JournalError::Replay)
+        );
+        assert!(journal
+            .reconcile_fixture(&plan, &input.target, None)
+            .is_err());
+        let wrong = RepoId::new("github.com", 8).unwrap();
+        assert!(journal
+            .reconcile_fixture(&plan, &wrong, Some(true))
+            .is_err());
+        journal
+            .reconcile_fixture(&plan, &input.target, Some(true))
+            .unwrap();
+        assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("succeeded"));
+        assert_eq!(
+            journal.begin(&plan, &decision, &input, &plan.confirmation(), 22),
+            Err(JournalError::Replay)
+        );
+    }
+}

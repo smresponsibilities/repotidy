@@ -19,6 +19,13 @@ jobs:
           mkdir -p evidence
           git rev-parse HEAD > evidence/base.txt
           test "$(cat evidence/base.txt)" = "$GITHUB_SHA"
+          git rev-parse 'HEAD^{tree}' | tee evidence/source-tree.txt
+          git show HEAD:Cargo.lock > evidence/committed-lock.bytes
+          cmp Cargo.lock evidence/committed-lock.bytes
+          sha256sum Cargo.lock | tee evidence/lock-sha256.txt
+          rm evidence/committed-lock.bytes
+          rustc -vV | tee evidence/rustc.txt
+          cargo --version | tee evidence/cargo-version.txt
       - name: Strict formatting check (never rewrite passing candidate)
         id: fmt
         run: cargo fmt --all -- --check
@@ -30,8 +37,17 @@ jobs:
           python ci/export-ci-files.py --source-only
       - name: Test coverage validator before compiling Rust
         run: python -m unittest discover -s ci -p test_coverage_contract.py -v
+      - name: Test ANSI terminal evidence matcher
+        run: python -m unittest discover -s ci -p test_terminal_match.py -v
+      - name: Test local package-channel fixture infrastructure
+        run: python -m unittest discover -s ci -p test_channel_smoke.py -v
       - name: Locked dependency metadata
         run: cargo metadata --locked --format-version 1 > evidence/metadata.json
+      - name: Generate and verify locked workspace source SBOM
+        run: |
+          python ci/sbom.py --self-test
+          python ci/sbom.py evidence/metadata.json Cargo.lock "$GITHUB_SHA" evidence/workspace.cdx.json
+          sha256sum evidence/workspace.cdx.json | tee evidence/sbom-sha256.txt
       - name: Lint candidate without suppressing warnings
         run: |
           set -o pipefail
@@ -44,6 +60,14 @@ jobs:
       - name: Verify feature execution contract
         run: |
           PYTHONPATH=ci python -c 'from pathlib import Path; from installed_e2e import require_coverage; require_coverage(Path("evidence/tests.log").read_text(), "linux-candidate", Path("evidence"))'
+      - name: Real bounded ext4 filesystem exhaustion and prior backup recovery
+        run: bash ci/storage-exhaustion.sh
+      - name: Verify signed Git fixture explicitly on native Linux
+        run: |
+          set -euo pipefail
+          command -v ssh-keygen
+          cargo test --locked -p repotidy-core --test git_fixture signed_commit_bundle_preserves_signature_and_exact_ref -- --exact --nocapture 2>&1 | tee evidence/signed-git.log
+          grep -F '1 passed; 0 failed' evidence/signed-git.log
       - name: Build and execute installed CLI fixture on Linux
         run: |
           cargo build --workspace --release --locked
@@ -55,6 +79,162 @@ jobs:
               binary = Path(tmp) / "repotidy"
               shutil.copy2("target/release/repotidy", binary)
               installed_cli(binary, "candidate", Path("evidence"))
+          PY
+      - name: Mandatory Linux synthetic syscall refusal audit
+        run: |
+          set -euo pipefail
+          command -v cc
+          sha256sum target/release/repotidy > evidence/linux-refusal-binary.sha256
+          digest="$(cut -d ' ' -f 1 evidence/linux-refusal-binary.sha256)"
+          python ci/independent_linux_refusal_audit.py target/release/repotidy "$digest" > evidence/linux-refusal-audit.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("evidence/linux-refusal-audit.json").read_text())
+          cases = result["cases"]
+          assert len(cases) == 32
+          assert len({tuple(case["command"]) for case in cases}) == 32
+          assert all(case["syscall_entries"] > 0 for case in cases)
+          assert all(case[key] == 0 for case in cases for key in
+                     ("network", "spawn", "fs_mutation_attempts", "stdin_reads"))
+          assert result["positive_control"]["fork_refusal_exit"] == 126
+          assert all(result["positive_control"][key] > 0 for key in
+                     ("network", "fs_mutation_attempts", "stdin_reads"))
+          digest = Path("evidence/linux-refusal-binary.sha256").read_text().split()[0]
+          assert result["binary_sha256"] == digest
+          print("32 distinct synthetic refusal/offline cases and positive controls passed")
+          PY
+      - name: Interactive Linux terminal lifecycle, focus, resize and cancellation
+        run: |
+          EXPECTED_TARGET=x86_64-unknown-linux-gnu PYTHONPATH=ci python - <<'PY'
+          from pathlib import Path
+          from unix_terminal import interactive_terminal
+          interactive_terminal(Path("target/release/repotidy"), Path("evidence"))
+          PY
+      - name: Offline Cargo source installation and removal fixture
+        run: |
+          set -euo pipefail
+          export EXPECTED_TARGET=x86_64-unknown-linux-gnu
+          export PYTHONPATH=ci
+          export CARGO_TARGET_DIR="$PWD/target"
+          python - <<'PY'
+          import hashlib, json, os, subprocess, tempfile
+          from pathlib import Path
+          from installed_e2e import installed_cli
+          evidence = Path("evidence")
+          records = []
+          def run(name, args):
+              result = subprocess.run(args, capture_output=True, text=True,
+                                      encoding="utf-8", timeout=600)
+              (evidence / ("cargo-source-" + name + ".log")).write_text(
+                  result.stdout + result.stderr, encoding="utf-8")
+              records.append({"step": name, "exit": result.returncode})
+              result.check_returncode()
+              return result.stdout
+          with tempfile.TemporaryDirectory(prefix="repotidy-cargo-install-") as tmp:
+              root = Path(tmp)
+              try:
+                  run("install", ["cargo", "install", "--path", "crates/cli",
+                                  "--locked", "--offline", "--root", tmp])
+                  binary = root / "bin" / "repotidy"
+                  assert binary.is_file()
+                  installed_cli(binary, "cargo-source", evidence)
+                  version = run("version", [str(binary), "--version"]).strip()
+                  assert version == run("candidate-version", ["target/release/repotidy",
+                                                               "--version"]).strip()
+                  digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+                  run("uninstall", ["cargo", "uninstall", "--root", tmp, "repotidy"])
+                  assert not binary.exists()
+                  (evidence / "cargo-source-install.json").write_text(json.dumps({
+                      "commit": os.environ["GITHUB_SHA"], "version": version,
+                      "sha256": digest, "steps": records,
+                      "scope": "offline local workspace path only; not crates.io publication or install"
+                  }, indent=2), encoding="utf-8")
+              finally:
+                  (evidence / "cargo-source-steps.json").write_text(
+                      json.dumps(records, indent=2), encoding="utf-8")
+          PY
+      - name: Independent official MCP Python SDK stdio interoperability
+        run: |
+          set -euo pipefail
+          SDK_ENV="$(mktemp -d)"
+          trap 'rm -rf -- "$SDK_ENV"' EXIT
+          python -m venv "$SDK_ENV/venv"
+          "$SDK_ENV/venv/bin/python" -m pip --isolated install --disable-pip-version-check --only-binary=:all: --report evidence/mcp-sdk-install.json 'mcp==2.3.0'
+          "$SDK_ENV/venv/bin/python" -m pip check
+          "$SDK_ENV/venv/bin/python" -m pip freeze > evidence/mcp-sdk-resolved.txt
+          timeout 120 "$SDK_ENV/venv/bin/python" - <<'PY'
+          import asyncio, hashlib, importlib.metadata, json, os, sqlite3, subprocess, tempfile
+          from pathlib import Path
+          from mcp import Client, StdioServerParameters
+          binary = Path("target/release/repotidy").resolve()
+          evidence = Path("evidence")
+          assert importlib.metadata.version("mcp") == "2.3.0"
+          with tempfile.TemporaryDirectory(prefix="repotidy-sdk-fixture-") as tmp:
+              db = Path(tmp) / "snapshot.db"
+              payload = {"scope":{"actor":{"host":"github.com","provider_id":1},"selection":2},
+                         "observed_at":123,"pages":1,"failure":None,
+                         "repositories":[{"id":{"host":"github.com","provider_id":4},
+                                          "path":"fixture/historical-repo","fork":False,"archived":False}]}
+              with sqlite3.connect(db) as conn:
+                  # SQLite schema validation compares stored SQL byte-for-byte.
+                  conn.executescript(
+                      "CREATE TABLE snapshot (\n"
+                      "                        host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,\n"
+                      "                        observed_at INTEGER NOT NULL, payload TEXT NOT NULL,\n"
+                      "                        PRIMARY KEY(host, actor, selection, observed_at)\n"
+                      "                    );\n"
+                      "PRAGMA application_id=1381255507;\n"
+                      "PRAGMA user_version=1;"
+                  )
+                  conn.execute("INSERT INTO snapshot VALUES (?,?,?,?,?)",
+                               ("github.com","1","2",123,json.dumps(payload)))
+              conn.close()
+              before = hashlib.sha256(db.read_bytes()).hexdigest()
+              scope = ["--db",str(db),"--actor","1","--selection","2"]
+              safe_env = {"HOME":tmp,"PATH":os.environ["PATH"],"GITHUB_ACTIONS":"true"}
+              expected = subprocess.run([str(binary),"groups",*scope,"--json"],
+                                        env=safe_env,capture_output=True,text=True,timeout=15)
+              assert expected.returncode == 2, (expected.returncode, expected.stderr)
+              groups = json.loads(expected.stdout)
+              async def check(mode, version):
+                  server = StdioServerParameters(command=str(binary),
+                      args=["mcp",*scope],env=safe_env,cwd=tmp)
+                  async with Client(server, mode=mode, read_timeout_seconds=15) as client:
+                      assert client.protocol_version == version
+                      tools = await client.list_tools()
+                      expected_tools = {"inventory_summary", "inventory_page", "inventory_changes",
+                                        "attention_history", "release_queue", "backup_journal", "knowledge_index"}
+                      assert {t.name for t in tools.tools} == expected_tools
+                      assert len(tools.tools) == len(expected_tools)
+                      summary = await client.call_tool("inventory_summary", {})
+                      assert not summary.is_error and summary.structured_content == groups
+                      page = await client.call_tool("inventory_page", {"offset":0,"limit":1})
+                      assert not page.is_error
+                      assert page.structured_content["repositories"] == payload["repositories"]
+                      assert page.structured_content["live_authority"] is False
+                      assert page.structured_content["next_offset"] is None
+                      for name in ("inventory_changes", "attention_history", "release_queue",
+                                   "backup_journal", "knowledge_index"):
+                          unavailable = await client.call_tool(name, {})
+                          assert not unavailable.is_error, name
+                          assert unavailable.structured_content["completeness"] == "unknown", name
+                          assert unavailable.structured_content["live_authority"] is False, name
+                          assert unavailable.structured_content["remote_mutation"] is False, name
+                  return {"mode":mode,"negotiated":version,"read_models_match":True,
+                          "tool_count":7,"unselected_evidence_unknown":True}
+              async def main():
+                  return [await check("auto","2026-07-28"),
+                          await check("legacy","2025-11-25"),
+                          await check("2026-07-28","2026-07-28")]
+              results = asyncio.run(main())
+              assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+              (evidence / "mcp-sdk-interop.json").write_text(json.dumps({
+                  "sdk":"mcp==2.3.0","commit":os.environ["GITHUB_SHA"],
+                  "binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
+                  "database_unchanged":True,"results":results,
+                  "scope":"synthetic local stdio, no production account; resolved SDK dependencies in install report"
+              }, indent=2), encoding="utf-8")
           PY
       - name: Verify source was not changed by validation
         run: git diff --exit-code

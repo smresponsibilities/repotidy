@@ -2,24 +2,29 @@
 //! This policy recommends manual next actions, never sends requests or publishes.
 
 use crate::inventory::RepoId;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Channel {
     WinGet,
+    GitHubReleases,
     Scoop,
     Homebrew,
     CratesIo,
     Manual,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Arch {
     X64,
     Arm64,
     Universal,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Artifact {
     pub arch: Arch,
     pub sha256: String,
@@ -35,7 +40,8 @@ impl Artifact {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Release {
     pub product: RepoId,
     pub version: String,
@@ -43,7 +49,8 @@ pub struct Release {
     pub artifact: Artifact,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Mapping {
     pub product: RepoId,
     pub channel: Channel,
@@ -53,7 +60,8 @@ pub struct Mapping {
     pub automatic: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Publication {
     Unknown,
     Absent,
@@ -63,14 +71,16 @@ pub enum Publication {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SubmissionState {
     Open,
     Merged,
     Rejected,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Submission {
     Unknown,
     NoneConfirmed,
@@ -81,7 +91,8 @@ pub enum Submission {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Installation {
     pub version: String,
     pub artifact: Artifact,
@@ -89,7 +100,8 @@ pub struct Installation {
     pub succeeded: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observation {
     pub channel: Channel,
     pub package: String,
@@ -101,7 +113,8 @@ pub struct Observation {
     pub manual_exception: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     NotApplicable,
     Unknown,
@@ -115,7 +128,8 @@ pub enum State {
     Verified,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     IdentityMismatch,
     InvalidArtifact,
@@ -138,7 +152,8 @@ pub enum Reason {
     ManualUpdateNeeded,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Actor {
     Contributor,
     Maintainer,
@@ -147,16 +162,78 @@ pub enum Actor {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Family of the supplied evidence used to reach a decision. This is not
+/// provider provenance; an imported observation remains unverified.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceSource {
+    Binding,
+    Release,
+    Observation,
+    Publication,
+    Submission,
+    Installation,
+    AutomationWindow,
+    PublicationAndSubmission,
+}
+
+/// A manual follow-up suggestion, never authorization to publish or submit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NextAction {
+    None,
+    ReviewBinding,
+    ReviewArtifact,
+    RefreshEvidence,
+    ReviewManualException,
+    VerifyPublication,
+    VerifyInstallation,
+    InvestigateInstallFailure,
+    InspectExistingSubmission,
+    InvestigateSubmissionConflict,
+    ReviewRejection,
+    WaitForAutomation,
+    PrepareManualUpdate,
+    RefreshSubmissionCoverage,
+}
+
+impl Reason {
+    fn next_action(self) -> NextAction {
+        match self {
+            Self::IdentityMismatch => NextAction::ReviewBinding,
+            Self::InvalidArtifact | Self::WrongArchitecture | Self::ChecksumMismatch => {
+                NextAction::ReviewArtifact
+            }
+            Self::PrereleaseExcluded | Self::ExactInstallationVerified => NextAction::None,
+            Self::StaleObservation => NextAction::RefreshEvidence,
+            Self::ManualException => NextAction::ReviewManualException,
+            Self::PublicationUnknown | Self::ArtifactUnknown | Self::MergedNotPublished => {
+                NextAction::VerifyPublication
+            }
+            Self::InstallationMissingOrStale => NextAction::VerifyInstallation,
+            Self::InstallationFailed => NextAction::InvestigateInstallFailure,
+            Self::SubmissionCoverageUnknown => NextAction::RefreshSubmissionCoverage,
+            Self::ExistingSubmission => NextAction::InspectExistingSubmission,
+            Self::ConflictingSubmission => NextAction::InvestigateSubmissionConflict,
+            Self::PreviousRejection => NextAction::ReviewRejection,
+            Self::AutomaticUpdateWindow => NextAction::WaitForAutomation,
+            Self::ManualUpdateNeeded => NextAction::PrepareManualUpdate,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Decision {
     pub state: State,
     pub reason: Reason,
     pub actor: Actor,
+    pub source: EvidenceSource,
+    pub next_action: NextAction,
     pub observed_at: u64,
 }
 
 fn fresh(at: u64, now: u64, age: u64) -> bool {
-    at <= now && now - at <= age
+    at > 0 && at <= now && now - at <= age
 }
 
 /// Versions use exact channel-specific strings. Ordering or semantic-version
@@ -169,10 +246,13 @@ pub fn evaluate(
     now: u64,
     max_age: u64,
 ) -> Decision {
-    let result = |state, reason, actor| Decision {
+    use EvidenceSource as Source;
+    let result = |state, reason: Reason, actor, source| Decision {
         state,
         reason,
         actor,
+        source,
+        next_action: reason.next_action(),
         observed_at: observed.observed_at,
     };
     if mapping.product != release.product
@@ -181,16 +261,27 @@ pub fn evaluate(
         || mapping.package != observed.package
         || release.version.is_empty()
     {
-        return result(State::Blocked, Reason::IdentityMismatch, Actor::Unknown);
+        return result(
+            State::Blocked,
+            Reason::IdentityMismatch,
+            Actor::Unknown,
+            Source::Binding,
+        );
     }
     if !release.artifact.valid() {
-        return result(State::Blocked, Reason::InvalidArtifact, Actor::Contributor);
+        return result(
+            State::Blocked,
+            Reason::InvalidArtifact,
+            Actor::Contributor,
+            Source::Release,
+        );
     }
     if release.artifact.arch != mapping.arch {
         return result(
             State::Blocked,
             Reason::WrongArchitecture,
             Actor::Contributor,
+            Source::Binding,
         );
     }
     if mapping.stable_only && release.prerelease {
@@ -198,33 +289,69 @@ pub fn evaluate(
             State::NotApplicable,
             Reason::PrereleaseExcluded,
             Actor::None,
+            Source::Release,
         );
     }
     if !fresh(observed.observed_at, now, max_age) {
-        return result(State::Unknown, Reason::StaleObservation, Actor::Unknown);
+        return result(
+            State::Unknown,
+            Reason::StaleObservation,
+            Actor::Unknown,
+            Source::Observation,
+        );
     }
     if observed.manual_exception {
-        return result(State::Blocked, Reason::ManualException, Actor::Unknown);
+        return result(
+            State::Blocked,
+            Reason::ManualException,
+            Actor::Unknown,
+            Source::Observation,
+        );
     }
     match &observed.publication {
         Publication::Unknown => {
-            return result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown);
+            return result(
+                State::Unknown,
+                Reason::PublicationUnknown,
+                Actor::Unknown,
+                Source::Publication,
+            );
         }
         Publication::Published { version, artifact } => {
             if let Some(artifact) = artifact {
                 if artifact.arch != mapping.arch {
-                    return result(State::Blocked, Reason::WrongArchitecture, Actor::Unknown);
+                    return result(
+                        State::Blocked,
+                        Reason::WrongArchitecture,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 }
                 if !artifact.valid() {
-                    return result(State::Blocked, Reason::InvalidArtifact, Actor::Unknown);
+                    return result(
+                        State::Blocked,
+                        Reason::InvalidArtifact,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 }
             }
             if version == &release.version {
                 let Some(artifact) = artifact else {
-                    return result(State::Unknown, Reason::ArtifactUnknown, Actor::Unknown);
+                    return result(
+                        State::Unknown,
+                        Reason::ArtifactUnknown,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 };
                 if !artifact.matches(&release.artifact) {
-                    return result(State::Blocked, Reason::ChecksumMismatch, Actor::Unknown);
+                    return result(
+                        State::Blocked,
+                        Reason::ChecksumMismatch,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 }
                 if let Some(install) = &observed.install {
                     if install.version == release.version
@@ -236,6 +363,8 @@ pub fn evaluate(
                                 state: State::Verified,
                                 reason: Reason::ExactInstallationVerified,
                                 actor: Actor::None,
+                                source: Source::Installation,
+                                next_action: NextAction::None,
                                 observed_at: install.observed_at,
                             }
                         } else {
@@ -243,6 +372,8 @@ pub fn evaluate(
                                 state: State::InstallFailed,
                                 reason: Reason::InstallationFailed,
                                 actor: Actor::Unknown,
+                                source: Source::Installation,
+                                next_action: NextAction::InvestigateInstallFailure,
                                 observed_at: install.observed_at,
                             }
                         };
@@ -252,6 +383,7 @@ pub fn evaluate(
                     State::PublishedUnverified,
                     Reason::InstallationMissingOrStale,
                     Actor::Contributor,
+                    Source::Installation,
                 );
             }
         }
@@ -264,6 +396,7 @@ pub fn evaluate(
                 State::Unknown,
                 Reason::SubmissionCoverageUnknown,
                 Actor::Unknown,
+                Source::Submission,
             );
         }
         Submission::Present {
@@ -276,6 +409,7 @@ pub fn evaluate(
                     State::Blocked,
                     Reason::ConflictingSubmission,
                     Actor::Unknown,
+                    Source::Submission,
                 );
             }
             return match state {
@@ -283,15 +417,20 @@ pub fn evaluate(
                     State::AwaitingMaintainer,
                     Reason::ExistingSubmission,
                     Actor::Unknown,
+                    Source::Submission,
                 ),
                 SubmissionState::Merged => result(
                     State::MergedUnpublished,
                     Reason::MergedNotPublished,
                     Actor::Unknown,
+                    Source::PublicationAndSubmission,
                 ),
-                SubmissionState::Rejected => {
-                    result(State::Blocked, Reason::PreviousRejection, Actor::Unknown)
-                }
+                SubmissionState::Rejected => result(
+                    State::Blocked,
+                    Reason::PreviousRejection,
+                    Actor::Unknown,
+                    Source::Submission,
+                ),
             };
         }
         Submission::NoneConfirmed => {}
@@ -302,12 +441,366 @@ pub fn evaluate(
                 State::AwaitingAutomation,
                 Reason::AutomaticUpdateWindow,
                 Actor::Automation,
+                Source::AutomationWindow,
             ),
-            None => result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown),
-            Some(_) => result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor),
+            None => result(
+                State::Unknown,
+                Reason::PublicationUnknown,
+                Actor::Unknown,
+                Source::AutomationWindow,
+            ),
+            Some(_) => result(
+                State::Drift,
+                Reason::ManualUpdateNeeded,
+                Actor::Contributor,
+                Source::AutomationWindow,
+            ),
         };
     }
-    result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor)
+    result(
+        State::Drift,
+        Reason::ManualUpdateNeeded,
+        Actor::Contributor,
+        Source::PublicationAndSubmission,
+    )
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ManualInput {
+    schema_version: u32,
+    observed_now: u64,
+    max_age: u64,
+    mapping: Mapping,
+    release: Release,
+    observation: Observation,
+}
+
+fn parse_manual(bytes: &[u8]) -> Option<ManualInput> {
+    if bytes.len() > 1024 * 1024 {
+        return None;
+    }
+    let input: ManualInput = serde_json::from_slice(bytes).ok()?;
+    let valid_text =
+        |text: &str| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control);
+    if input.schema_version != 1
+        || input.observed_now == 0
+        || !(1..=604800).contains(&input.max_age)
+        || !valid_text(&input.mapping.package)
+        || !valid_text(&input.release.version)
+        || !valid_text(&input.observation.package)
+    {
+        return None;
+    }
+    Some(input)
+}
+
+/// Evaluate explicitly supplied local evidence, never verified provider facts.
+pub fn manual_report(bytes: &[u8]) -> Option<serde_json::Value> {
+    let input = parse_manual(bytes)?;
+    Some(report_at(&input, input.observed_now))
+}
+
+fn report_at(input: &ManualInput, now: u64) -> serde_json::Value {
+    let decision = evaluate(
+        &input.mapping,
+        &input.release,
+        &input.observation,
+        now,
+        input.max_age,
+    );
+    serde_json::json!({
+        "schema_version": 1,
+        "scope": "manual_unverified_input",
+        "completeness": "partial",
+        "product": input.release.product,
+        "channel": input.mapping.channel,
+        "package": input.mapping.package,
+        "version": input.release.version,
+        "as_of": now,
+        "input_as_of": input.observed_now,
+        "architecture": input.mapping.arch,
+        "decision": decision,
+        "live_authority": false,
+        "installation_verified": false,
+        "submission_authorized": false,
+        "remote_mutation": false
+    })
+}
+
+pub fn demo_report() -> serde_json::Value {
+    let mut rows = Vec::new();
+    for product_id in [1, 2] {
+        let product = RepoId::new("github.com", product_id).expect("fixed fixture identity");
+        let package = format!("Fixture.Product{product_id}");
+        let mapping = Mapping {
+            product: product.clone(),
+            channel: Channel::WinGet,
+            package: package.clone(),
+            arch: Arch::X64,
+            stable_only: true,
+            automatic: false,
+        };
+        let first = Artifact {
+            arch: Arch::X64,
+            sha256: "a".repeat(64),
+        };
+        let mut release = Release {
+            product,
+            version: "1.0.0".into(),
+            prerelease: false,
+            artifact: first.clone(),
+        };
+        let mut observation = Observation {
+            channel: Channel::WinGet,
+            package,
+            observed_at: 95,
+            publication: Publication::Published {
+                version: release.version.clone(),
+                artifact: Some(first.clone()),
+            },
+            submission: Submission::Unknown,
+            install: Some(Installation {
+                version: release.version.clone(),
+                artifact: first,
+                observed_at: 98,
+                succeeded: true,
+            }),
+            auto_wait_until: None,
+            manual_exception: false,
+        };
+        rows.push(serde_json::json!({
+            "product": release.product,
+            "version": release.version,
+            "decision": evaluate(&mapping, &release, &observation, 100, 20)
+        }));
+        release.version = "1.1.0".into();
+        release.artifact.sha256 = "b".repeat(64);
+        observation.submission = Submission::Present {
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            state: SubmissionState::Open,
+        };
+        rows.push(serde_json::json!({
+            "product": release.product,
+            "version": release.version,
+            "decision": evaluate(&mapping, &release, &observation, 100, 20)
+        }));
+    }
+    serde_json::json!({
+        "schema_version": 1,
+        "scope": "synthetic_two_product_repeat_release",
+        "completeness": "partial",
+        "rows": rows,
+        "live_authority": false,
+        "installation_verified": false,
+        "submission_authorized": false,
+        "remote_mutation": false
+    })
+}
+
+/// Separate local release history. Imported evidence is never authenticated.
+const RELEASE_SCHEMA: &str = "
+CREATE TABLE release_observation (
+    host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL,
+    product TEXT NOT NULL, channel TEXT NOT NULL, package TEXT NOT NULL,
+    architecture TEXT NOT NULL, version TEXT NOT NULL,
+    as_of INTEGER NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(host,actor,selection,product,channel,package,architecture,version,as_of)
+);
+PRAGMA application_id=1381256277;
+PRAGMA user_version=1;";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReleaseStoreError {
+    Invalid,
+    Conflict,
+    Database,
+}
+
+impl From<rusqlite::Error> for ReleaseStoreError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Database
+    }
+}
+
+pub struct ReleaseStore {
+    conn: rusqlite::Connection,
+}
+
+fn validate_release_schema(conn: &rusqlite::Connection) -> Result<(), ReleaseStoreError> {
+    let canonical = rusqlite::Connection::open_in_memory()?;
+    canonical.execute_batch(RELEASE_SCHEMA)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+    if version != 1
+        || app != 1381256277
+        || crate::db_guard::schema_objects(conn)? != crate::db_guard::schema_objects(&canonical)?
+    {
+        return Err(ReleaseStoreError::Invalid);
+    }
+    Ok(())
+}
+
+fn wire_key<T: Serialize>(value: &T) -> Result<String, ReleaseStoreError> {
+    serde_json::to_string(value).map_err(|_| ReleaseStoreError::Invalid)
+}
+
+fn valid_scope(scope: &crate::inventory::Scope) -> bool {
+    scope.actor.host() == "github.com" && scope.selection != 0
+}
+
+impl ReleaseStore {
+    pub fn open(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
+        let mut conn =
+            crate::db_guard::open(path, true, true).map_err(|_| ReleaseStoreError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if version == 0 && app == 0 && crate::db_guard::schema_objects(&tx)?.is_empty() {
+            tx.execute_batch(RELEASE_SCHEMA)?;
+        }
+        validate_release_schema(&tx)?;
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    pub fn open_read_only(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
+        let conn =
+            crate::db_guard::open(path, false, false).map_err(|_| ReleaseStoreError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        validate_release_schema(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Exact observation identity, immutable history, idempotent retry.
+    pub fn record(
+        &mut self,
+        scope: &crate::inventory::Scope,
+        bytes: &[u8],
+    ) -> Result<(), ReleaseStoreError> {
+        use rusqlite::{params, OptionalExtension};
+        let input = parse_manual(bytes).ok_or(ReleaseStoreError::Invalid)?;
+        if !valid_scope(scope)
+            || input.mapping.product != input.release.product
+            || input.release.product.host() != scope.actor.host()
+            || input.mapping.package != input.observation.package
+            || input.mapping.channel != input.observation.channel
+            || input.mapping.arch != input.release.artifact.arch
+            || !input.release.artifact.valid()
+        {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let payload = wire_key(&input)?;
+        if payload.len() > 1024 * 1024 {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let actor = scope.actor.provider_id().to_string();
+        let selection = scope.selection.to_string();
+        let product = input.release.product.provider_id().to_string();
+        let channel = wire_key(&input.mapping.channel)?;
+        let architecture = wire_key(&input.mapping.arch)?;
+        let at = i64::try_from(input.observed_now).map_err(|_| ReleaseStoreError::Invalid)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let prior: Option<String> = tx.query_row(
+            "SELECT payload FROM release_observation WHERE host=?1 AND actor=?2 AND selection=?3 AND product=?4 AND channel=?5 AND package=?6 AND architecture=?7 AND version=?8 AND as_of=?9",
+            params![scope.actor.host(),actor,selection,product,channel,input.mapping.package,architecture,input.release.version,at],
+            |row| row.get(0),
+        ).optional()?;
+        match prior {
+            Some(old) if old == payload => {}
+            Some(_) => return Err(ReleaseStoreError::Conflict),
+            None => {
+                tx.execute(
+                    "INSERT INTO release_observation VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    params![
+                        scope.actor.host(),
+                        actor,
+                        selection,
+                        product,
+                        channel,
+                        input.mapping.package,
+                        architecture,
+                        input.release.version,
+                        at,
+                        payload
+                    ],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Latest observation for each exact release/channel/architecture, re-evaluated
+    /// at a caller-specified time. Version ordering and submission authority are unknown.
+    pub fn queue(
+        &self,
+        scope: &crate::inventory::Scope,
+        now: u64,
+    ) -> Result<serde_json::Value, ReleaseStoreError> {
+        if !valid_scope(scope) || now == 0 {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let now_sql = i64::try_from(now).map_err(|_| ReleaseStoreError::Invalid)?;
+        let mut stmt = self.conn.prepare(
+            "SELECT product,channel,package,architecture,version,as_of,payload FROM (
+                SELECT *,row_number() OVER (
+                    PARTITION BY product,channel,package,architecture,version ORDER BY as_of DESC
+                ) AS ordinal FROM release_observation
+                WHERE host=?1 AND actor=?2 AND selection=?3 AND as_of<=?4
+            ) WHERE ordinal=1
+            ORDER BY as_of DESC,product,channel,package,architecture,version LIMIT 101",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![
+            scope.actor.host(),
+            scope.actor.provider_id().to_string(),
+            scope.selection.to_string(),
+            now_sql
+        ])?;
+        let mut reports = Vec::new();
+        while let Some(row) = rows.next()? {
+            let product: String = row.get(0)?;
+            let channel: String = row.get(1)?;
+            let package: String = row.get(2)?;
+            let architecture: String = row.get(3)?;
+            let version: String = row.get(4)?;
+            let at: i64 = row.get(5)?;
+            let payload: String = row.get(6)?;
+            let input = parse_manual(payload.as_bytes()).ok_or(ReleaseStoreError::Invalid)?;
+            if input.mapping.product != input.release.product
+                || input.release.product.host() != scope.actor.host()
+                || input.release.product.provider_id().to_string() != product
+                || wire_key(&input.mapping.channel)? != channel
+                || input.mapping.package != package
+                || wire_key(&input.mapping.arch)? != architecture
+                || input.release.version != version
+                || i64::try_from(input.observed_now).ok() != Some(at)
+            {
+                return Err(ReleaseStoreError::Invalid);
+            }
+            reports.push(report_at(&input, now));
+        }
+        let truncated = reports.len() > 100;
+        reports.truncate(100);
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":scope,
+            "as_of":now,
+            "completeness":"partial",
+            "provenance":"historical_manual_unverified_input",
+            "rows":reports,
+            "truncated":truncated,
+            "latest_version_known":false,
+            "live_authority":false,
+            "installation_verified":false,
+            "submission_authorized":false,
+            "remote_mutation":false
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -516,5 +1009,171 @@ mod tests {
             evaluate(&map, &release, &observation, 100, 20).reason,
             Reason::ManualException
         );
+    }
+
+    #[test]
+    fn exact_release_followup_source_action_and_time_remain_non_authoritative() {
+        let (mut mapping, mut release, mut observation) = fixture();
+        let decision = |mapping: &Mapping, release: &Release, observation: &Observation| {
+            serde_json::to_value(evaluate(mapping, release, observation, 100, 20)).unwrap()
+        };
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"drift","reason":"manual_update_needed","actor":"contributor",
+                "source":"publication_and_submission","next_action":"prepare_manual_update",
+                "observed_at":95
+            })
+        );
+        observation.submission = Submission::Present {
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            state: SubmissionState::Open,
+        };
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"awaiting_maintainer","reason":"existing_submission","actor":"unknown",
+                "source":"submission","next_action":"inspect_existing_submission",
+                "observed_at":95
+            })
+        );
+        observation.submission = Submission::NoneConfirmed;
+        mapping.channel = Channel::Scoop;
+        observation.channel = Channel::Scoop;
+        mapping.automatic = true;
+        observation.auto_wait_until = Some(120);
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"awaiting_automation","reason":"automatic_update_window","actor":"automation",
+                "source":"automation_window","next_action":"wait_for_automation","observed_at":95
+            })
+        );
+        observation.publication = Publication::Published {
+            version: release.version.clone(),
+            artifact: Some(release.artifact.clone()),
+        };
+        observation.install = Some(Installation {
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            observed_at: 98,
+            succeeded: true,
+        });
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"verified","reason":"exact_installation_verified","actor":"none",
+                "source":"installation","next_action":"none","observed_at":98
+            })
+        );
+        release.artifact.sha256 = "b".repeat(64);
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"blocked","reason":"checksum_mismatch","actor":"unknown",
+                "source":"publication","next_action":"review_artifact","observed_at":95
+            })
+        );
+        let wire = serde_json::json!({
+            "schema_version":1,"observed_now":100,"max_age":20,
+            "mapping":mapping,"release":release,"observation":observation
+        });
+        let report = manual_report(wire.to_string().as_bytes()).unwrap();
+        assert_eq!(report["scope"], "manual_unverified_input");
+        assert_eq!(report["live_authority"], false);
+        assert_eq!(report["installation_verified"], false);
+        assert_eq!(report["submission_authorized"], false);
+    }
+
+    #[test]
+    fn manual_report_and_repeat_release_never_authorize() {
+        let (mapping, release, mut observation) = fixture();
+        let wire = serde_json::json!({
+            "schema_version": 1,
+            "observed_now": 100,
+            "max_age": 20,
+            "mapping": mapping,
+            "release": release,
+            "observation": observation
+        });
+        let report = manual_report(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(report["decision"]["state"], "drift");
+        assert_eq!(report["submission_authorized"], false);
+        assert_eq!(report["live_authority"], false);
+        let mut invalid = wire;
+        invalid["unknown"] = true.into();
+        assert!(manual_report(&serde_json::to_vec(&invalid).unwrap()).is_none());
+        assert!(manual_report(b"not json").is_none());
+        assert!(manual_report(&vec![b' '; 1024 * 1024 + 1]).is_none());
+        observation.observed_at = 0;
+        assert_eq!(
+            evaluate(&mapping, &release, &observation, 10, 20).state,
+            State::Unknown
+        );
+        let demo = demo_report();
+        let rows = demo["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for pair in rows.chunks_exact(2) {
+            assert_eq!(pair[0]["decision"]["state"], "verified");
+            assert_eq!(pair[1]["decision"]["reason"], "existing_submission");
+            assert_eq!(pair[0]["product"], pair[1]["product"]);
+        }
+        assert_eq!(demo["installation_verified"], false);
+    }
+
+    #[test]
+    fn release_history_is_scope_bound_idempotent_and_rechecks_freshness() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("releases.db");
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let (mapping, release, observation) = fixture();
+        let mut input = ManualInput {
+            schema_version: 1,
+            observed_now: 100,
+            max_age: 20,
+            mapping,
+            release,
+            observation,
+        };
+        let mut store = ReleaseStore::open(&path).unwrap();
+        let bytes = serde_json::to_vec(&input).unwrap();
+        store.record(&scope, &bytes).unwrap();
+        store.record(&scope, &bytes).unwrap();
+        input.observation.manual_exception = true;
+        assert_eq!(
+            store.record(&scope, &serde_json::to_vec(&input).unwrap()),
+            Err(ReleaseStoreError::Conflict)
+        );
+        input.observed_now = 101;
+        store
+            .record(&scope, &serde_json::to_vec(&input).unwrap())
+            .unwrap();
+        input.release.version = "2027.1".into();
+        input.observed_now = 102;
+        store
+            .record(&scope, &serde_json::to_vec(&input).unwrap())
+            .unwrap();
+        drop(store);
+        let store = ReleaseStore::open_read_only(&path).unwrap();
+        let historical = store.queue(&scope, 100).unwrap();
+        assert_eq!(historical["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(historical["rows"][0]["decision"]["state"], "drift");
+        let report = store.queue(&scope, 103).unwrap();
+        assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(report["rows"][0]["decision"]["state"], "blocked");
+        let stale = store.queue(&scope, 200).unwrap();
+        assert_eq!(stale["rows"][0]["decision"]["state"], "unknown");
+        assert_eq!(stale["submission_authorized"], false);
+        let mut other = scope.clone();
+        other.selection = 2;
+        assert!(store.queue(&other, 200).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(ReleaseStore::open_read_only(&root.path().join("missing.db")).is_err());
     }
 }

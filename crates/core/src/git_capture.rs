@@ -107,6 +107,16 @@ impl Runner {
         args: &[&str],
         watch: Option<&Path>,
     ) -> Result<Vec<u8>, CaptureError> {
+        self.run_configured(cwd, args, watch, None)
+    }
+
+    fn run_configured(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        watch: Option<&Path>,
+        authorization: Option<&str>,
+    ) -> Result<Vec<u8>, CaptureError> {
         if Instant::now() >= self.deadline {
             return Err(CaptureError::Timeout);
         }
@@ -158,14 +168,45 @@ impl Runner {
             .arg("-c")
             .arg(format!("core.hooksPath={hooks}"))
             .args(args);
+        if cwd == self.scratch {
+            // Git otherwise discovers a parent repository even for ls-remote.
+            // Never inherit its URL rewrites, HTTP headers or credential settings.
+            let canonical = fs::canonicalize(cwd).map_err(|_| CaptureError::InvalidSelection)?;
+            let parent = canonical.parent().ok_or(CaptureError::InvalidSelection)?;
+            let ceiling = git_path(parent)?;
+            if ceiling.contains(if cfg!(windows) { ';' } else { ':' }) {
+                return Err(CaptureError::InvalidSelection);
+            }
+            command.env("GIT_CEILING_DIRECTORIES", ceiling);
+        }
+        if let Some(header) = authorization {
+            // Scope credentials to the exact HTTPS origin. Environment-only
+            // config does not persist in the clone or appear in arguments.
+            command
+                .env("GIT_ALLOW_PROTOCOL", "https")
+                .env("GIT_CONFIG_COUNT", "6")
+                .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader")
+                .env("GIT_CONFIG_VALUE_0", header)
+                .env("GIT_CONFIG_KEY_1", "http.followRedirects")
+                .env("GIT_CONFIG_VALUE_1", "false")
+                .env("GIT_CONFIG_KEY_2", "http.proxy")
+                .env("GIT_CONFIG_VALUE_2", "")
+                .env("GIT_CONFIG_KEY_3", "protocol.https.allow")
+                .env("GIT_CONFIG_VALUE_3", "always")
+                .env("GIT_CONFIG_KEY_4", "credential.helper")
+                .env("GIT_CONFIG_VALUE_4", "")
+                .env("GIT_CONFIG_KEY_5", "http.sslVerify")
+                .env("GIT_CONFIG_VALUE_5", "true");
+        }
         let mut child = command.spawn().map_err(|_| CaptureError::Io)?;
         loop {
             let oversize = || -> std::io::Result<bool> {
                 Ok(stdout.metadata()?.len() > OUTPUT_LIMIT
                     || stderr.metadata()?.len() > OUTPUT_LIMIT
-                    || watch
-                        .and_then(|p| fs::metadata(p).ok())
-                        .is_some_and(|m| m.len() > self.max_bundle))
+                    || match watch {
+                        Some(path) => exceeds_budget(path, self.max_bundle)?,
+                        None => false,
+                    })
             };
             let error = match oversize() {
                 Err(_) => Some(CaptureError::Io),
@@ -218,6 +259,224 @@ impl Runner {
     }
 }
 
+// Best-effort cap on the isolated acquisition tree, including pack files.
+// This is not a filesystem quota or descendant-process containment.
+fn exceeds_budget(path: &Path, limit: u64) -> std::io::Result<bool> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if meta.is_file() {
+        return Ok(meta.len() > limit);
+    }
+    let mut pending = vec![path.to_path_buf()];
+    let mut bytes = 0u64;
+    let mut entries = 0usize;
+    while let Some(directory) = pending.pop() {
+        let children = match fs::read_dir(directory) {
+            Ok(children) => children,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in children {
+            let entry = entry?;
+            let meta = match fs::symlink_metadata(entry.path()) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            entries += 1;
+            if entries > 100_000 || meta.file_type().is_symlink() {
+                return Ok(true);
+            }
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else {
+                bytes = bytes.saturating_add(meta.len());
+                if bytes > limit {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct RemoteRefs {
+    refs: std::collections::BTreeMap<Vec<u8>, String>,
+    head_ref: Vec<u8>,
+    head_oid: String,
+}
+
+fn remote_refs(
+    runner: &Runner,
+    url: &str,
+    authorization: Option<&str>,
+) -> Result<RemoteRefs, CaptureError> {
+    let listing = runner.run_configured(
+        &runner.scratch,
+        &["ls-remote", "--refs", "--", url],
+        None,
+        authorization,
+    )?;
+    let mut normalized = Vec::new();
+    for line in listing
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let (oid, name) = split_tab(line)?;
+        normalized.extend_from_slice(name);
+        normalized.push(b' ');
+        normalized.extend_from_slice(oid);
+        normalized.push(b'\n');
+    }
+    let refs = crate::backup::parse_refs(&normalized).map_err(|_| CaptureError::Incomplete)?;
+    let head = runner.run_configured(
+        &runner.scratch,
+        &["ls-remote", "--symref", "--", url, "HEAD"],
+        None,
+        authorization,
+    )?;
+    let mut head_ref = None;
+    let mut head_oid = None;
+    for line in head.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let (value, label) = split_tab(line)?;
+        if label != b"HEAD" {
+            return Err(CaptureError::Incomplete);
+        }
+        if let Some(reference) = value.strip_prefix(b"ref: ") {
+            if head_ref.replace(reference.to_vec()).is_some() {
+                return Err(CaptureError::Incomplete);
+            }
+        } else if head_oid.replace(value.to_vec()).is_some() {
+            return Err(CaptureError::Incomplete);
+        }
+    }
+    let head_ref = head_ref.ok_or(CaptureError::Incomplete)?;
+    let head_oid = String::from_utf8(head_oid.ok_or(CaptureError::Incomplete)?)
+        .map_err(|_| CaptureError::Incomplete)?;
+    if refs.get(&head_ref) != Some(&head_oid) {
+        return Err(CaptureError::Incomplete);
+    }
+    Ok(RemoteRefs {
+        refs,
+        head_ref,
+        head_oid,
+    })
+}
+
+fn split_tab(line: &[u8]) -> Result<(&[u8], &[u8]), CaptureError> {
+    let mut fields = line.split(|b| *b == b'\t');
+    let first = fields.next().ok_or(CaptureError::Incomplete)?;
+    let second = fields.next().ok_or(CaptureError::Incomplete)?;
+    if fields.next().is_some() {
+        return Err(CaptureError::Incomplete);
+    }
+    Ok((first, second))
+}
+
+// Shared acquisition path. Only the fixed-origin production wrapper or
+// synthetic local-transport test can supply a remote endpoint.
+fn mirror_selected(
+    git: &Path,
+    scratch: &Path,
+    url: &str,
+    authorization: Option<&str>,
+    max_bundle: u64,
+    timeout: Duration,
+) -> Result<tempfile::TempDir, CaptureError> {
+    if !git.is_absolute()
+        || !scratch.is_absolute()
+        || !ordinary(scratch, true)
+        || max_bundle == 0
+        || max_bundle > 1024 * 1024 * 1024
+        || timeout.is_zero()
+        || timeout > Duration::from_secs(300)
+    {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let git = fs::canonicalize(git).map_err(|_| CaptureError::InvalidSelection)?;
+    if !ordinary(&git, false) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    if !crate::private_root::backup_root_allowed(scratch) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let stage = tempfile::Builder::new()
+        .prefix("remote-mirror-")
+        .tempdir_in(scratch)
+        .map_err(|_| CaptureError::Io)?;
+    File::create(stage.path().join("empty-config")).map_err(|_| CaptureError::Io)?;
+    fs::create_dir(stage.path().join("hooks")).map_err(|_| CaptureError::Io)?;
+    let runner = Runner {
+        git,
+        scratch: stage.path().to_path_buf(),
+        deadline: Instant::now() + timeout,
+        max_bundle,
+    };
+    let before = remote_refs(&runner, url, authorization)?;
+    let mirror = stage.path().join("mirror.git");
+    let mirror_arg = git_path(&mirror)?;
+    runner.run_configured(
+        stage.path(),
+        &["clone", "--mirror", "--no-local", "--", url, &mirror_arg],
+        Some(&mirror),
+        authorization,
+    )?;
+    runner.run(&mirror, &["fsck", "--full"], None)?;
+    let local =
+        crate::backup::parse_refs(&runner.refs(&mirror)?).map_err(|_| CaptureError::Incomplete)?;
+    let head = runner.run(&mirror, &["symbolic-ref", "-q", "HEAD"], None)?;
+    let oid = runner.run(&mirror, &["rev-parse", "--verify", "HEAD"], None)?;
+    let head = head.strip_suffix(b"\n").ok_or(CaptureError::Incomplete)?;
+    let head = head.strip_suffix(b"\r").unwrap_or(head);
+    let oid = std::str::from_utf8(&oid)
+        .map_err(|_| CaptureError::Incomplete)?
+        .trim_end_matches(['\r', '\n']);
+    if local != before.refs
+        || head != before.head_ref
+        || oid != before.head_oid
+        || remote_refs(&runner, url, authorization)? != before
+    {
+        return Err(CaptureError::Incomplete);
+    }
+    // The actual mirror configuration must not retain a credential.
+    let config = fs::read(mirror.join("config")).map_err(|_| CaptureError::Io)?;
+    if authorization.is_some_and(|header| {
+        config
+            .windows(header.len())
+            .any(|window| window == header.as_bytes())
+    }) {
+        return Err(CaptureError::Incomplete);
+    }
+    Ok(stage)
+}
+
+pub(crate) fn acquire_github_mirror(
+    git: &Path,
+    scratch: &Path,
+    path: &str,
+    wiki: bool,
+    authorization: &str,
+) -> Result<tempfile::TempDir, CaptureError> {
+    if !crate::inventory::valid_path(path) || !authorization.starts_with("Authorization: Basic ") {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let suffix = if wiki { ".wiki.git" } else { ".git" };
+    mirror_selected(
+        git,
+        scratch,
+        &format!("https://github.com/{path}{suffix}"),
+        Some(authorization),
+        1024 * 1024 * 1024,
+        Duration::from_secs(120),
+    )
+}
+
 /// Explicitly trusted source and Git executable only. The destination must be
 /// absent, outside the source, and in a caller-controlled private directory.
 /// No recursive cleanup of caller paths. On failure the exclusive destination
@@ -268,8 +527,34 @@ pub fn capture_trusted_bundle(
     {
         return Err(CaptureError::Incomplete);
     }
-    let parent = fs::canonicalize(destination.parent().ok_or(CaptureError::InvalidSelection)?)
-        .map_err(|_| CaptureError::InvalidSelection)?;
+    // A promisor pack may intentionally omit reachable objects. Never attempt
+    // to turn a partial clone into a complete bundle by lazy acquisition.
+    let packs = gitdir.join("objects/pack");
+    match fs::symlink_metadata(&packs) {
+        Ok(_) if ordinary(&packs, true) => {
+            for (index, entry) in fs::read_dir(&packs)
+                .map_err(|_| CaptureError::Incomplete)?
+                .enumerate()
+            {
+                let entry = entry.map_err(|_| CaptureError::Incomplete)?;
+                if index >= 100000
+                    || entry
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "promisor")
+                {
+                    return Err(CaptureError::Incomplete);
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(CaptureError::Incomplete),
+    }
+    let parent = destination.parent().ok_or(CaptureError::InvalidSelection)?;
+    if !crate::private_root::backup_root_allowed(parent) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    let parent = fs::canonicalize(parent).map_err(|_| CaptureError::InvalidSelection)?;
     let dest = parent.join(
         destination
             .file_name()
@@ -300,6 +585,28 @@ pub fn capture_trusted_bundle(
         deadline: Instant::now() + timeout,
         max_bundle,
     };
+    // Detect configurations without any downloaded promisor packs as well.
+    // Local config names only; no includes, values, or external fetch.
+    let config_keys = runner.run(
+        &source,
+        &[
+            "config",
+            "--local",
+            "--no-includes",
+            "--name-only",
+            "--list",
+            "-z",
+        ],
+        None,
+    )?;
+    if config_keys.split(|byte| *byte == 0).any(|key| {
+        let key = key.to_ascii_lowercase();
+        key == b"extensions.partialclone"
+            || (key.starts_with(b"remote.")
+                && (key.ends_with(b".promisor") || key.ends_with(b".partialclonefilter")))
+    }) {
+        return Err(CaptureError::Incomplete);
+    }
     let before = runner.refs(&source)?;
     // Detached/unborn HEAD requires a separate preservation policy; refuse here.
     let head_ref = runner.run(&source, &["symbolic-ref", "-q", "HEAD"], None)?;
@@ -399,6 +706,36 @@ pub fn rehearse_trusted_bundle(
     max_bundle: u64,
     timeout: Duration,
 ) -> Result<BundleEvidence, CaptureError> {
+    rehearse_bundle_inner(git, capture, private_scratch, max_bundle, timeout, false)
+        .map(|(evidence, _)| evidence)
+}
+
+pub(crate) fn rehearse_bundle_lfs(
+    git: &Path,
+    capture: &Path,
+    private_scratch: &Path,
+) -> Result<std::collections::BTreeMap<String, u64>, CaptureError> {
+    rehearse_bundle_inner(
+        git,
+        capture,
+        private_scratch,
+        1024 * 1024 * 1024,
+        Duration::from_secs(120),
+        true,
+    )
+    .map(|(_, pointers)| pointers)
+}
+
+type RehearsedBundle = (BundleEvidence, std::collections::BTreeMap<String, u64>);
+
+fn rehearse_bundle_inner(
+    git: &Path,
+    capture: &Path,
+    private_scratch: &Path,
+    max_bundle: u64,
+    timeout: Duration,
+    scan_lfs: bool,
+) -> Result<RehearsedBundle, CaptureError> {
     if !git.is_absolute()
         || !capture.is_absolute()
         || !private_scratch.is_absolute()
@@ -421,6 +758,9 @@ pub fn rehearse_trusted_bundle(
     let manifest_path = capture.join("capture.json");
     let source_bundle = capture.join("repository.bundle");
     if !ordinary(&manifest_path, false) || !ordinary(&source_bundle, false) {
+        return Err(CaptureError::InvalidSelection);
+    }
+    if !crate::private_root::backup_root_allowed(&private_scratch) {
         return Err(CaptureError::InvalidSelection);
     }
     let deadline = Instant::now() + timeout;
@@ -485,7 +825,196 @@ pub fn rehearse_trusted_bundle(
         .verify_restored(&refs, head_ref, head_oid)
         .and_then(|()| manifest.verify_file(&bundle, max_bundle))
         .map_err(|_| CaptureError::Incomplete)?;
-    Ok(manifest.evidence)
+    let pointers = if scan_lfs {
+        scan_lfs_pointers(&runner, &restore)?
+    } else {
+        std::collections::BTreeMap::new()
+    };
+    Ok((manifest.evidence, pointers))
+}
+
+/// Enumerate small Git blobs in the isolated mirror, not the working tree.
+// Includes all locally present objects; no claim about hidden remote refs.
+pub(crate) fn lfs_pointers(
+    git: &Path,
+    stage: &Path,
+) -> Result<std::collections::BTreeMap<String, u64>, CaptureError> {
+    let git = fs::canonicalize(git).map_err(|_| CaptureError::InvalidSelection)?;
+    let runner = Runner {
+        git,
+        scratch: stage.to_path_buf(),
+        deadline: Instant::now() + Duration::from_secs(120),
+        max_bundle: 1024 * 1024 * 1024,
+    };
+    scan_lfs_pointers(&runner, &stage.join("mirror.git"))
+}
+
+fn scan_lfs_pointers(
+    runner: &Runner,
+    mirror: &Path,
+) -> Result<std::collections::BTreeMap<String, u64>, CaptureError> {
+    let listing = runner.run(
+        mirror,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+        ],
+        None,
+    )?;
+    let listing = std::str::from_utf8(&listing).map_err(|_| CaptureError::Incomplete)?;
+    let mut wanted = std::collections::BTreeMap::new();
+    let mut candidates = 0usize;
+    for line in listing.lines() {
+        let fields: Vec<_> = line.split_ascii_whitespace().collect();
+        if fields.len() != 3 {
+            return Err(CaptureError::Incomplete);
+        }
+        let size = fields[2]
+            .parse::<u64>()
+            .map_err(|_| CaptureError::Incomplete)?;
+        if fields[1] != "blob" || size > 1024 {
+            continue;
+        }
+        candidates += 1;
+        if candidates > 4096
+            || !matches!(fields[0].len(), 40 | 64)
+            || !fields[0]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return Err(CaptureError::Oversized);
+        }
+        let bytes = runner.run(mirror, &["cat-file", "blob", fields[0]], None)?;
+        if bytes.len() as u64 != size {
+            return Err(CaptureError::Incomplete);
+        }
+        if let Some(pointer) =
+            crate::lfs_capture::parse_pointer(&bytes).map_err(|_| CaptureError::Incomplete)?
+        {
+            crate::lfs_capture::insert_pointer(&mut wanted, pointer)
+                .map_err(|_| CaptureError::Incomplete)?;
+        }
+    }
+    Ok(wanted)
+}
+
+/// Rehearse only caller-trusted persisted capture, never a live repository.
+/// Returned bytes/ref checks do not authenticate the original capture.
+pub fn rehearsal_report(
+    git: &Path,
+    capture: &Path,
+    scratch: &Path,
+) -> Result<serde_json::Value, CaptureError> {
+    let evidence = rehearse_trusted_bundle(
+        git,
+        capture,
+        scratch,
+        1024 * 1024 * 1024,
+        Duration::from_secs(120),
+    )?;
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "evidence":evidence,
+        "capture_authenticated":false,
+        "complete_backup":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    #[test]
+    fn selected_remote_mirror_roundtrips_refs_and_head_without_source() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("origin");
+        fs::create_dir(&source).unwrap();
+        let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+            .find(|p| p.is_file())
+            .unwrap();
+        let git = fs::canonicalize(git).unwrap();
+        let run = |args: &[&str]| {
+            let output = Command::new(&git)
+                .current_dir(&source)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.path().join("empty-config"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+        };
+        File::create(root.path().join("empty-config")).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "initial",
+        ]);
+        run(&["tag", "v1"]);
+        let scratch = fs::canonicalize(root.path()).unwrap();
+        let url = git_path(&fs::canonicalize(&source).unwrap()).unwrap();
+        // A parent repository must not rewrite the selected remote, even
+        // when the user places scratch below that repository.
+        let parent = scratch.join("parent");
+        fs::create_dir(&parent).unwrap();
+        let run_parent = |args: &[&str]| {
+            let output = Command::new(&git)
+                .current_dir(&parent)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.path().join("empty-config"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+        };
+        run_parent(&["init", "-q"]);
+        let absent = git_path(&scratch.join("absent")).unwrap();
+        let rewrite = format!("url.{absent}.insteadOf");
+        run_parent(&["config", &rewrite, &url]);
+        let stage = mirror_selected(
+            &git,
+            &parent,
+            &url,
+            None,
+            64 * 1024 * 1024,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let capture = scratch.join("capture");
+        let evidence = capture_trusted_bundle(
+            &git,
+            &stage.path().join("mirror.git"),
+            &capture,
+            64 * 1024 * 1024,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert_eq!(evidence.exact_refs, 2);
+        assert!(!evidence.complete_backup);
+        drop(stage);
+        fs::rename(source, scratch.join("offline")).unwrap();
+        assert_eq!(
+            rehearse_trusted_bundle(
+                &git,
+                &capture,
+                &scratch,
+                64 * 1024 * 1024,
+                Duration::from_secs(60)
+            )
+            .unwrap(),
+            evidence
+        );
+    }
 }
 
 #[cfg(all(test, windows))]

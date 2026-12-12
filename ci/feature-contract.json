@@ -4,62 +4,132 @@
       "attention::tests::review_threads_and_waiting",
       "attention::tests::stale_and_old_head_never_assign_wrong_actor"
     ],
+    "attention_store": [
+      "attention_store::tests::immutable_attention_store_reopens_isolates_and_refuses_tampering"
+    ],
     "backup": [
       "backup::tests::changed_unique_tag_and_failed_restore_are_blocked"
     ],
     "backup_crypto": [
       "backup_crypto::tests::every_byte_tamper_and_truncation_rejected"
     ],
+    "private_root": [
+      "private_root::tests::backup_acl_preflight_native_fixture",
+      "private_root::tests::encoded_command_preserves_utf16le"
+    ],
     "backup_manifest": [
       "backup_manifest::tests::partial_capture_keeps_every_missing_component_visible"
     ],
     "backup_stream": [
-      "backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure"
+      "backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure",
+      "backup_stream::tests::injected_storage_full_during_sealing_never_publishes_or_persists_key",
+      "backup_stream::tests::injected_storage_full_during_restore_preserves_existing_files"
     ],
     "backup_transaction": [
       "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
+      "backup_transaction::tests::recovery_faults_preserve_prior_snapshot_and_never_mark_failed_verified",
+      "backup_transaction::tests::capture_refuses_destination_or_scratch_inside_source_before_writes",
+      "backup_transaction::tests::destination_preflight_refuses_existing_or_missing_parent",
+      "backup_transaction::tests::empty_capture_claim_is_interrupted_not_absent",
+      "backup_transaction::tests::killed_capture_process_leaves_no_verified_manifest",
+      "backup_transaction::tests::journal_claim_refuses_same_snapshot_and_records_failed_capture",
+      "backup_transaction::tests::acquisition_claim_serializes_contenders_and_never_authorizes_retry",
+      "backup_transaction::tests::journal_inspection_never_promotes_markers_to_authority",
+      "backup_transaction::tests::acquired_worktree_and_ledger_rehearse_without_sources",
+      "backup_transaction::tests::semantic_release_capture_rehearses_selected_files_after_source_loss",
+      "backup_transaction::tests::selected_capture_report_checks_rehearsal_and_refuses_existing_destination",
       "e2e_encrypted_repository_lifecycle"
     ],
     "credentials": [
-      "credentials::tests::credential_slots_are_stable_and_separate_accounts_and_selections"
+      "credentials::tests::credential_slots_are_stable_and_separate_accounts_and_selections",
+      "credentials::tests::profile_writer_lock_excludes_other_process_and_releases_on_exit"
     ],
     "db_guard": [
       "db_guard::tests::fresh_file_is_exclusive_and_read_only_does_not_create"
     ],
     "deep_scan": [
       "github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage",
+      "github::tests::targeted_deep_scan_measures_actual_http_requests_at_three_scales",
       "github::tests::wider_network_detects_other_author_pull_into_sibling_fork"
     ],
     "discovery": [
-      "discovery::tests::opt_in_marker_discovery_never_reads_git_file"
+      "discovery::tests::opt_in_marker_discovery_never_reads_git_file",
+      "discovery::tests::unavailable_registered_protection_root_never_claims_coverage"
     ],
     "forge_capture": [
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
-      "github::tests::forge_observation_get_only_and_asset_identity_revalidated"
+      "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
+      "github::tests::changed_forge_metadata_refuses_capture_before_key_persistence",
+      "github::tests::forge_discussions_paginate_and_bind_parent_without_following_links",
+      "github::tests::nested_forge_request_budget_stops_at_each_acquisition_boundary",
+      "github::tests::forge_discussions_reject_hostile_links_and_wrong_parent",
+      "github::tests::malformed_pull_discussion_parent_stops_before_nested_requests",
+      "github::tests::changed_discussion_refuses_backup_before_staging_or_keys",
+      "github::tests::acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output",
+      "github::tests::malformed_forge_provider_observation_never_stages_or_persists_keys",
+      "github::tests::prior_capture_claim_refuses_both_provider_paths_before_network",
+      "github::tests::release_report_rechecks_asset_inventory",
+      "github::tests::invalid_release_labels_refuse_download_before_staging_bytes",
+      "github::tests::release_asset_acquisition_verifies_exact_bytes_and_refuses_hostile_redirect",
+      "github::tests::release_asset_stream_never_writes_past_declared_size",
+      "github::tests::guideline_is_pinned_to_repo_commit_and_verified_blob",
+      "github::tests::package_target_preserves_overlapping_rename_and_pinned_base",
+      "github::tests::release_asset_verifies_local_bytes_and_checksum_list_against_provider",
+      "github::tests::package_presence_distinguishes_missing_path_collision_and_truncation",
+      "github::tests::package_history_preserves_closed_rename_hits_and_partial_lists",
+      "forge_capture::package_first_add_tests::first_add_states_preserve_overlap_and_incomplete_evidence",
+      "github::tests::winget_presence_walks_only_pinned_subtrees_and_rejects_truncation",
+      "github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search",
+      "github::tests::transfer_preflight_blocks_forks_and_preserves_redirect_collision"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
+      "git_capture::remote_tests::selected_remote_mirror_roundtrips_refs_and_head_without_source",
+      "encrypted_bound_lfs_rehearses_without_source_and_refuses_missing_objects",
       "encrypted_git_pair_rehearsal_requires_trusted_git"
     ],
     "git_evidence": [
-      "git_evidence::tests::malformed_and_truncated_status_never_becomes_clean"
+      "git_evidence::tests::malformed_and_truncated_status_never_becomes_clean",
+      "git_evidence::tests::malformed_tracked_records_do_not_claim_clean_status",
+      "git_evidence::tests::imported_porcelain_reports_never_authorize_retention"
     ],
     "github": [
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
+      "github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id",
       "github::tests::exact_get_trace_and_101_rows",
+      "github::tests::renamed_identity_and_cancellation_have_bounded_http_traces",
+      "github::tests::persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows",
+      "github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors",
+      "github::tests::organization_memberships_and_nested_repository_pages_preserve_partial_scope",
       "github::tests::successful_last_quota_response_is_preserved_and_stops_further_requests"
     ],
     "inventory": [
       "inventory_sizes_and_exact_cursor_trace",
-      "scope_switch_and_wrong_host_do_not_mix_observations"
+      "scope_switch_and_wrong_host_do_not_mix_observations",
+      "checkpoint_replays_prefix_and_continues_without_repeating_requests",
+      "checkpoint_never_resumes_provider_failure_or_invalid_cursor"
     ],
     "ledger": [
       "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",
-      "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup"
+      "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup",
+      "ledger::tests::migration_interrupt_after_ddl_rolls_back_exact_legacy_schema",
+      "ledger::tests::online_backup_isolates_uncommitted_writes_and_restarts_after_commit",
+      "ledger::tests::every_ledger_connection_enforces_foreign_keys_and_rejects_orphans",
+      "ledger::tests::knowledge_read_only_index_and_recipe_preserve_history",
+      "ledger::tests::portable_recipe_roundtrip_conflict_and_missing_target",
+      "ledger::tests::full_portable_ledger_preserves_all_six_tables_and_rejects_tampering",
+      "ledger::tests::competing_immutable_writers_serialize_and_conflict_without_overwriting",
+      "ledger::tests::portable_read_transaction_pins_all_tables_across_concurrent_commit",
+      "ledger::tests::rule_recheck_tracks_relevant_changes_and_never_authorizes_submission",
+      "ledger::tests::integrated_two_product_repeat_release_and_attention_fixture"
     ],
     "lib": [
       "tests::every_unknown_or_failure_blocks",
       "tests::exit_codes_are_stable"
+    ],
+    "lfs_capture": [
+      "lfs_capture::tests::lfs_pointer_and_batch_refuse_conflicts_and_hostile_destinations",
+      "lfs_capture::tests::exact_lfs_object_set_refuses_missing_extra_and_size_mismatch"
     ],
     "local_archive": [
       "local_archive::tests::working_tree_and_git_directory_are_separate",
@@ -67,21 +137,34 @@
     ],
     "obligations": [
       "obligations::tests::only_matching_fresh_install_is_verified",
-      "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission"
+      "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission",
+      "obligations::tests::manual_report_and_repeat_release_never_authorize",
+      "obligations::tests::exact_release_followup_source_action_and_time_remain_non_authoritative",
+      "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness"
     ],
     "pull_evidence": [
       "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
       "github::tests::evidence_rejects_changed_head_and_truncated_checks",
-      "github::tests::required_head_policy_rechecks_identity_app_and_policy"
+      "github::tests::required_head_policy_rechecks_identity_app_and_policy",
+      "github::tests::required_head_report_is_partial_and_target_bound",
+      "github::tests::attention_queue_preserves_unknown_when_policy_unavailable",
+      "github::tests::hostile_provider_title_and_ref_are_inert_in_attention_projection",
+      "github::tests::fixed_review_thread_query_preserves_partial_errors",
+      "pull_evidence::thread_binding_tests::attention_thread_binding_rejects_old_head_and_other_pr",
+      "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage",
+      "pull_evidence::historical_attention_tests::historical_attention_rejects_scope_and_authority_and_projects_only_known_fields"
     ],
     "pulls": [
-      "github::tests::authored_external_pr_survives_deleted_head_repository"
+      "github::tests::authored_external_pr_survives_deleted_head_repository",
+      "pulls::stack_tests::observed_stack_reports_exact_edges_drift_ambiguity_and_cycles"
     ],
     "report": [
       "report::tests::report_escapes_untrusted_text_and_discloses_partial_authority"
     ],
     "recovery_export": [
-      "recovery_export::tests::recover_backup_without_original_key_store"
+      "recovery_export::tests::recover_backup_without_original_key_store",
+      "recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys",
+      "recovery_export::tests::portable_export_no_clobber_and_independent_recovery"
     ],
     "required_checks": [
       "required_checks::policy_tests::classic_and_effective_rules_preserve_integration_binding",
@@ -89,13 +172,70 @@
       "github::tests::policy_get_only_preserves_app_binding_and_permission_failure"
     ],
     "retention": [
-      "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale"
+      "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale",
+      "retention::tests::manual_preview_never_issues_plan_even_for_all_passes",
+      "retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan"
+    ],
+    "semantic_backup": [
+      "semantic_backup::tests::release_set_refuses_missing_tampered_and_unlisted_assets",
+      "semantic_backup::tests::forge_snapshot_refuses_missing_omissions_and_duplicate_identity",
+      "semantic_backup::tests::expanded_forge_snapshot_requires_exact_discussion_coverage_and_parent",
+      "semantic_backup::tests::thread_bound_snapshot_requires_pull_identity_and_unique_threads",
+      "semantic_backup::tests::thread_membership_requires_exact_rest_comment_set",
+      "semantic_backup::tests::pull_detail_rejects_truncated_and_duplicate_file_inventory",
+      "semantic_backup::tests::commit_metadata_must_match_exact_ordered_sha_inventory"
     ],
     "snapshots": [
-      "snapshots::tests::history_survives_reopen_without_scope_leakage"
+      "snapshots::tests::history_survives_reopen_without_scope_leakage",
+      "snapshots::tests::historical_inventory_and_rename_json_golden",
+      "snapshots::tests::preferences_survive_rename_and_reject_scope_conflict",
+      "snapshots::tests::historical_views_bound_output_without_losing_counts",
+      "snapshots::tests::historical_changes_preserve_partial_missing_and_stable_identity",
+      "snapshots::tests::historical_pages_and_changes_bound_output"
+    ],
+    "tui": [
+      "tui::tests::terminal_buffer_navigation_search_and_unknowns",
+      "tui::tests::focus_changes_never_refresh_or_promote_historical_evidence",
+      "tui::tests::refresh_rejects_old_wrong_scope_and_partial_observations",
+      "tui::tests::focus_refresh_requires_regain_cooldown_idle_and_has_session_cap",
+      "tui::tests::resize_preserves_historical_selection_filter_and_focus",
+      "tui::tests::historical_attention_keeps_unknown_visible_during_search",
+      "tui::tests::contrast_palettes_preserve_content_selection_and_unknowns",
+      "tui::tests::compact_terminal_keeps_authority_and_actor_warnings_visible",
+      "tui::tests::rendered_geometry_detects_coalesced_resize_back_to_original_size"
     ],
     "winget": [
-      "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication"
+      "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",
+      "winget::tests::blob_identity_and_scoop_metadata_are_bounded_and_inert",
+      "winget::tests::scoop_false_current_and_autoupdate_declarations_never_prove_installation",
+      "github::tests::scoop_pinned_blob_rejects_mismatched_bytes",
+      "winget::tests::scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering",
+      "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references",
+      "winget::tests::brew_multi_requires_all_platforms_and_distinct_verified_bytes",
+      "winget::tests::multi_release_binding_rejects_cross_release_and_checksum_drift",
+      "winget::tests::multi_destination_reconciliation_preserves_conflicts_and_detects_drift",
+      "winget::tests::winget_preview_binds_three_files_and_refuses_duplicate_aliases",
+      "winget::tests::verified_preview_binding_rejects_release_and_asset_drift",
+      "winget::tests::destination_review_refuses_stale_definition_and_flags_overlap",
+      "winget::tests::scoop_first_add_candidate_refuses_duplicate_executables",
+      "winget::tests::brew_first_add_refuses_ruby_interpolation_and_unsafe_app_paths",
+      "winget::tests::winget_destination_review_withholds_existing_and_drifting_candidates"
+    ],
+    "mcp": [
+      "mcp::tests::modern_discovery_and_stateless_calls_preserve_read_only_scope",
+      "mcp::tests::fixed_tools_reject_mutation_and_scope_override",
+      "mcp::tests::inventory_page_rejects_invalid_bounds_and_scope",
+      "mcp::tests::historical_changes_matches_snapshot_and_preserves_unknown",
+      "mcp::tests::supplemental_tools_refuse_unselected_and_cross_scope_evidence",
+      "mcp::tests::journal_tool_pins_untrusted_markers_without_scope_or_restore_authority",
+      "mcp::tests::knowledge_tool_pins_index_without_disclosing_recipe_bodies"
+    ],
+    "mutation_rehearsal": [
+      "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry",
+      "mutation_rehearsal::tests::concurrent_rehearsal_initialization_and_target_claim_are_serialized"
+    ],
+    "registry": [
+      "registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata"
     ]
   },
   "journeys": {
@@ -104,16 +244,53 @@
     ],
     "cli": [
       "version_and_help",
+      "graphql_inventory_refuses_invalid_organization_before_authentication",
+      "tui_render_is_read_only_and_invalid_dimensions_are_refused",
       "live_scan_is_blocked_in_ci_without_reading_credentials",
       "report_creates_new_file_without_overwriting",
-      "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci"
+      "native_credential_cli_is_explicit_and_blocks_real_slots_in_ci",
+      "pull_checks_cli_validates_before_authentication",
+      "local_commands_validate_and_never_create_missing_ledger",
+      "release_demo_distinguishes_repeat_submission_and_install",
+      "portable_import_and_backup_cli_reject_missing_or_malformed_input",
+      "release_inspect_rejects_invalid_identity",
+      "attention_cli_rejects_excessive_budget",
+      "scoped_interfaces_reject_zero_selection",
+      "thread_cli_rejects_invalid_target",
+      "bundle_rehearsal_requires_explicit_trusted_absolute_paths",
+      "package_content_rejects_untrusted_paths_before_authentication",
+      "public_registry_cli_blocks_network_in_ci_and_invalid_paths",
+      "release_queue_missing_database_is_not_created",
+      "preferences_reject_invalid_scope_before_storage",
+      "portable_rehearsal_rejects_invalid_snapshot_before_reading_key",
+      "portable_export_rejects_invalid_snapshot_before_reading_key",
+      "retention_preview_rejects_missing_input",
+      "eligibility_recheck_validates_identity_before_opening_ledger",
+      "guideline_rejects_arbitrary_document_paths",
+      "package_target_rejects_traversal_before_authentication",
+      "scoop_preview_refuses_relative_artifact",
+      "brew_preview_refuses_relative_artifact",
+      "winget_preview_refuses_relative_artifact",
+      "release_asset_rejects_relative_paths_before_authentication",
+      "verified_preview_rejects_invalid_paths_before_authentication",
+      "package_plan_refuses_unsupported_kind_before_authentication",
+      "package_presence_rejects_traversal_before_authentication",
+      "package_history_rejects_traversal_before_authentication",
+      "package_first_add_rejects_traversal_before_authentication",
+      "scoop_first_add_plan_refuses_relative_paths",
+      "brew_first_add_plan_refuses_relative_paths",
+      "winget_presence_rejects_invalid_package_before_authentication",
+      "winget_plan_refuses_relative_paths",
+      "transfer_preflight_refuses_invalid_target_before_authentication"
     ],
     "scale": [
       "synthetic_inventory_and_retention_at_three_scales"
     ],
     "safety": [
       "locked_worktree_and_untracked_bundle_exclusion",
-      "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs"
+      "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs",
+      "real_partial_clone_and_promisor_config_refuse_complete_capture",
+      "unique_branch_and_tag_survive_capture_but_single_branch_is_local_only"
     ]
   }
 }

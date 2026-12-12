@@ -207,6 +207,7 @@ impl Github {
             || after.head_sha != pr.head_sha
             || after.state != pr.state
             || after.draft != pr.draft
+            || after.stack_binding != pr.stack_binding
         {
             return Err(Failure::EvidenceChanged);
         }
@@ -416,5 +417,573 @@ impl Github {
             observed_at: now(),
             merge_authorized: false,
         })
+    }
+}
+
+/// Explicit authored-PR observation bound to the selected stable base ID.
+impl Github {
+    pub fn required_head_report(
+        &self,
+        path: &str,
+        base_id: u64,
+        number: u64,
+    ) -> Result<serde_json::Value, Failure> {
+        if !valid_path(path) || base_id == 0 || number == 0 {
+            return Err(Failure::InvalidPath);
+        }
+        let pr = self.pull_detail(path, number, &self.scope().actor)?;
+        if pr.upstream.provider_id() != base_id {
+            return Err(Failure::EvidenceChanged);
+        }
+        let evidence = self.required_head_evidence(&pr)?;
+        let state = match evidence.required_head_checks {
+            Evidence::Pass => "pass",
+            Evidence::Fail => "fail",
+            Evidence::Unknown => "unknown",
+        };
+        Ok(serde_json::json!({
+            "schema_version": 1,
+            "scope": self.scope(),
+            "completeness": "partial",
+            "pull": pr,
+            "url": format!("https://github.com/{path}/pull/{number}"),
+            "head_sha": evidence.head,
+            "base_sha": evidence.base_sha,
+            "observed_at_unix": evidence.observed_at,
+            "required_head_checks": state,
+            "required_workflows_present": evidence.policy.required_workflows_present,
+            "resolved_threads_known": false,
+            "merge_authorized": false,
+            "remote_mutation": false
+        }))
+    }
+}
+
+impl Github {
+    /// Bounded authored-PR queue; never treats absent threads or stacks as clear.
+    pub fn attention_queue(&self, detail_budget: usize) -> serde_json::Value {
+        use crate::pulls::PrState;
+        let discovery = self.authored_open_pulls(detail_budget.min(20));
+        let mut rows = Vec::new();
+        for pr in &discovery.pulls {
+            let mut action = "insufficient_evidence";
+            let mut actor = "unknown";
+            let mut required = "unknown";
+            let mut warnings = Vec::new();
+            let mut thread_report = serde_json::Value::Null;
+            let mut threads_known = false;
+            match pr.state {
+                PrState::Merged => {
+                    action = "merged";
+                    actor = "none";
+                }
+                PrState::ClosedUnmerged => action = "closed_unmerged",
+                PrState::Open if pr.draft => action = "draft",
+                PrState::Open => {
+                    let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
+                        self.required_head_evidence(pr)
+                            .map(|policy| (evidence, policy))
+                    });
+                    match evidence {
+                        Ok((evidence, policy)) => {
+                            required = match policy.required_head_checks {
+                                Evidence::Pass => "pass",
+                                Evidence::Fail => "fail",
+                                Evidence::Unknown => "unknown",
+                            };
+                            if evidence.review.value == Review::ChangesRequested {
+                                action = "review_requested";
+                                actor = "contributor";
+                            } else if policy.required_head_checks == Evidence::Fail {
+                                action = "required_head_check_failed";
+                            } else if evidence.check.value == Check::Running {
+                                action = "observed_head_check_running";
+                                actor = "automation";
+                            }
+                            match self.review_threads_report(
+                                &pr.upstream_path,
+                                pr.upstream.provider_id(),
+                                pr.number,
+                                2,
+                            ) {
+                                Ok(report) if thread_matches_pull(&report, pr) => {
+                                    threads_known = report["coverage_complete"] == true;
+                                    thread_report = report;
+                                }
+                                Ok(_) => warnings.push(Failure::EvidenceChanged),
+                                Err(failure) => warnings.push(failure),
+                            }
+                        }
+                        Err(failure) => warnings.push(failure),
+                    }
+                }
+            }
+            rows.push(serde_json::json!({
+                "pull": pr,
+                "url": format!("https://github.com/{}/pull/{}", pr.upstream_path, pr.number),
+                "action": action,
+                "actor": actor,
+                "required_head_checks": required,
+                "stack_known": false,
+                "resolved_threads_known": threads_known,
+                "review_thread_evidence": thread_report,
+                "contributor_addressee_known": false,
+                "warnings": warnings,
+                "merge_authorized": false
+            }));
+        }
+        serde_json::json!({
+            "schema_version": 1,
+            "scope": discovery.scope,
+            "completeness": "partial",
+            "search_filter": "open_authored",
+            "search_pages": discovery.search_pages,
+            "detail_requests": discovery.detail_requests,
+            "search_failure": discovery.failure,
+            "rows": rows,
+            "stack_graph": crate::pulls::stack_graph(&discovery.pulls),
+            "absence_proven": false,
+            "remote_mutation": false
+        })
+    }
+}
+
+pub type HistoricalAttentionReport = serde_json::Value;
+
+/// Import only a bounded, scope-bound, explicitly historical display projection.
+/// The caller's JSON is not authenticated provider evidence or current authority.
+pub fn historical_attention(
+    scope: &crate::inventory::Scope,
+    bytes: &[u8],
+) -> Result<serde_json::Value, Failure> {
+    if bytes.len() > 1024 * 1024 {
+        return Err(Failure::Oversized);
+    }
+    let report: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    let actual: crate::inventory::Scope =
+        serde_json::from_value(report["scope"].clone()).map_err(|_| Failure::Malformed)?;
+    if &actual != scope {
+        return Err(Failure::Forbidden);
+    }
+    if report["schema_version"] != 1
+        || report["completeness"] != "partial"
+        || report["search_filter"] != "open_authored"
+        || report["remote_mutation"] != false
+        || report["absence_proven"] != false
+    {
+        return Err(Failure::Malformed);
+    }
+    let rows = report["rows"].as_array().ok_or(Failure::Malformed)?;
+    if rows.len() > 20 {
+        return Err(Failure::Oversized);
+    }
+    let mut projected = Vec::new();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let pull = &row["pull"];
+        let path = pull["upstream_path"]
+            .as_str()
+            .filter(|p| valid_path(p))
+            .ok_or(Failure::Malformed)?;
+        let upstream: crate::inventory::RepoId =
+            serde_json::from_value(pull["upstream"].clone()).map_err(|_| Failure::Malformed)?;
+        let author: crate::inventory::RepoId =
+            serde_json::from_value(pull["author"].clone()).map_err(|_| Failure::Malformed)?;
+        let number = pull["number"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(Failure::Malformed)?;
+        let id = pull["provider_pr_id"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(Failure::Malformed)?;
+        let head = pull["head_sha"]
+            .as_str()
+            .filter(|h| sha_valid(h))
+            .ok_or(Failure::Malformed)?;
+        let observed = pull["observed_at"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(Failure::Malformed)?;
+        if author != scope.actor
+            || upstream.host() != scope.actor.host()
+            || !seen.insert(id)
+            || row["merge_authorized"] != false
+        {
+            return Err(Failure::Malformed);
+        }
+        let actor = row["actor"]
+            .as_str()
+            .filter(|a| {
+                matches!(
+                    *a,
+                    "contributor" | "maintainer" | "external" | "automation" | "unknown" | "none"
+                )
+            })
+            .ok_or(Failure::Malformed)?;
+        let action = row["action"]
+            .as_str()
+            .filter(|a| {
+                matches!(
+                    *a,
+                    "insufficient_evidence"
+                        | "merged"
+                        | "closed_unmerged"
+                        | "draft"
+                        | "review_requested"
+                        | "required_head_check_failed"
+                        | "observed_head_check_running"
+                )
+            })
+            .ok_or(Failure::Malformed)?;
+        projected.push(serde_json::json!({
+            "path":path,"upstream":upstream,"number":number,"provider_pr_id":id,"head":head,
+            "observed_at_unix":observed,"historical_actor":actor,
+            "historical_action":action,"current_actor":"unknown","merge_authorized":false
+        }));
+    }
+    Ok(serde_json::json!({
+        "schema_version":1,"scope":scope,"completeness":"historical",
+        "provenance":"unverified_import","rows":projected,"observed_count":projected.len(),
+        "live_authority":false,"absence_proven":false,"remote_mutation":false
+    }))
+}
+
+/// Saved presentation preferences only; the complete observed queue stays intact.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttentionView {
+    schema_version: u32,
+    scope: crate::inventory::Scope,
+    actors: Vec<String>,
+    upstream_ids: Vec<crate::inventory::RepoId>,
+}
+
+impl AttentionView {
+    pub fn parse(bytes: &[u8]) -> Result<Self, Failure> {
+        if bytes.len() > 16384 {
+            return Err(Failure::Oversized);
+        }
+        let view: Self = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+        if view.schema_version != 1
+            || view.scope.actor.host() != "github.com"
+            || view.scope.selection == 0
+            || view.actors.len() > 6
+            || view.upstream_ids.len() > 100
+            || view.actors.iter().any(|actor| {
+                !matches!(
+                    actor.as_str(),
+                    "contributor" | "maintainer" | "external" | "automation" | "unknown" | "none"
+                )
+            })
+            || view.upstream_ids.iter().any(|id| id.host() != "github.com")
+            || view.actors.iter().collect::<BTreeSet<_>>().len() != view.actors.len()
+            || view.upstream_ids.iter().collect::<BTreeSet<_>>().len() != view.upstream_ids.len()
+        {
+            return Err(Failure::Malformed);
+        }
+        Ok(view)
+    }
+
+    pub fn matches_scope(&self, scope: &crate::inventory::Scope) -> bool {
+        &self.scope == scope
+    }
+
+    pub fn apply(&self, report: &mut serde_json::Value) -> Result<(), Failure> {
+        let scope =
+            serde_json::from_value(report["scope"].clone()).map_err(|_| Failure::Malformed)?;
+        if !self.matches_scope(&scope) {
+            return Err(Failure::Forbidden);
+        }
+        let rows = report["rows"].as_array().ok_or(Failure::Malformed)?;
+        if rows.len() > 20 {
+            return Err(Failure::Oversized);
+        }
+        let mut visible = Vec::new();
+        let mut unknown = 0;
+        for (index, row) in rows.iter().enumerate() {
+            let actor = row["actor"].as_str().ok_or(Failure::Malformed)?;
+            let upstream = serde_json::from_value(row["pull"]["upstream"].clone())
+                .map_err(|_| Failure::Malformed)?;
+            if actor == "unknown" {
+                unknown += 1;
+            }
+            let actor_match = self.actors.is_empty() || self.actors.iter().any(|a| a == actor);
+            let repo_match = self.upstream_ids.is_empty() || self.upstream_ids.contains(&upstream);
+            if actor_match && repo_match {
+                visible.push(index);
+            }
+        }
+        report["presentation"] = serde_json::json!({
+            "visible_row_indices":visible,
+            "visible_count":visible.len(),
+            "hidden_count":rows.len()-visible.len(),
+            "unknown_actor_count_before_filter":unknown,
+            "observed_count":rows.len(),
+            "presentation_only":true
+        });
+        Ok(())
+    }
+}
+
+fn thread_matches_pull(report: &serde_json::Value, pull: &PrObservation) -> bool {
+    report["pull"]["provider_pr_id"].as_u64() == Some(pull.provider_pr_id)
+        && report["pull"]["head_sha"].as_str() == Some(pull.head_sha.as_str())
+        && report["pull"]["number"].as_u64() == Some(pull.number)
+        && report["pull"]["upstream"]["provider_id"].as_u64() == Some(pull.upstream.provider_id())
+        && report["pull"]["upstream"]["host"].as_str() == Some(pull.upstream.host())
+        && report["pull"]["draft"].as_bool() == Some(pull.draft)
+}
+
+impl Github {
+    /// Independently page thread summaries; no inference of addressee or readiness.
+    pub fn review_threads_report(
+        &self,
+        path: &str,
+        base_id: u64,
+        number: u64,
+        page_budget: usize,
+    ) -> Result<serde_json::Value, Failure> {
+        use crate::pulls::PrState;
+        if !valid_path(path) || base_id == 0 || number == 0 || !(1..=20).contains(&page_budget) {
+            return Err(Failure::InvalidPath);
+        }
+        let pr = self.pull_detail(path, number, &self.scope().actor)?;
+        if pr.upstream.provider_id() != base_id || pr.state != PrState::Open {
+            return Err(Failure::EvidenceChanged);
+        }
+        let mut cursors = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        let mut expected = None;
+        let mut unresolved = 0usize;
+        let mut outdated = 0usize;
+        let mut pages = 0usize;
+        let mut failure = Some(Failure::PageBudget);
+        for _ in 0..page_budget {
+            let page = match self.review_thread_page(path, number, cursor.as_deref()) {
+                Ok(page) => page,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            };
+            if page
+                .get("errors")
+                .is_some_and(|errors| !errors.as_array().is_some_and(|rows| rows.is_empty()))
+            {
+                failure = Some(Failure::SearchIncomplete);
+                break;
+            }
+            let repo = &page["data"]["repository"];
+            let pull = &repo["pullRequest"];
+            if crate::github::positive_id(&repo["fullDatabaseId"]) != Some(base_id)
+                || !repo["nameWithOwner"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(path))
+                || crate::github::positive_id(&pull["fullDatabaseId"]) != Some(pr.provider_pr_id)
+                || pull["number"].as_u64() != Some(number)
+                || pull["headRefOid"].as_str() != Some(pr.head_sha.as_str())
+                || pull["state"] != "OPEN"
+                || pull["isDraft"].as_bool() != Some(pr.draft)
+            {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            let connection = &pull["reviewThreads"];
+            let Some(total) = connection["totalCount"].as_u64() else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            let Some(nodes) = connection["nodes"].as_array() else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            if nodes.len() > 50 || expected.is_some_and(|old| old != total) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            expected = Some(total);
+            let mut valid = true;
+            for node in nodes {
+                let fields = (
+                    node["id"].as_str(),
+                    node["isResolved"].as_bool(),
+                    node["isOutdated"].as_bool(),
+                );
+                match fields {
+                    (Some(id), Some(resolved), Some(old))
+                        if !id.is_empty() && id.len() <= 512 && ids.insert(id.to_owned()) =>
+                    {
+                        unresolved += usize::from(!resolved);
+                        outdated += usize::from(old);
+                    }
+                    _ => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if !valid {
+                failure = Some(Failure::Malformed);
+                break;
+            }
+            pages += 1;
+            let info = &connection["pageInfo"];
+            match info["hasNextPage"].as_bool() {
+                Some(false) => {
+                    failure = if ids.len() as u64 == total {
+                        None
+                    } else {
+                        Some(Failure::SearchIncomplete)
+                    };
+                    break;
+                }
+                Some(true) => {
+                    let Some(next) = info["endCursor"].as_str() else {
+                        failure = Some(Failure::MissingCursor);
+                        break;
+                    };
+                    if nodes.is_empty() || next.is_empty() || next.len() > 2048 {
+                        failure = Some(Failure::MissingCursor);
+                        break;
+                    }
+                    if !cursors.insert(next.to_owned()) {
+                        failure = Some(Failure::RepeatedCursor);
+                        break;
+                    }
+                    cursor = Some(next.to_owned());
+                }
+                None => {
+                    failure = Some(Failure::Malformed);
+                    break;
+                }
+            }
+        }
+        let after = self.pull_detail(path, number, &pr.author)?;
+        if after.upstream != pr.upstream
+            || after.provider_pr_id != pr.provider_pr_id
+            || after.head_sha != pr.head_sha
+            || after.state != pr.state
+            || after.draft != pr.draft
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":self.scope(),
+            "pull":pr,
+            "completeness":"partial",
+            "coverage_complete":failure.is_none(),
+            "observed_threads":ids.len(),
+            "unresolved":unresolved,
+            "outdated":outdated,
+            "pages":pages,
+            "warning":failure,
+            "contributor_addressee_known":false,
+            "merge_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+}
+
+#[cfg(test)]
+mod thread_binding_tests {
+    use super::*;
+
+    #[test]
+    fn saved_attention_view_never_discards_unknown_or_changes_coverage() {
+        let scope =
+            serde_json::json!({"actor":{"host":"github.com","provider_id":1},"selection":2});
+        let upstream = serde_json::json!({"host":"github.com","provider_id":42});
+        let input = serde_json::json!({
+            "schema_version":1,"scope":scope,"actors":["contributor"],"upstream_ids":[upstream]
+        });
+        let view = AttentionView::parse(input.to_string().as_bytes()).unwrap();
+        let mut report = serde_json::json!({
+            "scope":scope,"search_failure":"rate_limited","absence_proven":false,
+            "rows":[
+                {"actor":"contributor","pull":{"upstream":upstream},"merge_authorized":false},
+                {"actor":"unknown","pull":{"upstream":upstream},"warnings":["forbidden"]},
+                {"actor":"contributor","pull":{"upstream":{"host":"github.com","provider_id":43}}}
+            ]
+        });
+        let original = report.clone();
+        view.apply(&mut report).unwrap();
+        assert_eq!(report["rows"], original["rows"]);
+        assert_eq!(report["search_failure"], original["search_failure"]);
+        assert_eq!(report["absence_proven"], false);
+        assert_eq!(
+            report["presentation"]["visible_row_indices"],
+            serde_json::json!([0])
+        );
+        assert_eq!(report["presentation"]["hidden_count"], 2);
+        assert_eq!(
+            report["presentation"]["unknown_actor_count_before_filter"],
+            1
+        );
+        report["scope"]["selection"] = 3.into();
+        assert_eq!(view.apply(&mut report), Err(Failure::Forbidden));
+        let mut invalid = input.clone();
+        invalid["actors"] = serde_json::json!(["unknown", "unknown"]);
+        assert!(AttentionView::parse(invalid.to_string().as_bytes()).is_err());
+        invalid["actors"] = serde_json::json!(["contributor"]);
+        invalid["token"] = "forbidden".into();
+        assert!(AttentionView::parse(invalid.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn attention_thread_binding_rejects_old_head_and_other_pr() {
+        let pull = PrObservation {
+            upstream: crate::inventory::RepoId::new("github.com", 42).unwrap(),
+            upstream_path: "fixture/repo".into(),
+            number: 7,
+            provider_pr_id: 71,
+            author: crate::inventory::RepoId::new("github.com", 9).unwrap(),
+            head_sha: "a".repeat(40),
+            head_repository: None,
+            stack_binding: None,
+            state: crate::pulls::PrState::Open,
+            draft: false,
+            mergeable: None,
+            observed_at: 10,
+        };
+        let mut report = serde_json::json!({"pull":pull});
+        assert!(thread_matches_pull(&report, &pull));
+        report["pull"]["head_sha"] = "b".repeat(40).into();
+        assert!(!thread_matches_pull(&report, &pull));
+        report["pull"]["head_sha"] = pull.head_sha.clone().into();
+        report["pull"]["provider_pr_id"] = 72.into();
+        assert!(!thread_matches_pull(&report, &pull));
+    }
+}
+
+#[cfg(test)]
+mod historical_attention_tests {
+    use super::*;
+
+    #[test]
+    fn historical_attention_rejects_scope_and_authority_and_projects_only_known_fields() {
+        let scope = crate::report::demo().scope;
+        let mut report = serde_json::json!({
+            "schema_version":1,"scope":scope,"completeness":"partial",
+            "search_filter":"open_authored","remote_mutation":false,"absence_proven":false,
+            "rows":[{"pull":{"upstream_path":"fixture/repo","upstream":{"host":"github.com","provider_id":42},
+                "author":scope.actor,"number":7,"provider_pr_id":71,"head_sha":"a".repeat(40),"observed_at":10},
+                "actor":"contributor","action":"review_requested","merge_authorized":false,"secret":"not projected"}]
+        });
+        let parse =
+            |value: &serde_json::Value| historical_attention(&scope, value.to_string().as_bytes());
+        let view = parse(&report).unwrap();
+        assert_eq!(view["rows"][0]["historical_actor"], "contributor");
+        assert_eq!(view["rows"][0]["current_actor"], "unknown");
+        assert_eq!(view["live_authority"], false);
+        assert!(!view.to_string().contains("not projected"));
+        report["rows"][0]["merge_authorized"] = true.into();
+        assert!(parse(&report).is_err());
+        report["rows"][0]["merge_authorized"] = false.into();
+        report["scope"]["selection"] = (scope.selection + 1).into();
+        assert_eq!(parse(&report), Err(Failure::Forbidden));
     }
 }

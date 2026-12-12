@@ -27,6 +27,14 @@ pub fn export_keys(
     manifest: &BackupManifest,
     mut load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
 ) -> Result<SealedBackup, StreamError> {
+    let data = key_records(manifest, &mut load)?;
+    seal(data, Purpose::RecoveryKeys, &manifest.snapshot).map_err(|_| StreamError::Recovery)
+}
+
+fn key_records(
+    manifest: &BackupManifest,
+    mut load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<Zeroizing<Vec<u8>>, StreamError> {
     let ids = ids(manifest)?;
     let mut data = Zeroizing::new(Vec::with_capacity(1 + 64 * ids.len()));
     data.push(ids.len() as u8);
@@ -35,7 +43,7 @@ pub fn export_keys(
         data.extend_from_slice(&id);
         data.extend_from_slice(&*key);
     }
-    seal(data, Purpose::RecoveryKeys, &manifest.snapshot).map_err(|_| StreamError::Recovery)
+    Ok(data)
 }
 
 /// Authenticated recovered keys stay in zeroizing memory; no Debug/Clone.
@@ -115,12 +123,279 @@ impl RecoveredKeys {
     }
 }
 
+/// Parse a canonical non-secret snapshot identifier, not a recovery key.
+pub fn snapshot_id(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64 {
+        return None;
+    }
+    let nibble = |b| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    };
+    let mut id = [0; 32];
+    for (byte, pair) in id.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    (id != [0; 32]).then_some(id)
+}
+
+fn read_package(path: &std::path::Path) -> Result<Vec<u8>, StreamError> {
+    use std::io::Read;
+    if !path.is_absolute() {
+        return Err(StreamError::Invalid);
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|_| StreamError::Io)?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 1024 {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| StreamError::Io)?
+        .take(1025)
+        .read_to_end(&mut bytes)
+        .map_err(|_| StreamError::Io)?;
+    if bytes.is_empty() || bytes.len() > 1024 {
+        return Err(StreamError::Invalid);
+    }
+    Ok(bytes)
+}
+
+/// Offline fresh-machine rehearsal using a portable encrypted key package.
+/// Exactly 32 raw key bytes are read into zeroizing storage; never printed.
+/// No original credential store, live destination, or key persistence.
+pub fn portable_rehearsal_report(
+    snapshot: [u8; 32],
+    capture: &std::path::Path,
+    scratch: &std::path::Path,
+    git: &std::path::Path,
+    package: &std::path::Path,
+    mut key_reader: impl std::io::Read,
+) -> Result<serde_json::Value, StreamError> {
+    if !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
+        return Err(StreamError::Invalid);
+    }
+    crate::private_root::require_backup_root(scratch)?;
+    let package = read_package(package)?;
+    let mut key = Zeroizing::new([0u8; 32]);
+    key_reader
+        .read_exact(&mut *key)
+        .map_err(|_| StreamError::Recovery)?;
+    let mut extra = Zeroizing::new([0u8; 1]);
+    if key_reader.read(&mut *extra).map_err(|_| StreamError::Io)? != 0 {
+        return Err(StreamError::Invalid);
+    }
+    let recovered = RecoveredKeys::bootstrap(&snapshot, &package, &key)?;
+    let manifest = crate::backup_transaction::rehearse_selected_with_git(
+        snapshot,
+        capture,
+        scratch,
+        git,
+        |id| recovered.load(id),
+    )?;
+    recovered.validate_manifest(&manifest)?;
+    let missing = manifest
+        .missing(&snapshot)
+        .map_err(|_| StreamError::Invalid)?;
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "manifest_authenticated":true,
+        "declared_artifacts_rehearsed":true,
+        "key_package_reconciled":true,
+        "selected_release_asset_set_verified":manifest.semantic_components.contains(&crate::backup_manifest::Component::ReleaseAssets),
+        "selected_forge_metadata_structure_verified":manifest.semantic_components.contains(&crate::backup_manifest::Component::ForgeMetadata),
+        "provider_provenance_verified":false,
+        "manifest":manifest,
+        "missing_components":missing,
+        "complete_backup":false,
+        "original_forge_identity_restorable":false,
+        "live_restore_performed":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
+fn read_wrapping_key(mut reader: impl std::io::Read) -> Result<Zeroizing<[u8; 32]>, StreamError> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    reader
+        .read_exact(&mut *key)
+        .map_err(|_| StreamError::Recovery)?;
+    let mut extra = Zeroizing::new([0u8; 1]);
+    if reader.read(&mut *extra).map_err(|_| StreamError::Io)? != 0 || *key == [0; 32] {
+        return Err(StreamError::Invalid);
+    }
+    Ok(key)
+}
+
+/// Verify the selected capture before and after wrapping its keys. The output
+/// is ciphertext only; the independently provisioned key is never persisted.
+pub fn export_portable_report(
+    snapshot: [u8; 32],
+    paths: (
+        &std::path::Path,
+        &std::path::Path,
+        &std::path::Path,
+        &std::path::Path,
+    ),
+    key_reader: impl std::io::Read,
+    mut load: impl FnMut(&[u8; 32]) -> Result<Zeroizing<[u8; 32]>, StreamError>,
+) -> Result<serde_json::Value, StreamError> {
+    use std::io::Write;
+    let (capture, scratch, git, package) = paths;
+    if snapshot == [0; 32]
+        || [capture, scratch, git, package]
+            .iter()
+            .any(|path| !path.is_absolute())
+    {
+        return Err(StreamError::Invalid);
+    }
+    let parent = package.parent().ok_or(StreamError::Invalid)?;
+    let name = package.file_name().ok_or(StreamError::Invalid)?;
+    let meta = std::fs::symlink_metadata(parent).map_err(|_| StreamError::Io)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    crate::private_root::require_backup_root(parent)?;
+    crate::private_root::require_backup_root(scratch)?;
+    let parent = std::fs::canonicalize(parent).map_err(|_| StreamError::Io)?;
+    let capture_dir = std::fs::canonicalize(capture).map_err(|_| StreamError::Io)?;
+    let scratch_dir = std::fs::canonicalize(scratch).map_err(|_| StreamError::Io)?;
+    if parent.starts_with(&capture_dir) || parent.starts_with(&scratch_dir) {
+        return Err(StreamError::Invalid);
+    }
+    let destination = parent.join(name);
+    match std::fs::symlink_metadata(&destination) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(StreamError::Exists),
+    }
+    let key = read_wrapping_key(key_reader)?;
+    let manifest = crate::backup_transaction::rehearse_selected_with_git(
+        snapshot, capture, scratch, git, &mut load,
+    )?;
+    let records = key_records(&manifest, &mut load)?;
+    let bytes =
+        crate::backup_crypto::seal_with_key(records, Purpose::RecoveryKeys, &snapshot, &key)
+            .map_err(|_| StreamError::Recovery)?;
+    let recovered = RecoveredKeys::open_package(&manifest, &bytes, &key)?;
+    let restored = crate::backup_transaction::rehearse_selected_with_git(
+        snapshot,
+        capture,
+        scratch,
+        git,
+        |id| recovered.load(id),
+    )?;
+    if restored != manifest {
+        return Err(StreamError::Authentication);
+    }
+    let missing = manifest
+        .missing(&snapshot)
+        .map_err(|_| StreamError::Invalid)?;
+    let mut staged = tempfile::NamedTempFile::new_in(&parent).map_err(|_| StreamError::Io)?;
+    staged.write_all(&bytes).map_err(|_| StreamError::Io)?;
+    staged.as_file().sync_all().map_err(|_| StreamError::Io)?;
+    staged.persist_noclobber(&destination).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            StreamError::Exists
+        } else {
+            StreamError::Io
+        }
+    })?;
+    crate::backup_stream::sync_directory(&parent)?;
+    Ok(serde_json::json!({
+        "schema_version":1,
+        "completeness":"partial",
+        "package_created":true,
+        "selected_release_asset_set_verified":manifest.semantic_components.contains(&crate::backup_manifest::Component::ReleaseAssets),
+        "selected_forge_metadata_structure_verified":manifest.semantic_components.contains(&crate::backup_manifest::Component::ForgeMetadata),
+        "provider_provenance_verified":false,
+        "key_package_reconciled":true,
+        "declared_artifacts_rehearsed":true,
+        "missing_components":missing,
+        "complete_backup":false,
+        "independent_key_custody_verified":false,
+        "live_restore_performed":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backup_manifest::Component;
     use crate::backup_transaction::{capture_selected, rehearse_selected};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn portable_export_no_clobber_and_independent_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("fixture");
+        let capture = root.path().join("capture");
+        let scratch = root.path().join("scratch");
+        let package = root.path().join("keys.sealed");
+        let git = root.path().join("unused-git");
+        std::fs::create_dir(&scratch).unwrap();
+        std::fs::write(&source, b"fixture").unwrap();
+        let snapshot = [9; 32];
+        let mut keys = BTreeMap::new();
+        capture_selected(
+            snapshot,
+            &capture,
+            &[(Component::ReleaseAssets, source.as_path())],
+            |id, key| {
+                keys.insert(*id, Zeroizing::new(*key));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let load = |id: &[u8; 32]| {
+            keys.get(id)
+                .map(|key| Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        };
+        let paths = (
+            capture.as_path(),
+            scratch.as_path(),
+            git.as_path(),
+            package.as_path(),
+        );
+        let wrapping = [7u8; 32];
+        assert!(export_portable_report(snapshot, paths, &[0u8; 32][..], load).is_err());
+        assert!(export_portable_report(snapshot, paths, &wrapping[..31], load).is_err());
+        assert!(!package.exists());
+        let report = export_portable_report(snapshot, paths, &wrapping[..], load).unwrap();
+        assert_eq!(report["package_created"], true);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(report["missing_components"].as_array().unwrap().len(), 7);
+        let before = std::fs::read(&package).unwrap();
+        assert_eq!(
+            export_portable_report(snapshot, paths, &wrapping[..], load),
+            Err(StreamError::Exists)
+        );
+        assert_eq!(std::fs::read(&package).unwrap(), before);
+        drop(keys);
+        std::fs::remove_file(source).unwrap();
+        let report =
+            portable_rehearsal_report(snapshot, &capture, &scratch, &git, &package, &wrapping[..])
+                .unwrap();
+        assert_eq!(report["key_package_reconciled"], true);
+        assert_eq!(report["complete_backup"], false);
+    }
 
     #[test]
     fn recover_backup_without_original_key_store() {
@@ -161,5 +436,56 @@ mod tests {
         let mut damaged = package.ciphertext.clone();
         damaged[60] ^= 1;
         assert!(RecoveredKeys::open_package(&manifest, &damaged, &package.recovery_key).is_err());
+    }
+
+    #[test]
+    fn portable_rehearsal_reports_missing_and_refuses_bad_keys() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("fixture");
+        let capture = root.path().join("capture");
+        let package_path = root.path().join("keys.sealed");
+        let scratch = root.path().join("scratch");
+        std::fs::create_dir(&scratch).unwrap();
+        std::fs::write(&source, b"fixture").unwrap();
+        let snapshot = [9; 32];
+        assert_eq!(snapshot_id(&"09".repeat(32)), Some(snapshot));
+        assert_eq!(snapshot_id(&"00".repeat(32)), None);
+        assert_eq!(snapshot_id(&"AF".repeat(32)), None);
+        let mut keys = BTreeMap::new();
+        let manifest = capture_selected(
+            snapshot,
+            &capture,
+            &[(Component::ReleaseAssets, source.as_path())],
+            |id, key| {
+                keys.insert(*id, Zeroizing::new(*key));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let package = export_keys(&manifest, |id| {
+            keys.get(id)
+                .map(|key| Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        })
+        .unwrap();
+        std::fs::write(&package_path, &package.ciphertext).unwrap();
+        std::fs::remove_file(source).unwrap();
+        drop(keys);
+        // No Git component is declared, so this path is never executed.
+        let git = root.path().join("unused-git");
+        let run = |key: &[u8]| {
+            portable_rehearsal_report(snapshot, &capture, &scratch, &git, &package_path, key)
+        };
+        assert!(run(&[0; 32]).is_err());
+        assert!(run(&[0; 31]).is_err());
+        let mut extra = package.recovery_key.to_vec();
+        extra.push(0);
+        assert!(run(&extra).is_err());
+        let report = run(&*package.recovery_key).unwrap();
+        assert_eq!(report["key_package_reconciled"], true);
+        assert_eq!(report["missing_components"].as_array().unwrap().len(), 7);
+        assert_eq!(report["complete_backup"], false);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
     }
 }

@@ -1,0 +1,89 @@
+# Original RT-C / RT-U regression evidence matrix
+
+All 54 cases are reconciled against the source research, not invented new requirements. Exact evidence revision `a3cfd8345c53e30b640cb6f2c454901202ccc51d`; [candidate 48940863633/job/150525232611](https://github.com/smresponsibilities/repotidy/actions/runs/48940863633/job/150525232611), 284 ordinary tests. Every named executable below was observed as `test … ok` in that job. PASS refers ONLY to the indicated synthetic/offline case, not a compound acceptance gate. NOT RUN may have related tests, but no direct equivalent. Source: [competitor deep dive](COMPETITOR_DEEP_DIVE.md), [usage evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md).
+
+| ID | Original case | Actual executable evidence | Case status | Limitation |
+|---|---|---|---|---|
+| RT-C01 | Other author's PR | `github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage`; `github::tests::wider_network_detects_other_author_pull_into_sibling_fork` | PASS | Mock positive protection; real provider coverage not proved. |
+| RT-C02 | Renamed head repository | `github::tests::renamed_identity_and_cancellation_have_bounded_http_traces`; `snapshots::tests::historical_inventory_and_rename_json_golden` | PARTIAL | Inventory rename covered, renamed PR head integrated fixture remains. |
+| RT-C03 | Missing head | `github::tests::authored_external_pr_survives_deleted_head_repository`; `attention::tests::incomplete_stack_conflict_and_deleted_head` | PASS | Mock deleted head retained. |
+| RT-C04 | Late page / partial response | `github::tests::deep_pagination_follows_verified_numeric_alias_and_keeps_page_one_on_failure`; `github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors` | PASS | Partial scope stays explicit. |
+| RT-C05 | Null/repeated cursor | `missing_and_repeated_cursors_fail_closed`; `github::tests::duplicate_next_link_and_repeated_page_preserve_evidence` | PASS | Inventory and HTTP fixtures; nested provider cursor matrix incomplete. |
+| RT-C06 | >10 associated PRs | `github::tests::detail_budget_and_duplicate_search_hits_do_not_claim_completeness`; `github::tests::deep_pagination_retains_later_refs_and_detects_duplicate_rows` | PARTIAL | Not equivalent to actual >10 associated PRs on one branch. |
+| RT-C07 | Unique post-merge work | `squash_ancestry_tree_and_later_commit`; `backup::tests::changed_unique_tag_and_failed_restore_are_blocked` | PARTIAL | Real Git plus retention safety; full orchestration open. |
+| RT-C08 | Same-day capture collision | `backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure`; `backup_transaction::tests::acquisition_claim_serializes_contenders_and_never_authorizes_retry` | PASS | No-clobber and concurrent claim; same-day naming not authority. |
+| RT-C09 | LFS and release assets | `lfs_capture::tests::exact_lfs_object_set_refuses_missing_extra_and_size_mismatch`; `semantic_backup::tests::release_set_refuses_missing_tampered_and_unlisted_assets`; `encrypted_bound_lfs_rehearses_without_source_and_refuses_missing_objects` | PARTIAL | Selected bytes; full provider coverage not proved. |
+| RT-C10 | Original forge identity loss | `semantic_backup::tests::forge_snapshot_refuses_missing_omissions_and_duplicate_identity`; `github::tests::acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output` | PARTIAL | Explicit omissions, not original identity restoration. |
+| RT-C11 | Scan cap | `github::tests::targeted_deep_scan_measures_actual_http_requests_at_three_scales`; `github::tests::shared_request_budget_counts_auth_and_actual_network_attempts` | PASS | Synthetic HTTP bounds. |
+| RT-C12 | Old vs current head | `attention::tests::stale_and_old_head_never_assign_wrong_actor`; `github::tests::evidence_rejects_changed_head_and_truncated_checks` | PASS | Exact-head mock evidence. |
+| RT-C13 | Command-level auth scope | `github::tests::credential_slot_binding_refuses_wrong_account_and_sets_explicit_selection`; `github::tests::policy_get_only_preserves_app_binding_and_permission_failure` | PARTIAL | Effective capability on real account not tested. |
+| RT-C14 | Dormant but recurring obligation | `retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan`; `ledger::tests::integrated_two_product_repeat_release_and_attention_fixture` | PARTIAL | Synthetic obligation; popularity metric not used as authority. |
+| RT-C15 | Stale cache/database | `github::tests::persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows`; `snapshots::tests::history_survives_reopen_without_scope_leakage` | PASS | No live authority from saved data. |
+| RT-C16 | Dry-run HTTP trace | `github::tests::exact_get_trace_and_101_rows`; `retention::tests::manual_preview_never_issues_plan_even_for_all_passes`; `mcp::tests::fixed_tools_reject_mutation_and_scope_override` | PARTIAL | Read-only fixture; no actual destructive remote dry run. |
+| RT-C17 | Revoked permission | `github::tests::policy_get_only_preserves_app_binding_and_permission_failure`; `mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry` | PARTIAL | No live mutation race tested. |
+| RT-C18 | Native packaging | `version_and_help` | PARTIAL | Linux candidate and earlier native jobs; exact four-platform matrix pending. |
+| RT-C19 | Privacy egress and redaction | `github::tests::transport_refuses_cross_origin_before_sending_credentials`; `invalid_command_does_not_echo_input`; `mcp::tests::knowledge_tool_pins_index_without_disclosing_recipe_bodies` | PARTIAL | Targeted mock traces and redaction; no independent security review. |
+| RT-C20 | Legacy credential remnants | `github::tests::credential_source_failure_never_falls_back_or_connects`; `credentials::tests::bounded_input_and_newline_handling` | PARTIAL | No legacy migration mechanism; legacy-secret discovery/erasure not claimed. |
+| RT-C21 | Host-scoped IDs | `identity_is_host_qualified_and_not_path_based`; `scope_switch_and_wrong_host_do_not_mix_observations` | PASS | Only GitHub live adapter; host separation modeled. |
+| RT-U01 | Preview by default | `retention::tests::manual_preview_never_issues_plan_even_for_all_passes` | PASS | No owner pilot. |
+| RT-U02 | Open PR protection | `github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage` | PASS | Mock provider. |
+| RT-U03 | Unsubmitted work | `squash_ancestry_tree_and_later_commit`; `backup::tests::changed_unique_tag_and_failed_restore_are_blocked` | PARTIAL | Local all-branch unpushed integration incomplete. |
+| RT-U04 | Private repository permission coverage | `github::tests::policy_get_only_preserves_app_binding_and_permission_failure`; `scope_switch_and_wrong_host_do_not_mix_observations` | PARTIAL | No live private account. |
+| RT-U05 | Token query vs header | `github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id`; `github::tests::transport_refuses_cross_origin_before_sending_credentials` | PASS | Mock transport. |
+| RT-U06 | Notification done state | `tui::tests::historical_attention_keeps_unknown_visible_during_search` | NOT RUN | Historical queue only; notification dismissal not implemented. |
+| RT-U07 | Commit count review context | `semantic_backup::tests::commit_metadata_must_match_exact_ordered_sha_inventory` | NOT RUN | Backup metadata, not reviewer-effort UI. |
+| RT-U08 | Persistent description expansion | `snapshots::tests::preferences_survive_rename_and_reject_scope_conflict` | NOT RUN | Preference persistence, not description expansion. |
+| RT-U09 | Author autocomplete cap | `github::tests::search_incomplete_cap_and_identity_mismatch_are_partial` | NOT RUN | No author autocomplete. |
+| RT-U10 | Configurable primary views | `pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage`; `tui::tests::terminal_buffer_navigation_search_and_unknowns` | PARTIAL | No user preference study. |
+| RT-U11 | Terminal suspend/resume | `tui::tests::focus_changes_never_refresh_or_promote_historical_evidence`; `tui::tests::resize_preserves_historical_selection_filter_and_focus` | PARTIAL | Actual OS suspend/resume not certified. |
+| RT-U12 | Hostile branch shell input | `unsafe_path_is_rejected_as_data`; `winget::tests::path_mapping_and_injection_refusal` | PARTIAL | No custom shell bindings; exact hostile branch/title fixture remains. |
+| RT-U13 | Unsupported architectures | `version_and_help` | PARTIAL | Explicit native matrix, i686 unsupported. |
+| RT-U14 | Stacked PR dependency | `pulls::stack_tests::observed_stack_reports_exact_edges_drift_ambiguity_and_cycles` | PASS | Synthetic edges. |
+| RT-U15 | Single-branch clone missing default | `real_partial_clone_and_promisor_config_refuse_complete_capture` | NOT RUN | Not equivalent to complete single-branch clone missing remote default. |
+| RT-U16 | Hidden prune failure | `backup_transaction::tests::recovery_faults_preserve_prior_snapshot_and_never_mark_failed_verified` | NOT RUN | No pruning operation exists. |
+| RT-U17 | Git failure nonzero | `tests::exit_codes_are_stable`; `portable_import_and_backup_cli_reject_missing_or_malformed_input` | PARTIAL | Actual child Git failure CLI exit matrix incomplete. |
+| RT-U18 | Squash merge detection | `squash_ancestry_tree_and_later_commit`; `patch_id_whitespace_is_not_tree_equivalence` | PASS | Real Git fixtures. |
+| RT-U19 | Separate push and fetch remotes | `github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id` | NOT RUN | No exact dummy push URL fixture yet. |
+| RT-U20 | Signed log parsing | `git_evidence::tests::opaque_paths_and_rename_source_are_preserved` | NOT RUN | No real signed-commit log fixture yet. |
+| RT-U21 | Outside-repo diagnostics | `discovery::tests::opt_in_marker_discovery_never_reads_git_file`; `discovery::tests::protected_and_budget_are_partial` | PARTIAL | Explicit marker discovery; exact CLI outside repo journey open. |
+| RT-U22 | Omitted archived field | `github::tests::malformed_data_and_scope_mismatch` | NOT RUN | GitHub only; GitLab not supported. |
+| RT-U23 | Auth succeeds but endpoint fails | `github::tests::status_mapping_preserves_first_page`; `github::tests::policy_get_only_preserves_app_binding_and_permission_failure` | PARTIAL | Mock effective endpoint failures. |
+| RT-U24 | Author presentation filters | `pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage`; `github::tests::wider_network_detects_other_author_pull_into_sibling_fork` | PASS | Display filter not retention authority. |
+| RT-U25 | Native desktop demand | None | BLOCKED | No consented pilot; GUI not promised. |
+| RT-U26 | Contributor follow-up demand | `attention::tests::review_threads_and_waiting`; `ledger::tests::integrated_two_product_repeat_release_and_attention_fixture` | PARTIAL | Synthetic feature evidence, not independent demand. |
+| RT-U27 | Preserve selection and focus | `tui::tests::resize_preserves_historical_selection_filter_and_focus`; `tui::tests::refresh_rejects_old_wrong_scope_and_partial_observations` | PARTIAL | Buffer tests; native matrix pending. |
+| RT-U28 | Contrast/theme | `tui::tests::terminal_buffer_navigation_search_and_unknowns` | NOT RUN | No measured contrast audit. |
+| RT-U29 | Rename leaves old package identity | `github::tests::package_target_preserves_overlapping_rename_and_pinned_base`; `github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search` | PARTIAL | Mock pinned identities; no real submission. |
+| RT-U30 | Major release approval | `obligations::tests::manual_report_and_repeat_release_never_authorize` | PASS | No publishing path. |
+| RT-U31 | Exact tag artifact provenance | `winget::tests::verified_preview_binding_rejects_release_and_asset_drift` | PARTIAL | Historical provenance exists, exact final signed release blocked. |
+| RT-U32 | SQLite migration compatibility | `ledger::tests::migration_preserves_committed_wal_and_old_schema_backup`; `ledger::tests::migration_interrupt_after_ddl_rolls_back_exact_legacy_schema`; `ledger::tests::future_and_foreign_schema_are_refused` | PASS | Actual SQLite migration fixtures. |
+| RT-U33 | Retention property checks | `retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale`; `retention::tests::digest_is_order_independent_and_changes_with_bound_observations` | PASS | 27 independent gates; no destructive authority. |
+
+Case-level totals: PASS 18; PARTIAL 25; NOT RUN 10; BLOCKED 1. The 58 compound criteria remain separately tracked. No live mutation, pilot or full release certification implied.
+
+### New fixture candidates
+
+RT-C07 / RT-U03 / RT-U15 / RT-U19: actual local Git bundle/ref experiment passed with distinct fetch/push URLs and omitted remote default ref/tag. Production Rust fixture `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` is authored and mandatory, not executed yet. It tests local capture, not remote identity resolution. The new unavailable protection path test is a proxy for an unavailable registered machine; no networked machine enumeration implemented. RT-U20 remains NOT RUN (local signing tool missing).
+
+RT-U20: actual SSH-signed Git commit preservation regression authored for native Linux candidate, with mandatory exact invocation; execution pending. No claim of cross-platform signed-log parsing or production signing.
+
+## Current case evidence overlay
+
+[289-test candidate at 43b03755](https://github.com/smresponsibilities/repotidy/actions/runs/48942493017/job/150530536935) passed the new production capture fixture `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` and unavailable local protection root regression. RT-C07 and RT-U03 gain direct actual unique-ref preservation evidence but remain partial pending full retention orchestration. RT-U15 and RT-U19 move NOT RUN -> PARTIAL: real single-branch clone with missing remote default/tag and separate fetch/push URLs preserved and no complete-backup claim, but exact remote identity/registered-machine acquisition remains incomplete. Current case totals: 18 PASS, 27 PARTIAL, 8 NOT RUN, 1 BLOCKED. RT-U20 remains NOT RUN until the native signed-commit fixture executes. Compound scorecard remains independent.
+
+## Signed case and certification overlay
+
+RT-U20 NOT RUN -> PARTIAL: actual SSH-signed Git commit capture, ref and commit bytes preservation and independent signature verification passed on native Linux in [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090), also exact invocation. No claim of signed-log integration across all platforms. Updated case totals: 18 PASS, 28 PARTIAL, 7 NOT RUN, 1 BLOCKED. All four native jobs in [run 48942941070](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070) passed; original RT-U13 package architecture case remains partial for unsupported systems, and RT-U25 external pilot remains blocked.
+
+
+## RT-U28 contrast candidate
+
+Session-local `h` cycles terminal default, explicit white-on-black, explicit black-on-white and back to terminal default; search editing still treats h as text. Selection remains marked by text and bold, not color alone. Independent Python 3.13 sRGB luminance calculation returned 21.00:1 for each explicit RGB pair (W3C minimum text contrast 4.5:1 used as a design benchmark, not a WCAG certification): https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum . Ratatui 0.30.2 buffer styling API: https://docs.rs/ratatui/0.30.2/ratatui/buffer/struct.Buffer.html . New mandatory actual-buffer test covers seven views, two explicit palettes, normal and undersized viewports, unchanged content and bold selection, default reset and search behavior. Rust execution pending; RT-U28 remains NOT RUN until direct executable evidence, then native rendering/theme behavior remains limited by terminal implementation. No persisted settings or human usability claim.
+
+
+## RT-U28 verified contrast buffer checkpoint
+
+[#333](https://github.com/smresponsibilities/repotidy/actions/runs/48965660368/job/150604745639) passed 294 ordinary Rust tests, including `tui::tests::contrast_palettes_preserve_content_selection_and_unknowns`; all four native jobs and aggregate certification passed (21/21). RT-U28 moves NOT RUN -> PARTIAL: explicit black/white contrast and real Ratatui buffer checks now executed; physical terminal pixels, persistent theme preference and human usability not measured. Current case totals 18 PASS, 29 PARTIAL, 6 NOT RUN, 1 BLOCKED. New compact-width warning and native theme-cycle journeys authored but not executed. Theme is identified by text in addition to colors, consistent with https://www.w3.org/TR/WCAG22/#use-of-color ; resize-driven full redraw based on https://docs.rs/ratatui/0.30.2/ratatui/struct.Terminal.html .
+
+
+[#335](https://github.com/smresponsibilities/repotidy/actions/runs/48970756008) executed the 560 compact warning assertions and native theme-cycle journeys on all four targets successfully. [#336 ARM native](https://github.com/smresponsibilities/repotidy/actions/runs/48971132708/job/150623261457) subsequently failed to redraw after rapid resize while cycling theme lite. Corrected potential pre-draw size race by tracking CompletedFrame.area; mandatory deterministic TestBackend reproduction authored, pending execution. RT-U28 remains PARTIAL; no human/physical screen or persistent preference certification.

@@ -2,12 +2,12 @@
 
 use crate::inventory::RepoId;
 use ring::digest::{digest, SHA256};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const POLICY_VERSION: u32 = 2;
 
-#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Gate {
     GenuineFork,
     StableIdentity,
@@ -68,7 +68,7 @@ pub const GATES: [Gate; 27] = [
     Gate::RestoreVerified,
 ];
 
-#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Protection {
     ControlRepo,
     Database,
@@ -81,7 +81,7 @@ pub enum Protection {
     RecurringObligation,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Verdict {
     Pass,
     Fail,
@@ -89,7 +89,8 @@ pub enum Verdict {
     NotApplicable,
 }
 
-#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Evidence {
     pub gate: Gate,
     pub target: RepoId,
@@ -104,7 +105,8 @@ pub struct Evidence {
     pub justification: Option<String>,
 }
 
-#[derive(Serialize, Clone, Debug, Eq, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Input {
     pub target: RepoId,
     pub scope: String,
@@ -114,7 +116,7 @@ pub struct Input {
     pub evidence: Vec<Evidence>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Classification {
     Protected,
     Retain,
@@ -122,7 +124,7 @@ pub enum Classification {
     PreliminaryCandidate,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Reason {
     Protected(Protection),
     Missing(Gate),
@@ -342,6 +344,62 @@ pub fn still_matches(prior: &Decision, current: &Input, now: u64) -> bool {
         && latest.plan_sha256 == prior.plan_sha256
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManualPreview {
+    schema_version: u32,
+    policy_version: u32,
+    input: Input,
+}
+
+/// Inspect supplied evidence against the current policy, never issue a plan.
+/// Caller-supplied passes are not independent observations.
+pub fn manual_preview(bytes: &[u8], now: u64) -> Option<serde_json::Value> {
+    if bytes.len() > 512 * 1024 || now == 0 {
+        return None;
+    }
+    let manual: ManualPreview = serde_json::from_slice(bytes).ok()?;
+    if manual.schema_version != 1
+        || manual.policy_version != POLICY_VERSION
+        || manual.input.evidence.len() > 108
+        || manual.input.target.host() != "github.com"
+    {
+        return None;
+    }
+    let decision = evaluate(&manual.input, now);
+    let gates: Vec<_> = GATES
+        .iter()
+        .map(|gate| {
+            let count = manual
+                .input
+                .evidence
+                .iter()
+                .filter(|e| e.gate == *gate)
+                .count();
+            serde_json::json!({
+                "gate":gate,
+                "supplied_observation_count":count,
+                "claimed_pass_accepted_by_policy":decision.evidence_ids.contains_key(gate)
+            })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "schema_version":1,
+        "policy_version":POLICY_VERSION,
+        "target":decision.target,
+        "as_of":now,
+        "completeness":"partial",
+        "provenance":"manual_unverified_input",
+        "hypothetical_classification":decision.classification,
+        "reasons":decision.reasons,
+        "gates":gates,
+        "independent_evidence_verified":false,
+        "retention_authorized":false,
+        "plan_issued":false,
+        "remote_mutation":false
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,5 +536,79 @@ mod tests {
         f.evidence[0].id = "new-observation".into();
         assert!(!still_matches(&prior, &f, 21));
         assert!(!still_matches(&prior, &fixture(), 100));
+    }
+
+    #[test]
+    fn manual_preview_never_issues_plan_even_for_all_passes() {
+        let mut input = fixture();
+        let report = |input: &Input, now| {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "schema_version":1,"policy_version":POLICY_VERSION,"input":input
+            }))
+            .unwrap();
+            manual_preview(&bytes, now).unwrap()
+        };
+        let result = report(&input, 20);
+        assert_eq!(result["gates"].as_array().unwrap().len(), 27);
+        assert_eq!(
+            result["hypothetical_classification"],
+            "PreliminaryCandidate"
+        );
+        assert_eq!(result["retention_authorized"], false);
+        assert_eq!(result["plan_issued"], false);
+        assert!(result.get("plan_sha256").is_none());
+        input.evidence.pop();
+        assert_eq!(
+            report(&input, 20)["hypothetical_classification"],
+            "Incomplete"
+        );
+        input.protections.insert(Protection::ControlRepo);
+        assert_eq!(
+            report(&input, 20)["hypothetical_classification"],
+            "Protected"
+        );
+        assert!(manual_preview(b"{}", 20).is_none());
+    }
+
+    #[test]
+    fn every_hard_protection_and_pull_or_obligation_change_invalidates_plan() {
+        let protections = [
+            Protection::ControlRepo,
+            Protection::Database,
+            Protection::Backup,
+            Protection::Infrastructure,
+            Protection::ExplicitRetention,
+            Protection::ActivePull,
+            Protection::UniqueWork,
+            Protection::Dependency,
+            Protection::RecurringObligation,
+        ];
+        let prior = evaluate(&fixture(), 20);
+        for protection in protections {
+            let mut input = fixture();
+            input.protections.insert(protection);
+            assert_eq!(
+                evaluate(&input, 21).classification,
+                Classification::Protected
+            );
+            assert!(!still_matches(&prior, &input, 21));
+        }
+        for gate in [Gate::AllHeadPulls, Gate::RecurringObligations] {
+            let mut input = fixture();
+            let row = input
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
+            row.id = "changed-observation".into();
+            assert!(!still_matches(&prior, &input, 21));
+            let row = input
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
+            row.verdict = Verdict::Unknown;
+            assert!(evaluate(&input, 21).plan_sha256.is_none());
+        }
     }
 }

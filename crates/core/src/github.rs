@@ -1,4 +1,4 @@
-//! Narrow GitHub.com inventory transport. No mutation methods, arbitrary URLs,
+//! Narrow GitHub.com inventory transport. Fixed GraphQL query, no mutation methods,
 //! redirects, implicit proxies, credential persistence, or server error bodies.
 
 use crate::credentials::{CredentialSlot, CredentialSource, SessionToken};
@@ -9,7 +9,7 @@ use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -74,12 +74,30 @@ pub struct Github {
     attempted: Cell<usize>,
     stopped: Cell<Option<Failure>>,
     rate_hint: Cell<Option<RateLimitHint>>,
+    conditional_reused: usize,
 }
 
 #[derive(Clone)]
 struct CachedPage {
     etag: HeaderValue,
     page: Page,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct CacheWire {
+    version: u32,
+    scope: Scope,
+    origin: String,
+    api: String,
+    pages: Vec<CachePageWire>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct CachePageWire {
+    number: u64,
+    etag: String,
+    repositories: Vec<Repository>,
+    continuation: Continuation,
 }
 
 impl Github {
@@ -168,6 +186,7 @@ impl Github {
             attempted: Cell::new(0),
             stopped: Cell::new(None),
             rate_hint: Cell::new(None),
+            conditional_reused: 0,
         };
         let (actor, _): (Actor, _) = result.get(result.endpoint("user")?)?;
         result.scope.actor = RepoId::new(HOST, actor.id).ok_or(Failure::Malformed)?;
@@ -196,6 +215,160 @@ impl Github {
         let mut output = serde_json::json!(self.request_progress());
         output["rate_limit_hint"] = serde_json::json!(self.rate_hint.get());
         output
+    }
+
+    /// Opt-in, credential-bound conditional cache. Every reused page still
+    /// requires a fresh provider 304. No local cache establishes completeness.
+    pub fn cached_inventory_report(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<serde_json::Value, Failure> {
+        use rusqlite::{params, OptionalExtension, TransactionBehavior};
+        if !path.is_absolute() {
+            return Err(Failure::InvalidPath);
+        }
+        let mut db = crate::db_guard::open(path, true, true).map_err(|_| Failure::Unavailable)?;
+        db.busy_timeout(Duration::from_secs(3))
+            .map_err(|_| Failure::Unavailable)?;
+        const SCHEMA: &str = "CREATE TABLE cache (host TEXT NOT NULL, actor TEXT NOT NULL, selection TEXT NOT NULL, payload BLOB NOT NULL, tag BLOB NOT NULL, PRIMARY KEY(host,actor,selection)); PRAGMA application_id=1381253955; PRAGMA user_version=1;";
+        const MAX: usize = 16 * 1024 * 1024;
+        let canonical = rusqlite::Connection::open_in_memory().map_err(|_| Failure::Unavailable)?;
+        canonical
+            .execute_batch(SCHEMA)
+            .map_err(|_| Failure::Unavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| Failure::Unavailable)?;
+        let version: i64 = tx
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|_| Failure::Malformed)?;
+        let app: i64 = tx
+            .query_row("PRAGMA application_id", [], |r| r.get(0))
+            .map_err(|_| Failure::Malformed)?;
+        if version == 0
+            && app == 0
+            && crate::db_guard::schema_objects(&tx)
+                .map_err(|_| Failure::Malformed)?
+                .is_empty()
+        {
+            tx.execute_batch(SCHEMA).map_err(|_| Failure::Unavailable)?;
+        }
+        let version: i64 = tx
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|_| Failure::Malformed)?;
+        let app: i64 = tx
+            .query_row("PRAGMA application_id", [], |r| r.get(0))
+            .map_err(|_| Failure::Malformed)?;
+        if version != 1
+            || app != 1381253955
+            || crate::db_guard::schema_objects(&tx).map_err(|_| Failure::Malformed)?
+                != crate::db_guard::schema_objects(&canonical).map_err(|_| Failure::Malformed)?
+        {
+            return Err(Failure::Malformed);
+        }
+        let scope = self.scope();
+        let actor = scope.actor.provider_id().to_string();
+        let selection = scope.selection.to_string();
+        let identity = params![scope.actor.host(), actor, selection];
+        let prior: Option<(Vec<u8>, Vec<u8>)> = tx.query_row(
+            "SELECT payload,tag FROM cache WHERE host=?1 AND actor=?2 AND selection=?3 AND length(payload)<=16777216 AND length(tag)=32",
+            identity, |r| Ok((r.get(0)?,r.get(1)?)),
+        ).optional().map_err(|_| Failure::Malformed)?;
+        tx.commit().map_err(|_| Failure::Unavailable)?;
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.authorization.as_bytes());
+        self.pages.clear();
+        self.conditional_reused = 0;
+        if let Some((payload, tag)) = prior {
+            if ring::hmac::verify(&key, &payload, &tag).is_ok() {
+                if let Ok(wire) = serde_json::from_slice::<CacheWire>(&payload) {
+                    if wire.scope == scope
+                        && wire.origin == self.base.as_str()
+                        && wire.api == API_VERSION
+                        && wire.version == 1
+                        && wire.pages.len() <= 128
+                    {
+                        let mut restored = BTreeMap::new();
+                        for row in wire.pages {
+                            let Ok(etag) = HeaderValue::from_str(&row.etag) else {
+                                restored.clear();
+                                break;
+                            };
+                            if !(1..=100).contains(&row.number)
+                                || !valid_etag(&etag)
+                                || row.repositories.len() > PAGE_SIZE
+                                || !row.repositories.iter().all(|r| {
+                                    r.id.host() == HOST && crate::inventory::valid_path(&r.path)
+                                })
+                                || row
+                                    .repositories
+                                    .iter()
+                                    .map(|r| &r.id)
+                                    .collect::<BTreeSet<_>>()
+                                    .len()
+                                    != row.repositories.len()
+                                || !matches!(
+                                    &row.continuation,
+                                    Continuation::End | Continuation::Next(_)
+                                )
+                                || matches!(&row.continuation, Continuation::Next(next) if next != &(row.number + 1).to_string())
+                                || restored.contains_key(&row.number)
+                            {
+                                restored.clear();
+                                break;
+                            }
+                            restored.insert(
+                                row.number,
+                                CachedPage {
+                                    etag,
+                                    page: Page {
+                                        repositories: row.repositories,
+                                        continuation: row.continuation,
+                                    },
+                                },
+                            );
+                        }
+                        self.pages = restored;
+                    }
+                }
+            }
+        }
+        let loaded = self.pages.len();
+        let inventory = crate::inventory::scan(self, scope.clone(), 100);
+        let mut report = inventory.json();
+        let mut recorded = false;
+        if inventory.complete() {
+            let wire = CacheWire {
+                version: 1,
+                scope: scope.clone(),
+                origin: self.base.as_str().to_owned(),
+                api: API_VERSION.to_owned(),
+                pages: self
+                    .pages
+                    .iter()
+                    .filter(|(number, _)| **number <= inventory.pages as u64)
+                    .map(|(number, page)| CachePageWire {
+                        number: *number,
+                        etag: page.etag.to_str().expect("validated tag").to_owned(),
+                        repositories: page.page.repositories.clone(),
+                        continuation: page.page.continuation.clone(),
+                    })
+                    .collect(),
+            };
+            let payload = serde_json::to_vec(&wire).map_err(|_| Failure::Malformed)?;
+            if payload.len() <= MAX {
+                let tag = ring::hmac::sign(&key, &payload);
+                db.execute("INSERT INTO cache VALUES (?1,?2,?3,?4,?5) ON CONFLICT(host,actor,selection) DO UPDATE SET payload=excluded.payload,tag=excluded.tag",
+                    params![scope.actor.host(),actor,selection,payload,tag.as_ref()]).map_err(|_| Failure::Unavailable)?;
+                recorded = true;
+            }
+        }
+        report["request_progress"] = self.request_progress_json();
+        report["conditional_cache"] = serde_json::json!({
+            "loaded_pages":loaded,"provider_304_pages":self.conditional_reused,"recorded":recorded,
+            "request_count_reduction_proven":false,"credential_bound":true,"encrypted_at_rest":false,
+            "atomic_snapshot":false,"retention_authorized":false
+        });
+        Ok(report)
     }
 
     pub fn scope(&self) -> Scope {
@@ -240,6 +413,25 @@ impl Github {
         url: Url,
         etag: Option<&HeaderValue>,
     ) -> Result<reqwest::blocking::Response, Failure> {
+        self.request_with_query(url, etag, None)
+    }
+
+    fn request_with_query(
+        &self,
+        url: Url,
+        etag: Option<&HeaderValue>,
+        query: Option<&serde_json::Value>,
+    ) -> Result<reqwest::blocking::Response, Failure> {
+        self.request_with_accept(url, etag, query, "application/vnd.github+json")
+    }
+
+    fn request_with_accept(
+        &self,
+        url: Url,
+        etag: Option<&HeaderValue>,
+        query: Option<&serde_json::Value>,
+        accept: &'static str,
+    ) -> Result<reqwest::blocking::Response, Failure> {
         self.validate_origin(&url)?;
         if let Some(reason) = self.request_progress().stopped {
             self.stopped.set(Some(reason));
@@ -251,12 +443,14 @@ impl Github {
             return Err(Failure::Deadline);
         }
         self.attempted.set(self.attempted.get() + 1);
-        let mut request = self
-            .client
-            .get(url)
+        let builder = match query {
+            Some(body) => self.client.post(url).json(body),
+            None => self.client.get(url),
+        };
+        let mut request = builder
             .timeout(remaining.min(Duration::from_secs(15)))
             .header(AUTHORIZATION, self.authorization.clone())
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", accept)
             .header("X-GitHub-Api-Version", API_VERSION)
             .header("User-Agent", "RepoTidy/0.1");
         if let Some(etag) = etag {
@@ -287,6 +481,316 @@ impl Github {
             }));
         }
         Ok(response)
+    }
+
+    /// Fixed release-asset endpoint; at most one allowlisted CDN redirect,
+    /// without any session credential, cookies, referer or implicit proxy.
+    pub(crate) fn download_release_asset(
+        &self,
+        path: &str,
+        asset_id: u64,
+        size: u64,
+        writer: &mut impl std::io::Write,
+    ) -> Result<(), Failure> {
+        if !crate::inventory::valid_path(path)
+            || asset_id == 0
+            || size > crate::backup_stream::MAX_ARTIFACT
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let url = self.endpoint(&format!("repos/{path}/releases/assets/{asset_id}"))?;
+        let mut response = self.request_with_accept(url, None, None, "application/octet-stream")?;
+        if response.status().as_u16() == 302 {
+            let locations = response.headers().get_all(reqwest::header::LOCATION);
+            let mut locations = locations.iter();
+            let location = locations
+                .next()
+                .and_then(|value| value.to_str().ok())
+                .ok_or(Failure::Malformed)?;
+            if locations.next().is_some() {
+                return Err(Failure::Malformed);
+            }
+            let target = release_redirect(location)?;
+            if let Some(reason) = self.request_progress().stopped {
+                return Err(reason);
+            }
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Failure::Deadline);
+            }
+            self.attempted.set(self.attempted.get() + 1);
+            response = self
+                .client
+                .get(target)
+                .timeout(remaining.min(Duration::from_secs(15)))
+                .header("Accept", "application/octet-stream")
+                .header("User-Agent", "RepoTidy/0.1")
+                .send()
+                .map_err(|_| Failure::Unavailable)?;
+        }
+        match response.status().as_u16() {
+            200 => {}
+            401 => return Err(Failure::Unauthorized),
+            403 => return Err(Failure::Forbidden),
+            404 => return Err(Failure::NotFound),
+            429 => return Err(Failure::RateLimited),
+            300..=399 => return Err(Failure::WrongHost),
+            _ => return Err(Failure::Unavailable),
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length != size)
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        copy_exact_asset(response, writer, size)?;
+        if Instant::now() >= self.deadline {
+            return Err(Failure::Deadline);
+        }
+        Ok(())
+    }
+
+    /// Only this compile-time read query can use GraphQL. No caller query text.
+    // The Git transport is separately scoped to GitHub HTTPS only. Read
+    // repository identity immediately before and after mirror acquisition.
+    pub(crate) fn git_identity(
+        &self,
+        repo: &RepoId,
+        path: &str,
+    ) -> Result<(String, bool), Failure> {
+        #[derive(Deserialize)]
+        struct Identity {
+            id: u64,
+            full_name: String,
+            has_wiki: bool,
+        }
+        if repo.host() != "github.com" || !crate::inventory::valid_path(path) {
+            return Err(Failure::InvalidPath);
+        }
+        let (identity, _): (Identity, _) = self.get(self.endpoint(&format!("repos/{path}"))?)?;
+        if identity.id != repo.provider_id() || !identity.full_name.eq_ignore_ascii_case(path) {
+            return Err(Failure::EvidenceChanged);
+        }
+        Ok((identity.full_name, identity.has_wiki))
+    }
+
+    pub(crate) fn git_authorization(&self) -> Result<zeroize::Zeroizing<String>, Failure> {
+        let token = self
+            .authorization
+            .to_str()
+            .map_err(|_| Failure::Unauthorized)?
+            .strip_prefix("Bearer ")
+            .ok_or(Failure::Unauthorized)?;
+        let bytes = zeroize::Zeroizing::new(format!("x-access-token:{token}"));
+        Ok(git_basic_header(bytes.as_bytes()))
+    }
+
+    pub(crate) fn review_thread_page(
+        &self,
+        path: &str,
+        number: u64,
+        cursor: Option<&str>,
+    ) -> Result<serde_json::Value, Failure> {
+        const QUERY: &str = "query ReviewThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){fullDatabaseId nameWithOwner pullRequest(number:$number){fullDatabaseId number headRefOid state isDraft reviewThreads(first:50,after:$cursor){totalCount nodes{id isResolved isOutdated} pageInfo{hasNextPage endCursor}}}}}";
+        if !crate::inventory::valid_path(path)
+            || number == 0
+            || number > i32::MAX as u64
+            || cursor.is_some_and(|c| c.is_empty() || c.len() > 2048)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let (owner, name) = path.split_once('/').ok_or(Failure::InvalidPath)?;
+        let body = serde_json::json!({
+            "query":QUERY,
+            "variables":{"owner":owner,"name":name,"number":number,"cursor":cursor}
+        });
+        let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
+        let (data, _) = self.decode(response)?;
+        Ok(data)
+    }
+
+    pub(crate) fn review_thread_comments_page(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+    ) -> Result<serde_json::Value, Failure> {
+        const QUERY: &str = "query ReviewThreadComments($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{id isResolved isOutdated repository{fullDatabaseId} pullRequest{fullDatabaseId number headRefOid state isDraft} comments(first:50,after:$cursor){totalCount nodes{fullDatabaseId pullRequest{fullDatabaseId}} pageInfo{hasNextPage endCursor}}}}}";
+        if id.is_empty()
+            || id.len() > 512
+            || id.chars().any(char::is_control)
+            || cursor.is_some_and(|c| c.is_empty() || c.len() > 2048)
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let body = serde_json::json!({
+            "query":QUERY,
+            "variables":{"id":id,"cursor":cursor}
+        });
+        let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
+        let (data, _) = self.decode(response)?;
+        Ok(data)
+    }
+
+    /// Explicit owner-only GraphQL traversal; organization scopes are separate
+    /// observations and never inserted into a personal snapshot.
+    pub fn graphql_inventory_report(
+        &self,
+        organization: Option<(&str, u64)>,
+        page_budget: usize,
+    ) -> serde_json::Value {
+        let scope = self.scope();
+        let mut pages = GraphqlInventory {
+            provider: self,
+            organization,
+            total: None,
+            observed: 0,
+        };
+        let result = crate::inventory::scan(&mut pages, scope, page_budget.min(100));
+        let mut report = result.json();
+        report["transport"] = serde_json::json!("graphql_static_query");
+        report["coverage"] = serde_json::json!(if organization.is_some() {
+            "explicit selected organization, credential-visible owned repositories only"
+        } else {
+            "credential-visible personal owned repositories only"
+        });
+        report["organization"] = organization.map_or(
+            serde_json::Value::Null,
+            |(login, id)| serde_json::json!({"login":login,"provider_id":id}),
+        );
+        report["provider_total"] = serde_json::json!(pages.total);
+        report["request_progress"] = self.request_progress_json();
+        report["atomic_snapshot"] = serde_json::json!(false);
+        report["all_authorized_scopes_accounted"] = serde_json::json!(false);
+        report["retention_authorized"] = serde_json::json!(false);
+        report
+    }
+
+    /// Independently paginate the credential-visible organization connection,
+    /// then each selected owner's repository connection using one request budget.
+    pub fn graphql_organizations_report(&self) -> serde_json::Value {
+        let mut organizations = Vec::new();
+        let mut ids = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut cursors = BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        let mut total = None;
+        let mut failure = Some(Failure::PageBudget);
+        for _ in 0..2 {
+            let page = self.organization_page(cursor.as_deref());
+            let (count, rows, next) = match page {
+                Ok(page) => page,
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            };
+            if total.is_some_and(|previous| previous != count) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            total = Some(count);
+            let mut valid = true;
+            for (id, login) in rows {
+                if !ids.insert(id) || !names.insert(login.to_ascii_lowercase()) {
+                    failure = Some(Failure::DuplicateIdentity);
+                    valid = false;
+                    break;
+                }
+                organizations.push((id, login));
+            }
+            if !valid {
+                break;
+            }
+            if organizations.len() > count || (next.is_none() && organizations.len() != count) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            match next {
+                None => {
+                    failure = None;
+                    break;
+                }
+                Some(next) if organizations.len() < count && cursors.insert(next.clone()) => {
+                    cursor = Some(next);
+                }
+                Some(_) => {
+                    failure = Some(Failure::RepeatedCursor);
+                    break;
+                }
+            }
+        }
+        let mut results = Vec::new();
+        for (id, login) in &organizations {
+            results.push(self.graphql_inventory_report(Some((login, *id)), 10));
+        }
+        let complete = failure.is_none()
+            && results
+                .iter()
+                .all(|report| report["completeness"] == "complete");
+        serde_json::json!({
+            "schema_version":1,"scope":self.scope(),
+            "coverage":"bounded credential-visible organization memberships and owned repositories",
+            "completeness":if complete {"complete"} else {"partial"},
+            "organization_discovery_failure":failure,"provider_organization_total":total,
+            "observed_organizations":organizations.len(),"organizations":results,
+            "request_progress":self.request_progress_json(),"atomic_snapshot":false,
+            "all_authorized_scopes_accounted":false,"retention_authorized":false,"remote_mutation":false
+        })
+    }
+
+    fn organization_page(&self, cursor: Option<&str>) -> Result<OrganizationPage, Failure> {
+        let body =
+            serde_json::json!({"query":ORGANIZATION_MEMBERSHIPS,"variables":{"cursor":cursor}});
+        let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
+        let (data, _): (serde_json::Value, _) = self.decode(response)?;
+        if data
+            .get("errors")
+            .is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(Failure::SearchIncomplete);
+        }
+        let viewer = &data["data"]["viewer"];
+        if positive_id(&viewer["databaseId"]) != Some(self.scope.actor.provider_id())
+            || !viewer["login"]
+                .as_str()
+                .zip(self.actor_login.as_deref())
+                .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let connection = &viewer["organizations"];
+        let total = connection["totalCount"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n <= 100_000)
+            .ok_or(Failure::Malformed)?;
+        let nodes = connection["nodes"].as_array().ok_or(Failure::Malformed)?;
+        if nodes.len() > 10 {
+            return Err(Failure::Malformed);
+        }
+        let mut rows = Vec::new();
+        for node in nodes {
+            let id = positive_id(&node["databaseId"]).ok_or(Failure::Malformed)?;
+            let login = node["login"]
+                .as_str()
+                .filter(|login| crate::inventory::valid_path(&format!("{login}/repo")))
+                .ok_or(Failure::InvalidPath)?;
+            rows.push((id, login.to_owned()));
+        }
+        let next = match connection["pageInfo"]["hasNextPage"].as_bool() {
+            Some(false) => None,
+            Some(true) if !rows.is_empty() => Some(
+                connection["pageInfo"]["endCursor"]
+                    .as_str()
+                    .filter(|s| {
+                        !s.is_empty() && s.len() <= 2048 && !s.chars().any(char::is_control)
+                    })
+                    .ok_or(Failure::MissingCursor)?
+                    .to_owned(),
+            ),
+            _ => return Err(Failure::MissingCursor),
+        };
+        Ok((total, rows, next))
     }
 
     fn decode<T: DeserializeOwned>(
@@ -386,6 +890,30 @@ impl Github {
     }
 }
 
+// RFC 4648 standard base64. The only output is a zeroizing header buffer.
+fn git_basic_header(bytes: &[u8]) -> zeroize::Zeroizing<String> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = zeroize::Zeroizing::new(String::from("Authorization: Basic "));
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        result.push(ALPHABET[usize::from(a >> 2)] as char);
+        result.push(ALPHABET[usize::from(((a & 3) << 4) | (b >> 4))] as char);
+        result.push(if chunk.len() > 1 {
+            ALPHABET[usize::from(((b & 15) << 2) | (c >> 6))] as char
+        } else {
+            '='
+        });
+        result.push(if chunk.len() > 2 {
+            ALPHABET[usize::from(c & 63)] as char
+        } else {
+            '='
+        });
+    }
+    result
+}
+
 impl ReadPages for Github {
     fn page(&mut self, scope: &Scope, cursor: Option<&str>) -> Result<Page, Failure> {
         if scope != &self.scope {
@@ -412,7 +940,17 @@ impl ReadPages for Github {
                 self.pages.clear();
                 return Err(Failure::Malformed);
             }
-            return previous.map(|p| p.page).ok_or(Failure::CacheMiss);
+            let cached = previous.ok_or(Failure::CacheMiss)?;
+            if response
+                .headers()
+                .get(ETAG)
+                .is_some_and(|tag| tag != cached.etag)
+            {
+                self.pages.clear();
+                return Err(Failure::EvidenceChanged);
+            }
+            self.conditional_reused += 1;
+            return Ok(cached.page);
         }
         // Do not retain a stale cached page after any non-304 response.
         self.pages.remove(&page);
@@ -474,6 +1012,151 @@ impl ReadPages for Github {
     }
 }
 
+type OrganizationPage = (usize, Vec<(u64, String)>, Option<String>);
+const ORGANIZATION_MEMBERSHIPS: &str = "query Memberships($cursor:String){viewer{databaseId login organizations(first:10,after:$cursor){totalCount nodes{databaseId login} pageInfo{hasNextPage endCursor}}}}";
+const PERSONAL_INVENTORY: &str = "query OwnedInventory($cursor:String){viewer{databaseId login repositories(first:100,after:$cursor,ownerAffiliations:[OWNER],affiliations:[OWNER],orderBy:{field:NAME,direction:ASC}){totalCount nodes{fullDatabaseId nameWithOwner isFork isArchived} pageInfo{hasNextPage endCursor}}}}";
+const ORGANIZATION_INVENTORY: &str = "query OrganizationInventory($login:String!,$cursor:String){viewer{databaseId login} organization(login:$login){databaseId login repositories(first:100,after:$cursor,ownerAffiliations:[OWNER],affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],orderBy:{field:NAME,direction:ASC}){totalCount nodes{fullDatabaseId nameWithOwner isFork isArchived} pageInfo{hasNextPage endCursor}}}}";
+
+struct GraphqlInventory<'a> {
+    provider: &'a Github,
+    organization: Option<(&'a str, u64)>,
+    total: Option<usize>,
+    observed: usize,
+}
+
+pub(crate) fn positive_id(value: &serde_json::Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| {
+            let text = value.as_str()?;
+            let id = text.parse::<u64>().ok()?;
+            (id.to_string() == text).then_some(id)
+        })
+        .filter(|id| *id > 0)
+}
+
+impl ReadPages for GraphqlInventory<'_> {
+    fn page(&mut self, scope: &Scope, cursor: Option<&str>) -> Result<Page, Failure> {
+        if scope != &self.provider.scope {
+            return Err(Failure::Forbidden);
+        }
+        if cursor.is_some_and(|value| {
+            value.is_empty() || value.len() > 2048 || value.chars().any(char::is_control)
+        }) {
+            return Err(Failure::MissingCursor);
+        }
+        let expected_login = self
+            .provider
+            .actor_login
+            .as_deref()
+            .ok_or(Failure::Malformed)?;
+        let body = match self.organization {
+            Some((login, id)) => {
+                if id == 0 || !crate::inventory::valid_path(&format!("{login}/repo")) {
+                    return Err(Failure::InvalidPath);
+                }
+                serde_json::json!({"query":ORGANIZATION_INVENTORY,
+                    "variables":{"login":login,"cursor":cursor}})
+            }
+            None => serde_json::json!({"query":PERSONAL_INVENTORY,"variables":{"cursor":cursor}}),
+        };
+        let response = self.provider.request_with_query(
+            self.provider.endpoint("graphql")?,
+            None,
+            Some(&body),
+        )?;
+        let (data, _): (serde_json::Value, _) = self.provider.decode(response)?;
+        if data
+            .get("errors")
+            .is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(Failure::SearchIncomplete);
+        }
+        let viewer = &data["data"]["viewer"];
+        if positive_id(&viewer["databaseId"]) != Some(scope.actor.provider_id())
+            || !viewer["login"]
+                .as_str()
+                .is_some_and(|login| login.eq_ignore_ascii_case(expected_login))
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let (owner, connection) = match self.organization {
+            Some((login, id)) => {
+                let org = &data["data"]["organization"];
+                if positive_id(&org["databaseId"]) != Some(id)
+                    || !org["login"]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(login))
+                {
+                    return Err(Failure::EvidenceChanged);
+                }
+                (login, &org["repositories"])
+            }
+            None => (expected_login, &viewer["repositories"]),
+        };
+        let total = connection["totalCount"]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value <= 100_000)
+            .ok_or(Failure::Malformed)?;
+        if self.total.is_some_and(|previous| previous != total) {
+            return Err(Failure::EvidenceChanged);
+        }
+        self.total = Some(total);
+        let rows = connection["nodes"].as_array().ok_or(Failure::Malformed)?;
+        if rows.len() > PAGE_SIZE {
+            return Err(Failure::Malformed);
+        }
+        let mut repositories = Vec::new();
+        for row in rows {
+            let path = row["nameWithOwner"].as_str().ok_or(Failure::Malformed)?;
+            if !crate::inventory::valid_path(path)
+                || !path
+                    .split_once('/')
+                    .is_some_and(|(login, _)| login.eq_ignore_ascii_case(owner))
+            {
+                return Err(Failure::EvidenceChanged);
+            }
+            let id = positive_id(&row["fullDatabaseId"])
+                .and_then(|id| RepoId::new(HOST, id))
+                .ok_or(Failure::Malformed)?;
+            repositories.push(Repository {
+                id,
+                path: path.to_owned(),
+                fork: row["isFork"].as_bool().ok_or(Failure::Malformed)?,
+                archived: row["isArchived"].as_bool().ok_or(Failure::Malformed)?,
+            });
+        }
+        let count = self
+            .observed
+            .checked_add(repositories.len())
+            .ok_or(Failure::Malformed)?;
+        let info = &connection["pageInfo"];
+        let has_next = info["hasNextPage"].as_bool().ok_or(Failure::Malformed)?;
+        let next = info["endCursor"].as_str().filter(|value| {
+            !value.is_empty() && value.len() <= 2048 && !value.chars().any(char::is_control)
+        });
+        let continuation = if count > total || (!has_next && count != total) {
+            Continuation::Invalid(Failure::EvidenceChanged)
+        } else if has_next {
+            if repositories.is_empty() || count >= total {
+                Continuation::Invalid(Failure::EvidenceChanged)
+            } else if let Some(next) = next {
+                Continuation::Next(next.to_owned())
+            } else {
+                Continuation::Invalid(Failure::MissingCursor)
+            }
+        } else {
+            Continuation::End
+        };
+        self.observed = count;
+        Ok(Page {
+            repositories,
+            continuation,
+        })
+    }
+}
+
 fn numeric_header(headers: &HeaderMap, name: &str) -> Option<u64> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
@@ -481,6 +1164,47 @@ fn numeric_header(headers: &HeaderMap, name: &str) -> Option<u64> {
         return None;
     }
     value.parse().ok()
+}
+
+// Probe for excess data separately: never write beyond the declared size.
+fn copy_exact_asset(
+    mut reader: impl Read,
+    writer: &mut impl std::io::Write,
+    size: u64,
+) -> Result<(), Failure> {
+    let copied =
+        std::io::copy(&mut reader.by_ref().take(size), writer).map_err(|_| Failure::Unavailable)?;
+    if copied != size {
+        return Err(Failure::EvidenceChanged);
+    }
+    let mut extra = [0u8; 1];
+    if reader.read(&mut extra).map_err(|_| Failure::Unavailable)? != 0 {
+        return Err(Failure::EvidenceChanged);
+    }
+    Ok(())
+}
+
+fn release_redirect(location: &str) -> Result<Url, Failure> {
+    if location.len() > 16384 {
+        return Err(Failure::Oversized);
+    }
+    let target = Url::parse(location).map_err(|_| Failure::WrongHost)?;
+    if target.scheme() != "https"
+        || !matches!(
+            target.host_str(),
+            Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+        )
+        || target.port_or_known_default() != Some(443)
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || target.fragment().is_some()
+        || !target
+            .path()
+            .starts_with("/github-production-release-asset")
+    {
+        return Err(Failure::WrongHost);
+    }
+    Ok(target)
 }
 
 fn valid_etag(value: &HeaderValue) -> bool {
@@ -546,6 +1270,55 @@ mod tests {
                     .contains("authorization: bearer fixture-only"));
                 // Record method/path only, never authorization headers.
                 let request_line = text.lines().next().unwrap().to_owned();
+                if request_line.starts_with("POST ") {
+                    assert_eq!(request_line, "POST /graphql HTTP/1.1");
+                    let length = text
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    assert!(length <= 8192);
+                    let mut body = vec![0; length];
+                    stream.read_exact(&mut body).unwrap();
+                    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let query = value["query"].as_str().unwrap();
+                    assert!(!query.contains("mutation"));
+                    match query {
+                        PERSONAL_INVENTORY | ORGANIZATION_MEMBERSHIPS => {
+                            assert!(value["variables"].as_object().unwrap().len() == 1);
+                            assert!(value["variables"].get("cursor").is_some());
+                        }
+                        ORGANIZATION_INVENTORY => {
+                            assert!(matches!(
+                                value["variables"]["login"].as_str(),
+                                Some("fixture-org" | "fixture-other")
+                            ));
+                            assert!(value["variables"].get("cursor").is_some());
+                        }
+                        _ => {
+                            if query.starts_with("query ReviewThreadComments(") {
+                                assert!(matches!(
+                                    value["variables"]["id"].as_str(),
+                                    Some("thread-1" | "thread-2")
+                                ));
+                            } else {
+                                assert!(query.starts_with("query ReviewThreads("));
+                                let vars = &value["variables"];
+                                assert!(
+                                    (vars["owner"] == "upstream"
+                                        && vars["name"] == "project"
+                                        && vars["number"] == 7)
+                                        || (vars["owner"] == "fixture"
+                                            && vars["name"] == "repo"
+                                            && vars["number"] == 1)
+                                );
+                            }
+                        }
+                    }
+                }
                 if headers.contains("X-Fixture-Expect-Conditional: yes") {
                     assert!(text
                         .to_ascii_lowercase()
@@ -561,6 +1334,122 @@ mod tests {
             traces
         });
         Mock { base, handle }
+    }
+
+    fn graphql_fixture(
+        owner: &str,
+        from: u64,
+        count: u64,
+        total: u64,
+        next: bool,
+    ) -> serde_json::Value {
+        let nodes: Vec<_> = (from..from + count)
+            .map(|id| {
+                serde_json::json!({
+                    "fullDatabaseId":id.to_string(),"nameWithOwner":format!("{owner}/repo-{id}"),
+                    "isFork":false,"isArchived":false
+                })
+            })
+            .collect();
+        serde_json::json!({"totalCount":total,"nodes":nodes,
+            "pageInfo":{"hasNextPage":next,"endCursor":if next {Some("opaque-page-2")}else{None}}})
+    }
+
+    #[test]
+    fn static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors() {
+        let actor = || {
+            (
+                200,
+                String::new(),
+                r#"{"id":42,"login":"fixture"}"#.to_owned(),
+            )
+        };
+        let viewer = |repos: serde_json::Value| {
+            serde_json::json!({"data":{"viewer":{
+            "databaseId":42,"login":"fixture","repositories":repos}}})
+        };
+        let response = |value: serde_json::Value| (200, String::new(), value.to_string());
+        let m = mock(vec![
+            actor(),
+            response(viewer(graphql_fixture("fixture", 1, 100, 101, true))),
+            response(viewer(graphql_fixture("fixture", 101, 1, 101, false))),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(None, 10);
+        assert_eq!(report["completeness"], "complete");
+        assert_eq!(report["repositories"].as_array().unwrap().len(), 101);
+        assert_eq!(report["all_authorized_scopes_accounted"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+
+        let m = mock(vec![
+            actor(),
+            response(viewer(graphql_fixture("fixture", 1, 100, 101, true))),
+            response(serde_json::json!({"data":null,"errors":[{"message":"fixture"}]})),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(None, 10);
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(report["repositories"].as_array().unwrap().len(), 100);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+
+        let m = mock(vec![
+            actor(),
+            response(serde_json::json!({"data":{
+                "viewer":{"databaseId":42,"login":"fixture"},
+                "organization":{"databaseId":7,"login":"fixture-org",
+                    "repositories":graphql_fixture("fixture-org",1,1,1,false)}
+            }})),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = provider.graphql_inventory_report(Some(("fixture-org", 7)), 10);
+        assert_eq!(report["completeness"], "complete");
+        assert_eq!(report["organization"]["provider_id"], 7);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn organization_memberships_and_nested_repository_pages_preserve_partial_scope() {
+        let membership = |id, login, next: bool| {
+            serde_json::json!({"data":{"viewer":{
+            "databaseId":42,"login":"fixture","organizations":{
+                "totalCount":2,"nodes":[{"databaseId":id,"login":login}],
+                "pageInfo":{"hasNextPage":next,"endCursor":if next {Some("org-next")}else{None}}
+            }}}})
+        };
+        let org = |repos| {
+            serde_json::json!({"data":{
+                "viewer":{"databaseId":42,"login":"fixture"},
+                "organization":{"databaseId":7,"login":"fixture-org","repositories":repos}
+            }})
+        };
+        let response = |v: serde_json::Value| (200, String::new(), v.to_string());
+        let m = mock(vec![
+            (200, String::new(), r#"{"id":42,"login":"fixture"}"#.into()),
+            response(membership(7, "fixture-org", true)),
+            response(membership(8, "fixture-other", false)),
+            response(org(graphql_fixture("fixture-org", 1, 100, 101, true))),
+            response(org(graphql_fixture("fixture-org", 101, 1, 101, false))),
+            response(serde_json::json!({"errors":[{"message":"permission"}]})),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = provider.graphql_organizations_report();
+        assert_eq!(report["observed_organizations"], 2);
+        assert_eq!(
+            report["organization_discovery_failure"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            report["organizations"][0]["repositories"]
+                .as_array()
+                .unwrap()
+                .len(),
+            101
+        );
+        assert_eq!(report["organizations"][1]["completeness"], "partial");
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(report["all_authorized_scopes_accounted"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 6);
     }
 
     #[test]
@@ -596,6 +1485,49 @@ mod tests {
             Some(Failure::CacheMiss)
         );
         assert_eq!(m.handle.join().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache.db");
+        let m = mock(vec![
+            actor(),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(1, 1)),
+            actor(),
+            (
+                304,
+                "X-Fixture-Expect-Conditional: yes\r\n".into(),
+                String::new(),
+            ),
+            actor(),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(2, 1)),
+        ]);
+        let mut cold = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let first = cold.cached_inventory_report(&path).unwrap();
+        assert_eq!(first["conditional_cache"]["loaded_pages"], 0);
+        assert_eq!(first["conditional_cache"]["recorded"], true);
+        assert_eq!(first["request_progress"]["attempted"], 2);
+        drop(cold);
+        let mut warm = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let second = warm.cached_inventory_report(&path).unwrap();
+        assert_eq!(second["conditional_cache"]["provider_304_pages"], 1);
+        assert_eq!(second["request_progress"]["attempted"], 2);
+        assert_eq!(first["repositories"], second["repositories"]);
+        assert_eq!(
+            second["conditional_cache"]["request_count_reduction_proven"],
+            false
+        );
+        drop(warm);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE cache SET tag=zeroblob(32)", []).unwrap();
+        drop(db);
+        let mut next = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let third = next.cached_inventory_report(&path).unwrap();
+        assert_eq!(third["conditional_cache"]["loaded_pages"], 0);
+        assert_eq!(third["request_progress"]["attempted"], 2);
+        assert_eq!(third["repositories"][0]["id"]["provider_id"], 2);
+        assert_eq!(m.handle.join().unwrap().len(), 6);
     }
 
     #[test]
@@ -971,6 +1903,57 @@ mod tests {
     }
 
     #[test]
+    fn targeted_deep_scan_measures_actual_http_requests_at_three_scales() {
+        use std::time::Instant;
+        for count in [10usize, 100, 900] {
+            let repo = deep_repo_fixture(7, "fixture/project", false);
+            let mut responses = vec![pr_actor(), repo.clone()];
+            let mut offset = 0;
+            loop {
+                let end = (offset + 100).min(count);
+                responses.push(deep_json(serde_json::json!((offset..end)
+                    .map(|i| serde_json::json!({
+                        "name":format!("fixture-{i:04}"),
+                        "commit":{"sha":"a".repeat(40)}
+                    }))
+                    .collect::<Vec<_>>())));
+                if end - offset < 100 {
+                    break;
+                }
+                offset = end;
+            }
+            responses.extend([
+                deep_empty(),
+                deep_empty(),
+                deep_empty(),
+                deep_empty(),
+                deep_workflows(),
+                deep_empty(),
+                repo,
+            ]);
+            let expected = responses.len();
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let started = Instant::now();
+            let result =
+                client.deep_observation(&RepoId::new("github.com", 7).unwrap(), "fixture/project");
+            let micros = started.elapsed().as_micros();
+            assert_eq!(result.branches.len(), count);
+            assert!(result.errors.is_empty());
+            assert!(result.identity_revalidated);
+            assert!(!result.absence_proven);
+            assert_eq!(result.requests + 1, expected);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), expected);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            println!(
+                "RT_DEEP_SCALE {{\"branches\":{count},\"requests\":{},\"elapsed_us\":{micros},\"absence_proven\":false}}",
+                result.requests
+            );
+        }
+    }
+
+    #[test]
     fn deep_observation_refuses_replaced_identity_before_fanout() {
         use crate::deep_scan::Family;
         let m = mock(vec![pr_actor(), deep_repo_fixture(8, "fixture/fork", true)]);
@@ -1138,6 +2121,43 @@ mod tests {
         assert!(result.warnings.contains("member_identity_unverified"));
         assert!(!result.absence_proven);
         assert_eq!(m.handle.join().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn git_header_is_scoped_and_identity_requires_exact_provider_id() {
+        for (input, expected) in [
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            (
+                "x-access-token:fixture-only",
+                "eC1hY2Nlc3MtdG9rZW46Zml4dHVyZS1vbmx5",
+            ),
+        ] {
+            assert_eq!(
+                git_basic_header(input.as_bytes()).as_str(),
+                format!("Authorization: Basic {expected}")
+            );
+        }
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":true
+        }));
+        let m = mock(vec![actor(), identity.clone(), identity]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        assert_eq!(
+            provider.git_identity(&repo, "fixture/repo"),
+            Ok(("fixture/repo".into(), true))
+        );
+        assert_eq!(
+            provider.git_identity(&RepoId::new("github.com", 43).unwrap(), "fixture/repo"),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(
+            provider.git_authorization().unwrap().as_str(),
+            git_basic_header(b"x-access-token:fixture-only").as_str()
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     #[test]
@@ -1424,6 +2444,45 @@ mod tests {
     }
 
     #[test]
+    fn renamed_identity_and_cancellation_have_bounded_http_traces() {
+        let renamed = rows(1, 1).replace("fixture/r1", "fixture/renamed");
+        let m = mock(vec![
+            actor(),
+            (200, String::new(), rows(1, 100)),
+            (200, String::new(), renamed),
+        ]);
+        let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = provider.scope();
+        let result = scan(&mut provider, scope, 10);
+        assert_eq!(result.failure, Some(Failure::DuplicateIdentity));
+        assert_eq!(result.repositories.len(), 100);
+        assert_eq!(
+            result.repositories[&RepoId::new("github.com", 1).unwrap()].path,
+            "fixture/r1"
+        );
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 3);
+        assert!(trace[1].contains("page=1"));
+        assert!(trace[2].contains("page=2"));
+
+        let m = mock(vec![actor(), (200, String::new(), rows(1, 100))]);
+        let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let scope = provider.scope();
+        let mut session = crate::inventory::ScanSession::new(&mut provider, scope);
+        assert_eq!(session.advance(1).repositories.len(), 100);
+        session.cancel();
+        assert!(!session.is_paused());
+        assert_eq!(session.advance(10).failure, Some(Failure::Cancelled));
+        let result = session.finish();
+        assert_eq!(result.repositories.len(), 100);
+        assert!(!result.complete());
+        assert_eq!(provider.request_progress().attempted, 2);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 2);
+        assert!(trace[1].contains("page=1"));
+    }
+
+    #[test]
     fn full_page_without_link_probes_terminal_page() {
         let m = mock(vec![
             actor(),
@@ -1459,9 +2518,14 @@ mod tests {
         let m = mock(vec![
             actor(),
             identity.clone(),
+            releases.clone(),
+            assets.clone(),
+            issues.clone(),
+            deep_empty(),
             releases,
             assets,
             issues,
+            deep_empty(),
             identity,
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
@@ -1473,9 +2537,546 @@ mod tests {
         assert!(!result.complete_backup);
         assert!(result.omitted.contains(&"release asset bytes"));
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace.len(), 6);
+        assert_eq!(trace.len(), 11);
         assert!(trace.iter().all(|line| line.starts_with("GET ")));
         assert!(trace[3].starts_with("GET /repos/fixture/repo/releases/7/assets?"));
+        assert_eq!(&trace[2..6], &trace[6..10]);
+    }
+
+    fn nested_forge_responses() -> Vec<(u16, String, String)> {
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","state":"open","pull_request":{}
+        }]));
+        let mut comments = deep_json(serde_json::json!([{
+            "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+            "body":"first"
+        }]));
+        comments.1 = "Link: <{origin}/repositories/42/issues/1/comments?per_page=100&page=2>; rel=\"next\"\r\n".into();
+        let later = deep_json(serde_json::json!([{
+            "id":82,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+            "body":"later"
+        }]));
+        let reviews = deep_json(serde_json::json!([{
+            "id":91,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
+            "body":"review","state":"COMMENTED"
+        }]));
+        let inline = deep_json(serde_json::json!([{
+            "id":92,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
+            "body":"inline","pull_request_review_id":91
+        },{
+            "id":93,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/1",
+            "body":"reply","pull_request_review_id":91
+        }]));
+        let detail = deep_json(serde_json::json!({
+            "id":101,"number":1,"state":"open","merged":false,"draft":false,
+            "base":{"repo":{"id":42},"sha":"b".repeat(40),"ref":"main"},
+            "head":{"sha":"a".repeat(40),"ref":"feature","repo":{"id":43}},
+            "commits":1,"changed_files":1
+        }));
+        let commit_rows = deep_json(serde_json::json!([{
+            "sha":"a".repeat(40),
+            "commit":{"message":"fixture commit","tree":{"sha":"d".repeat(40)},
+                "author":{"name":"fixture","email":"fixture@example.invalid","date":"2026-01-01T00:00:00Z"},
+                "committer":{"name":"fixture","email":"fixture@example.invalid","date":"2026-01-01T00:00:00Z"}},
+            "parents":[{"sha":"b".repeat(40)}]
+        }]));
+        let file_rows = deep_json(serde_json::json!([{
+            "sha":"c".repeat(40),"filename":"fixture.txt","status":"added",
+            "additions":1,"deletions":0,"changes":1,"patch":"@@ -0,0 +1 @@\n+fixture"
+        }]));
+        let thread = |next: bool, id: &str| {
+            deep_json(serde_json::json!({"data":{"repository":{
+                "fullDatabaseId":"42","nameWithOwner":"fixture/repo","pullRequest":{
+                    "fullDatabaseId":"101","number":1,"headRefOid":"a".repeat(40),
+                    "state":"OPEN","isDraft":false,"reviewThreads":{
+                        "totalCount":2,"nodes":[{"id":id,"isResolved":!next,"isOutdated":false}],
+                        "pageInfo":{"hasNextPage":next,"endCursor":"cursor-1"}
+                    }
+                }
+            }}}))
+        };
+        let membership = |id: &str, next: bool, total: u64, ids: &[u64]| {
+            let nodes: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({
+                        "fullDatabaseId":id.to_string(),"pullRequest":{"fullDatabaseId":"101"}
+                    })
+                })
+                .collect();
+            deep_json(serde_json::json!({"data":{"node":{
+                "id":id,"isResolved":id=="thread-2","isOutdated":false,
+                "repository":{"fullDatabaseId":"42"},
+                "pullRequest":{"fullDatabaseId":"101","number":1,"headRefOid":"a".repeat(40),
+                    "state":"OPEN","isDraft":false},
+                "comments":{"totalCount":total,"nodes":nodes,
+                    "pageInfo":{"hasNextPage":next,"endCursor":"comment-cursor"}}
+            }}}))
+        };
+        let pass = vec![
+            deep_empty(),
+            issue,
+            comments,
+            later,
+            reviews,
+            inline,
+            detail,
+            commit_rows,
+            file_rows,
+            thread(true, "thread-1"),
+            thread(false, "thread-2"),
+            membership("thread-1", true, 2, &[92]),
+            membership("thread-1", false, 2, &[93]),
+            membership("thread-2", false, 0, &[]),
+        ];
+        let mut responses = vec![actor(), identity.clone()];
+        responses.extend(pass.clone());
+        responses.extend(pass);
+        responses.push(identity);
+        responses
+    }
+
+    #[test]
+    fn nested_forge_request_budget_stops_at_each_acquisition_boundary() {
+        let all = nested_forge_responses();
+        assert_eq!(all.len(), 31);
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for limit in [5, 10, 12, 14, 16, 20, 30] {
+            let m = mock(all[..limit].to_vec());
+            let client = Github::connect_at_with_limits(
+                "fixture-only",
+                m.base,
+                RequestLimits {
+                    max_requests: limit,
+                    max_duration: Duration::from_secs(30),
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(Failure::RequestBudget)
+            ));
+            assert_eq!(client.request_progress().attempted, limit);
+            assert_eq!(
+                client.request_progress().stopped,
+                Some(Failure::RequestBudget)
+            );
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(Failure::RequestBudget)
+            ));
+            assert_eq!(client.request_progress().attempted, limit);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), limit);
+            assert!(trace
+                .iter()
+                .all(|line| { line.starts_with("GET ") || line == "POST /graphql HTTP/1.1" }));
+        }
+    }
+
+    #[test]
+    fn forge_discussions_paginate_and_bind_parent_without_following_links() {
+        let m = mock(nested_forge_responses());
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let result = client.forge_observation(&repo, "fixture/repo").unwrap();
+        assert_eq!(result.discussions[0].comments.len(), 2);
+        assert_eq!(result.discussions[0].reviews[0]["id"], 91);
+        assert_eq!(result.discussions[0].review_comments[0]["id"], 92);
+        let trace = m.handle.join().unwrap();
+        let threads = result.discussions[0].thread_snapshot.as_ref().unwrap();
+        assert_eq!(threads.threads.len(), 2);
+        assert!(!threads.threads[0].resolved);
+        assert!(threads.threads[1].resolved);
+        assert_eq!(
+            threads.threads[0].comment_ids.as_deref(),
+            Some(&[92, 93][..])
+        );
+        assert_eq!(threads.threads[1].comment_ids.as_deref(), Some(&[][..]));
+        let detail = threads.detail.as_ref().unwrap();
+        assert_eq!(detail.commits, vec!["a".repeat(40)]);
+        assert_eq!(detail.files[0].filename, "fixture.txt");
+        assert_eq!(
+            detail.files[0].patch.as_deref(),
+            Some("@@ -0,0 +1 @@\n+fixture")
+        );
+        assert_eq!(
+            detail.commit_metadata.as_ref().unwrap()[0].commit.message,
+            "fixture commit"
+        );
+        assert_eq!(trace.len(), 31);
+        assert_eq!(&trace[2..16], &trace[16..30]);
+        assert!(trace[5].contains("/repos/fixture/repo/issues/1/comments?per_page=100&page=2"));
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|line| line.starts_with("POST /graphql "))
+                .count(),
+            10
+        );
+    }
+
+    #[test]
+    fn changed_discussion_refuses_backup_before_staging_or_keys() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","state":"open"
+        }]));
+        let comment = |body: &str| {
+            deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+                "body":body
+            }]))
+        };
+        let m = mock(vec![
+            actor(),
+            identity,
+            deep_empty(),
+            issue.clone(),
+            comment("original"),
+            deep_empty(),
+            issue,
+            comment("edited"),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("capture");
+        assert_eq!(
+            crate::backup_transaction::capture_forge_report(
+                [43; 32],
+                (&dest, root.path(), root.path()),
+                (&provider, &repo, "fixture/repo"),
+                |_, _| panic!("changed discussion must not save keys"),
+                |_| panic!("changed discussion must not load keys"),
+            ),
+            Err(crate::backup_stream::StreamError::Recovery)
+        );
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 8);
+        assert_eq!(&trace[2..5], &trace[5..8]);
+    }
+
+    #[test]
+    fn forge_discussions_reject_hostile_links_and_wrong_parent() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for hostile in [false, true] {
+            let identity = deep_json(serde_json::json!({
+                "id":42,"full_name":"fixture/repo","has_wiki":false
+            }));
+            let issue = deep_json(serde_json::json!([{
+                "id":11,"number":1,"title":"Fixture","state":"open"
+            }]));
+            let mut comments = deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/9",
+                "body":"wrong parent"
+            }]));
+            if hostile {
+                comments.1 = "Link: <https://example.invalid/next>; rel=\"next\"\r\n".into();
+            }
+            let m = mock(vec![actor(), identity, deep_empty(), issue, comments]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let expected = if hostile {
+                Failure::WrongHost
+            } else {
+                Failure::Malformed
+            };
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(error) if error == expected
+            ));
+            assert_eq!(m.handle.join().unwrap().len(), 5);
+        }
+    }
+
+    #[test]
+    fn malformed_pull_discussion_parent_stops_before_nested_requests() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","state":"open","pull_request":{}
+        }]));
+        let wrong_issue = deep_json(serde_json::json!([{
+            "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/9",
+            "body":"wrong parent"
+        }]));
+        let wrong_review = deep_json(serde_json::json!([{
+            "id":82,"pull_request_url":"https://api.github.com/repos/fixture/repo/pulls/9",
+            "body":"wrong parent"
+        }]));
+        for family in 0..3 {
+            let mut responses = vec![actor(), identity.clone(), deep_empty(), issue.clone()];
+            if family == 0 {
+                responses.push(wrong_issue.clone());
+            } else {
+                responses.push(deep_empty());
+                if family == 2 {
+                    responses.push(deep_empty());
+                }
+                responses.push(wrong_review.clone());
+            }
+            let expected = responses.len();
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(Failure::Malformed)
+            ));
+            assert_eq!(client.request_progress().attempted, expected);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), expected);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
+    fn changed_forge_metadata_refuses_capture_before_key_persistence() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let release = deep_json(serde_json::json!([{
+            "id":7,"tag_name":"v1","name":"Fixture","body":"original",
+            "draft":false,"prerelease":false,"assets":[]
+        }]));
+        let asset = deep_json(serde_json::json!([{
+            "id":9,"name":"fixture.zip","size":12,"digest":null,"state":"uploaded"
+        }]));
+        let issue = deep_json(serde_json::json!([{
+            "id":11,"number":1,"title":"Fixture","body":"original","state":"open"
+        }]));
+        for changed in 0..3 {
+            let mut repeat = [release.clone(), asset.clone(), issue.clone()];
+            let mut value: serde_json::Value = serde_json::from_str(&repeat[changed].2).unwrap();
+            match changed {
+                0 => value[0]["body"] = "edited".into(),
+                1 => value[0]["size"] = 13.into(),
+                _ => value[0]["state"] = "closed".into(),
+            }
+            repeat[changed].2 = value.to_string();
+            let m = mock(vec![
+                actor(),
+                identity.clone(),
+                release.clone(),
+                asset.clone(),
+                issue.clone(),
+                deep_empty(),
+                repeat[0].clone(),
+                repeat[1].clone(),
+                repeat[2].clone(),
+                deep_empty(),
+            ]);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let dest = root.path().join("capture");
+            assert_eq!(
+                crate::backup_transaction::capture_forge_report(
+                    [37; 32],
+                    (&dest, root.path(), root.path()),
+                    (&provider, &repo, "fixture/repo"),
+                    |_, _| panic!("changed metadata must not persist keys"),
+                    |_| panic!("changed metadata must not load keys"),
+                ),
+                Err(crate::backup_stream::StreamError::Recovery)
+            );
+            assert!(!dest.exists());
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 10);
+            assert_eq!(&trace[2..6], &trace[6..10]);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
+    fn prior_capture_claim_refuses_both_provider_paths_before_network() {
+        use crate::backup_stream::StreamError;
+        let m = mock(vec![actor()]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("capture");
+        let snapshot = [32; 32];
+        let claim = root
+            .path()
+            .join(format!("repotidy-capture-{}", "20".repeat(32)));
+        std::fs::create_dir(&claim).unwrap();
+        let paths = (dest.as_path(), root.path(), root.path());
+        let save = |_: &[u8; 32], _: &[u8; 32]| panic!("must not persist keys");
+        let load = |_: &[u8; 32]| panic!("must not load keys");
+        assert_eq!(
+            crate::backup_transaction::capture_forge_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo"),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert_eq!(
+            crate::backup_transaction::capture_release_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo", 7),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(&claim).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        std::fs::remove_dir(&claim).unwrap();
+        let acquisition = root
+            .path()
+            .join(format!("repotidy-acquire-{}", "20".repeat(32)));
+        std::fs::create_dir(&acquisition).unwrap();
+        assert_eq!(
+            crate::backup_transaction::capture_forge_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo"),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert_eq!(
+            crate::backup_transaction::capture_release_report(
+                snapshot,
+                paths,
+                (&provider, &repo, "fixture/repo", 7),
+                save,
+                load,
+            ),
+            Err(StreamError::Exists)
+        );
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(&acquisition).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(m.handle.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn malformed_forge_provider_observation_never_stages_or_persists_keys() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for issue in [
+            serde_json::json!({"id":11,"number":1,"title":"fixture","state":"unknown"}),
+            serde_json::json!({"id":11,"number":1,"title":"fixture","state":"open","pull_request":true}),
+        ] {
+            let m = mock(vec![
+                actor(),
+                (
+                    200,
+                    String::new(),
+                    r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+                ),
+                (200, String::new(), "[]".into()),
+                (200, String::new(), serde_json::json!([issue]).to_string()),
+            ]);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let dest = root.path().join("capture");
+            let result = crate::backup_transaction::capture_forge_report(
+                [31; 32],
+                (&dest, root.path(), root.path()),
+                (&provider, &repo, "fixture/repo"),
+                |_, _| panic!("malformed observation must not persist keys"),
+                |_| panic!("malformed observation must not load keys"),
+            );
+            assert!(result.is_err());
+            assert!(!dest.exists());
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
+    fn acquired_forge_metadata_is_encrypted_and_rehearsed_without_plaintext_output() {
+        use crate::backup_stream::StreamError;
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":true}"#.into(),
+        );
+        let releases = (200, String::new(), "[]".into());
+        let issues = (
+            200,
+            String::new(),
+            r#"[{"id":11,"number":1,"title":"fixture-private-title","body":null,"state":"open"}]"#
+                .into(),
+        );
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            releases.clone(),
+            issues.clone(),
+            deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+                "body":"fixture-private-comment"
+            }])),
+            releases,
+            issues,
+            deep_json(serde_json::json!([{
+                "id":81,"issue_url":"https://api.github.com/repos/fixture/repo/issues/1",
+                "body":"fixture-private-comment"
+            }])),
+            identity,
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("capture");
+        let keys = std::cell::RefCell::new(BTreeMap::new());
+        let save = |id: &[u8; 32], key: &[u8; 32]| {
+            keys.borrow_mut().insert(*id, zeroize::Zeroizing::new(*key));
+            Ok(())
+        };
+        let load = |id: &[u8; 32]| {
+            keys.borrow()
+                .get(id)
+                .map(|key| zeroize::Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        };
+        let report = crate::backup_transaction::capture_forge_report(
+            [23; 32],
+            (&dest, root.path(), root.path()),
+            (&provider, &repo, "fixture/repo"),
+            save,
+            load,
+        )
+        .unwrap();
+        assert_eq!(report["provider_acquisition_observed_this_session"], true);
+        assert_eq!(report["selected_forge_metadata_structure_verified"], true);
+        assert_eq!(report["retention_authorized"], false);
+        assert!(!report.to_string().contains("fixture-private-title"));
+        assert!(!report.to_string().contains("fixture-private-comment"));
+        for entry in std::fs::read_dir(&dest).unwrap() {
+            let entry = entry.unwrap();
+            let bytes = std::fs::read(entry.path()).unwrap();
+            assert!(!bytes
+                .windows(b"fixture-private-title".len())
+                .any(|w| w == b"fixture-private-title"));
+            assert!(!bytes
+                .windows(b"fixture-private-comment".len())
+                .any(|w| w == b"fixture-private-comment"));
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 9);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
     }
 
     #[test]
@@ -1567,5 +3168,824 @@ mod tests {
             assert!(trace.iter().all(|line| line.starts_with("GET ")));
             assert_eq!(trace.len(), if changed { 9 } else { 10 });
         }
+    }
+
+    #[test]
+    fn required_head_report_is_partial_and_target_bound() {
+        let m = mock(bound_policy_responses(7, false));
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client.required_head_report("fixture/repo", 42, 1).unwrap();
+        assert_eq!(report["required_head_checks"], "pass");
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(report["merge_authorized"], false);
+        assert_eq!(report["resolved_threads_known"], false);
+        assert_eq!(report["remote_mutation"], false);
+        assert_eq!(report["url"], "https://github.com/fixture/repo/pull/1");
+        assert_eq!(m.handle.join().unwrap().len(), 10);
+
+        let m = mock(vec![pr_actor(), bound_policy_pr()]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(
+            client.required_head_report("fixture/repo", 43, 1),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn release_asset_acquisition_verifies_exact_bytes_and_refuses_hostile_redirect() {
+        let root = tempfile::tempdir().unwrap();
+        let digest = ring::digest::digest(&ring::digest::SHA256, b"fixture")
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+        );
+        let release = (200,String::new(),r#"{"id":7,"tag_name":"v1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into());
+        let assets = (200,String::new(),serde_json::json!([{"id":9,"name":"fixture.zip","size":7,"digest":format!("sha256:{digest}"),"state":"uploaded"}]).to_string());
+        let observations = vec![
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release,
+            assets,
+            identity,
+        ];
+        let mut trace = vec![actor()];
+        trace.extend(observations.clone());
+        trace.push((
+            200,
+            "Content-Type: application/octet-stream\r\n".into(),
+            "fixture".into(),
+        ));
+        trace.extend(observations);
+        let m = mock(trace);
+        let client = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        client
+            .acquire_release_set(&repo, "fixture/repo", 7, root.path())
+            .unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("asset-9.bin")).unwrap(),
+            b"fixture"
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 14);
+        let m = mock(vec![
+            actor(),
+            (
+                302,
+                "Location: http://127.0.0.1:1/secret\r\n".into(),
+                String::new(),
+            ),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let mut bytes = Vec::new();
+        assert_eq!(
+            client.download_release_asset("fixture/repo", 9, 7, &mut bytes),
+            Err(Failure::WrongHost)
+        );
+        assert!(bytes.is_empty());
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+        assert!(release_redirect("https://release-assets.githubusercontent.com/github-production-release-asset/1?a=secret").is_ok());
+        assert!(release_redirect("https://release-assets.githubusercontent.com.evil.example/github-production-release-asset/1").is_err());
+    }
+
+    #[test]
+    fn release_asset_stream_never_writes_past_declared_size() {
+        for (input, size, expected, written) in [
+            (b"abc".as_slice(), 3, Ok(()), b"abc".as_slice()),
+            (b"abcd", 3, Err(Failure::EvidenceChanged), b"abc"),
+            (b"ab", 3, Err(Failure::EvidenceChanged), b"ab"),
+            (b"", 0, Ok(()), b""),
+            (b"x", 0, Err(Failure::EvidenceChanged), b""),
+        ] {
+            let mut output = Vec::new();
+            assert_eq!(copy_exact_asset(input, &mut output, size), expected);
+            assert_eq!(output, written);
+        }
+        let m = mock(vec![
+            actor(),
+            (
+                302,
+                "Location: https://release-assets.githubusercontent.com/github-production-release-asset/1\r\nLocation: https://example.invalid/steal\r\n".into(),
+                String::new(),
+            ),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let mut output = Vec::new();
+        assert_eq!(
+            client.download_release_asset("fixture/repo", 9, 3, &mut output),
+            Err(Failure::Malformed)
+        );
+        assert!(output.is_empty());
+        assert_eq!(m.handle.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn invalid_release_labels_refuse_download_before_staging_bytes() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+        );
+        let release = (
+            200,
+            String::new(),
+            r#"{"id":7,"tag_name":"v1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into(),
+        );
+        for name in ["bad\nname".to_owned(), "x".repeat(1025)] {
+            let assets = serde_json::json!([{
+                "id":9,"name":name,"size":12,
+                "digest":format!("sha256:{}", "a".repeat(64)),"state":"uploaded"
+            }]);
+            let m = mock(vec![
+                actor(),
+                identity.clone(),
+                release.clone(),
+                (200, String::new(), assets.to_string()),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            assert_eq!(
+                client.acquire_release_set(&repo, "fixture/repo", 7, root.path()),
+                Err(Failure::Malformed)
+            );
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+        let invalid = (
+            200,
+            String::new(),
+            r#"{"id":7,"tag_name":"bad\nv1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into(),
+        );
+        let m = mock(vec![actor(), identity, invalid]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            client.acquire_release_set(&repo, "fixture/repo", 7, root.path()),
+            Err(Failure::Malformed)
+        );
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn release_report_rechecks_asset_inventory() {
+        let identity = (
+            200,
+            String::new(),
+            r#"{"id":42,"full_name":"fixture/repo","has_wiki":false}"#.into(),
+        );
+        let release = (
+            200,
+            String::new(),
+            r#"{"id":7,"tag_name":"v1","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z"}"#.into(),
+        );
+        let assets = (
+            200,
+            String::new(),
+            r#"[{"id":9,"name":"fixture.zip","size":12,"digest":null,"state":"uploaded"}]"#.into(),
+        );
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release.clone(),
+            assets.clone(),
+            identity.clone(),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client.release_report(&repo, "fixture/repo", 7).unwrap();
+        assert_eq!(report["assets"][0]["id"], 9);
+        assert_eq!(report["asset_bytes_verified"], false);
+        assert_eq!(report["installation_verified"], false);
+        assert!(m
+            .handle
+            .join()
+            .unwrap()
+            .iter()
+            .all(|line| line.starts_with("GET ")));
+        let m = mock(vec![
+            actor(),
+            identity,
+            release.clone(),
+            assets,
+            release,
+            (200, String::new(), "[]".into()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(
+            client.release_report(&repo, "fixture/repo", 7),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn hostile_provider_title_and_ref_are_inert_in_attention_projection() {
+        for (branch, valid) in [
+            ("fixture-\u{1b}\u{202e}branch", false),
+            ("fixture-$(never-execute)", true),
+        ] {
+            let mut open = pr_detail(7, 9);
+            let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+            body["state"] = "open".into();
+            body["merged"] = false.into();
+            body["draft"] = true.into();
+            body["title"] = "fixture-title-\u{1b}\u{202e}$(never-execute)".into();
+            body["base"]["ref"] = "main".into();
+            body["base"]["sha"] = "b".repeat(40).into();
+            body["head"]["ref"] = branch.into();
+            body["head"]["repo"] = serde_json::json!({"id":42});
+            open.2 = body.to_string();
+            let m = mock(vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                open,
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result = client.attention_queue(10);
+            assert_eq!(result["rows"][0]["action"], "draft");
+            assert_eq!(result["rows"][0]["merge_authorized"], false);
+            assert_eq!(result["remote_mutation"], false);
+            assert!(!result.to_string().contains("fixture-title"));
+            let binding = &result["rows"][0]["pull"]["stack_binding"];
+            if valid {
+                assert_eq!(binding["head_ref"], branch);
+            } else {
+                assert!(binding.is_null());
+            }
+            let projection = crate::pull_evidence::historical_attention(
+                &client.scope(),
+                &serde_json::to_vec(&result).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(projection["rows"][0]["current_actor"], "unknown");
+            assert_eq!(projection["live_authority"], false);
+            assert!(!projection.to_string().contains("never-execute"));
+            assert!(!projection.to_string().contains("fixture-title"));
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 3);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            assert_eq!(trace[2], "GET /repos/upstream/project/pulls/7 HTTP/1.1");
+            assert!(!trace.iter().any(|line| line.contains("never-execute")));
+        }
+    }
+
+    #[test]
+    fn attention_queue_preserves_unknown_when_policy_unavailable() {
+        let head = "a".repeat(40);
+        let mut open = pr_detail(7, 9);
+        let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        open.2 = body.to_string();
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            open.clone(),
+            evidence_check(&head, "success"),
+            evidence_status(),
+            evidence_reviews(vec![]),
+            open,
+            (403, String::new(), String::new()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.attention_queue(10);
+        assert_eq!(result["rows"][0]["action"], "insufficient_evidence");
+        assert_eq!(result["rows"][0]["required_head_checks"], "unknown");
+        assert_eq!(result["rows"][0]["merge_authorized"], false);
+        assert_eq!(result["rows"][0]["warnings"][0], "forbidden");
+        assert_eq!(result["absence_proven"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn fixed_review_thread_query_preserves_partial_errors() {
+        let mut open = pr_detail(7, 9);
+        let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        body["id"] = 4294967803u64.into();
+        body["base"]["repo"]["id"] = 4294967337u64.into();
+        open.2 = body.to_string();
+        let page = |next: bool, cursor: &str, id: &str| {
+            deep_json(serde_json::json!({"data":{"repository":{
+                "fullDatabaseId":"4294967337","nameWithOwner":"upstream/project","pullRequest":{
+                    "fullDatabaseId":"4294967803","number":7,"headRefOid":"a".repeat(40),
+                    "state":"OPEN","isDraft":false,"reviewThreads":{
+                        "totalCount":2,"nodes":[{"id":id,"isResolved":false,"isOutdated":false}],
+                        "pageInfo":{"hasNextPage":next,"endCursor":cursor}
+                    }
+                }
+            }}}))
+        };
+        let m = mock(vec![
+            pr_actor(),
+            open.clone(),
+            page(true, "cursor-1", "thread-1"),
+            page(false, "cursor-2", "thread-2"),
+            open.clone(),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client
+            .review_threads_report("upstream/project", 4294967337, 7, 3)
+            .unwrap();
+        assert_eq!(report["coverage_complete"], true);
+        assert_eq!(report["unresolved"], 2);
+        assert_eq!(report["merge_authorized"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace[2], "POST /graphql HTTP/1.1");
+        assert_eq!(trace[3], "POST /graphql HTTP/1.1");
+        let m = mock(vec![
+            pr_actor(),
+            open.clone(),
+            page(true, "cursor-1", "thread-1"),
+            deep_json(serde_json::json!({"errors":[{"message":"private details"}],"data":null})),
+            open,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client
+            .review_threads_report("upstream/project", 4294967337, 7, 3)
+            .unwrap();
+        assert_eq!(report["coverage_complete"], false);
+        assert_eq!(report["observed_threads"], 1);
+        assert_eq!(report["unresolved"], 1);
+        assert!(!report.to_string().contains("private details"));
+        assert_eq!(m.handle.join().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn scoop_pinned_blob_rejects_mismatched_bytes() {
+        let bytes = b"{\"version\":\"1\"}";
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+        hash.update(format!("blob {}\0", bytes.len()).as_bytes());
+        hash.update(bytes);
+        let sha: String = hash
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let entry = deep_json(serde_json::json!({
+            "name":"fixture.json","path":"bucket/fixture.json","type":"file","sha":sha
+        }));
+        let blob = |content: &str| {
+            deep_json(serde_json::json!({
+                "sha":sha,"size":bytes.len(),"encoding":"base64","content":content
+            }))
+        };
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            entry.clone(),
+            blob("eyJ2ZXJzaW9uIjoiMSJ9"),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client.scoop_report("main", "fixture").unwrap();
+        assert_eq!(report["manifest"]["version"], "1");
+        assert_eq!(report["blob_identity_verified"], true);
+        assert_eq!(report["manifest"]["installation_verified"], false);
+        let trace = m.handle.join().unwrap();
+        assert!(trace[2].contains(&format!("?ref={}", "a".repeat(40))));
+        assert_eq!(
+            trace[3],
+            format!("GET /repos/ScoopInstaller/Main/git/blobs/{sha} HTTP/1.1")
+        );
+        let m = mock(vec![
+            actor(),
+            winget_ref(),
+            entry,
+            blob("eyJ2ZXJzaW9uIjoiMiJ9"),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(matches!(
+            client.scoop_report("main", "fixture"),
+            Err(Failure::EvidenceChanged)
+        ));
+        assert_eq!(m.handle.join().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn guideline_is_pinned_to_repo_commit_and_verified_blob() {
+        let commit = "a".repeat(40);
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/upstream","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            deep_json(serde_json::json!({"sha":commit})),
+            deep_json(serde_json::json!({
+                "path":"CONTRIBUTING.md","sha":blob,"type":"file"
+            })),
+            deep_json(serde_json::json!({
+                "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+            })),
+            identity,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .guideline_report(&repo, "fixture/upstream", &commit, "CONTRIBUTING.md")
+            .unwrap();
+        assert_eq!(
+            report["document_sha256"],
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+        assert_eq!(report["submission_authorized"], false);
+        assert!(!report.to_string().contains("hello"));
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 6);
+        assert!(trace[3].contains(&format!("?ref={commit}")));
+    }
+
+    #[test]
+    fn package_target_preserves_overlapping_rename_and_pinned_base() {
+        let commit = "a".repeat(40);
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/homebrew-tap","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+        }));
+        let pull = serde_json::json!({
+            "id":71,"number":7,"state":"open",
+            "head":{"sha":"b".repeat(40),"ref":"fixture-update"},
+            "base":{"sha":commit,"ref":"main"}
+        });
+        let pulls = deep_json(serde_json::json!([pull.clone()]));
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            reference.clone(),
+            deep_json(serde_json::json!({
+                "path":"Formula/fixture.rb","sha":blob,"type":"file"
+            })),
+            deep_json(serde_json::json!({
+                "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+            })),
+            pulls.clone(),
+            deep_json(serde_json::json!([{
+                "filename":"Formula/new.rb","previous_filename":"Formula/fixture.rb"
+            }])),
+            pulls,
+            reference,
+            identity,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .package_target_report(&repo, "fixture/homebrew-tap", "main", "Formula/fixture.rb")
+            .unwrap();
+        assert_eq!(
+            report["overlapping_open_pull_numbers"],
+            serde_json::json!([7])
+        );
+        assert_eq!(report["duplicate_absence_proven"], false);
+        assert_eq!(report["submission_authorized"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 10);
+        assert!(trace[3].contains(&format!("?ref={commit}")));
+        assert_eq!(report["open_pull_bindings_rechecked"], true);
+        let mut changed = pull.clone();
+        changed["head"]["sha"] = "c".repeat(40).into();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/homebrew-tap","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            identity,
+            deep_json(serde_json::json!({
+                "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+            })),
+            deep_json(serde_json::json!({
+                "path":"Formula/fixture.rb","sha":blob,"type":"file"
+            })),
+            deep_json(serde_json::json!({
+                "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+            })),
+            deep_json(serde_json::json!([pull])),
+            deep_json(serde_json::json!([])),
+            deep_json(serde_json::json!([changed])),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert_eq!(
+            client.package_target_report(
+                &repo,
+                "fixture/homebrew-tap",
+                "main",
+                "Formula/fixture.rb"
+            ),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn release_asset_verifies_local_bytes_and_checksum_list_against_provider() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = root.path().join("fixture.zip");
+        let sums = root.path().join("SHA256SUMS.txt");
+        std::fs::write(&artifact, b"fixture").unwrap();
+        let hash = crate::backup::hash_artifact(&artifact, 1024).unwrap();
+        std::fs::write(&sums, format!("{}  fixture.zip\n", hash.sha256)).unwrap();
+        let sum_hash = crate::backup::hash_artifact(&sums, 1024).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let release = deep_json(serde_json::json!({
+            "id":7,"tag_name":"v1.0.0","draft":false,"prerelease":false,
+            "published_at":"2026-12-01T00:00:00Z"
+        }));
+        let assets = deep_json(serde_json::json!([
+            {"id":9,"name":"fixture.zip","size":hash.bytes,
+             "digest":format!("sha256:{}",hash.sha256),"state":"uploaded"},
+            {"id":10,"name":"SHA256SUMS.txt","size":sum_hash.bytes,
+             "digest":format!("sha256:{}",sum_hash.sha256),"state":"uploaded"}
+        ]));
+        let rows = vec![
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release,
+            assets,
+            identity,
+        ];
+        let mut responses = vec![actor()];
+        responses.extend(rows.clone());
+        responses.extend(rows.clone());
+        let m = mock(responses);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .release_asset_report(
+                &repo,
+                "fixture/repo",
+                7,
+                9,
+                "fixture.zip",
+                (&artifact, &sums),
+            )
+            .unwrap();
+        assert_eq!(report["asset_bytes_verified"], true);
+        assert_eq!(report["checksum_list_verified"], true);
+        assert_eq!(report["installation_verified"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 13);
+        std::fs::write(&sums, b"tampered").unwrap();
+        let mut responses = vec![actor()];
+        responses.extend(rows);
+        let m = mock(responses);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert!(client
+            .release_asset_report(
+                &repo,
+                "fixture/repo",
+                7,
+                9,
+                "fixture.zip",
+                (&artifact, &sums),
+            )
+            .is_err());
+        assert_eq!(m.handle.join().unwrap().len(), 7);
+    }
+
+    #[test]
+    fn package_presence_distinguishes_missing_path_collision_and_truncation() {
+        let commit = "a".repeat(40);
+        let tree = "b".repeat(40);
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/tap","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+        }));
+        let binding = deep_json(serde_json::json!({
+            "sha":commit,"tree":{"sha":tree}
+        }));
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for (entries, truncated, state) in [
+            (serde_json::json!([]), false, "path_absent_at_pinned_base"),
+            (
+                serde_json::json!([{
+                    "path":"Formula/FIXTURE.rb","mode":"100644","type":"blob",
+                    "sha":"c".repeat(40)
+                }]),
+                false,
+                "path_collision_review_required",
+            ),
+            (
+                serde_json::json!([{
+                    "path":"Formula","mode":"120000","type":"blob",
+                    "sha":"c".repeat(40)
+                }]),
+                false,
+                "path_collision_review_required",
+            ),
+            (serde_json::json!([]), true, ""),
+        ] {
+            let mut responses = vec![
+                actor(),
+                identity.clone(),
+                reference.clone(),
+                binding.clone(),
+                deep_json(serde_json::json!({
+                    "sha":tree,"truncated":truncated,"tree":entries
+                })),
+            ];
+            if !truncated {
+                responses.extend([reference.clone(), identity.clone()]);
+            }
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result =
+                client.package_presence_report(&repo, "fixture/tap", "main", "Formula/fixture.rb");
+            if truncated {
+                assert_eq!(result, Err(Failure::PageBudget));
+            } else {
+                let report = result.unwrap();
+                assert_eq!(report["state"], state);
+                assert_eq!(report["duplicate_absence_proven"], false);
+                assert_eq!(report["submission_authorized"], false);
+            }
+            assert_eq!(
+                m.handle.join().unwrap().len(),
+                if truncated { 5 } else { 7 }
+            );
+        }
+    }
+
+    #[test]
+    fn package_history_preserves_closed_rename_hits_and_partial_lists() {
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/tap","has_wiki":false
+        }));
+        let mut pulls = deep_json(serde_json::json!([{
+            "id":71,"number":7,"state":"closed",
+            "head":{"sha":"a".repeat(40),"ref":"old-update"},
+            "base":{"sha":"b".repeat(40),"ref":"main"}
+        }]));
+        pulls.1 = "Link: <https://example.invalid/next>; rel=\"next\"\r\n".into();
+        let mut changes = deep_json(serde_json::json!([{
+            "filename":"Formula/new.rb","previous_filename":"Formula/fixture.rb"
+        }]));
+        changes.1 = pulls.1.clone();
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            pulls.clone(),
+            changes,
+            pulls,
+            identity,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .package_history_report(&repo, "fixture/tap", "main", "Formula/fixture.rb")
+            .unwrap();
+        assert_eq!(report["matching_pulls"][0]["number"], 7);
+        assert_eq!(report["matching_pulls"][0]["state"], "closed");
+        assert_eq!(report["history_page_may_have_more"], true);
+        assert_eq!(report["incomplete_file_lists"], serde_json::json!([7]));
+        assert_eq!(report["duplicate_absence_proven"], false);
+        assert_eq!(report["merge_state_verified"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn winget_presence_walks_only_pinned_subtrees_and_rejects_truncation() {
+        let commit = "a".repeat(40);
+        let root = "b".repeat(40);
+        let child = "c".repeat(40);
+        let identity = deep_json(serde_json::json!({
+            "id":197275551,"full_name":"microsoft/winget-pkgs","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/master","object":{"type":"commit","sha":commit}
+        }));
+        let binding = deep_json(serde_json::json!({
+            "sha":commit,"tree":{"sha":root}
+        }));
+        let root_tree = deep_json(serde_json::json!({
+            "sha":root,"truncated":false,"tree":[{
+                "path":"manifests","mode":"040000","type":"tree","sha":child
+            }]
+        }));
+        for truncated in [false, true] {
+            let mut responses = vec![
+                actor(),
+                identity.clone(),
+                reference.clone(),
+                binding.clone(),
+                root_tree.clone(),
+                deep_json(serde_json::json!({
+                    "sha":child,"truncated":truncated,"tree":[]
+                })),
+            ];
+            if !truncated {
+                responses.extend([reference.clone(), identity.clone()]);
+            }
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result = client.winget_presence_report("Fixture.Product", "1.0.0");
+            if truncated {
+                assert_eq!(result, Err(Failure::PageBudget));
+            } else {
+                let report = result.unwrap();
+                assert_eq!(report["state"], "version_path_absent_at_pinned_base");
+                assert_eq!(report["stopped_at"], "manifests/f");
+                assert_eq!(report["duplicate_absence_proven"], false);
+            }
+            let trace = m.handle.join().unwrap();
+            assert!(trace.iter().all(|line| !line.contains("recursive")));
+            assert_eq!(trace.len(), if truncated { 6 } else { 8 });
+        }
+    }
+
+    #[test]
+    fn winget_overlap_preserves_verified_rename_and_incomplete_search() {
+        let page = search_page(
+            12,
+            true,
+            vec![serde_json::json!({
+                "number":7,"repository_url":"https://api.github.com/repos/microsoft/winget-pkgs",
+                "pull_request":{}
+            })],
+        );
+        let detail = deep_json(serde_json::json!({
+            "id":71,"number":7,"state":"closed","merged":true,
+            "head":{"sha":"a".repeat(40),"ref":"update"},
+            "base":{"sha":"b".repeat(40),"ref":"master",
+                "repo":{"id":197275551,"full_name":"microsoft/winget-pkgs"}}
+        }));
+        let m = mock(vec![
+            actor(),
+            page.clone(),
+            detail.clone(),
+            deep_json(serde_json::json!([{
+                "filename":"removed.yaml",
+                "previous_filename":"manifests/f/Fixture/Product/1.0.0/Fixture.Product.yaml"
+            }])),
+            detail,
+            page,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = client
+            .winget_overlap_report("Fixture.Product", "1.0.0")
+            .unwrap();
+        assert_eq!(report["matching_pulls"][0]["number"], 7);
+        assert_eq!(report["matching_pulls"][0]["merged"], true);
+        assert_eq!(report["search_incomplete"], true);
+        assert_eq!(report["duplicate_absence_proven"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn transfer_preflight_blocks_forks_and_preserves_redirect_collision() {
+        let source = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/source","fork":true,"archived":false,
+            "permissions":{"admin":true}
+        }));
+        let owner = deep_json(serde_json::json!({
+            "id":51,"login":"target","type":"Organization"
+        }));
+        let collision = deep_json(serde_json::json!({
+            "id":60,"full_name":"target/renamed","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            source.clone(),
+            owner.clone(),
+            collision.clone(),
+            collision,
+            source,
+            owner,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let report = client
+            .transfer_preflight(&repo, "fixture/source", "target", "source")
+            .unwrap();
+        assert_eq!(report["state"], "fork_transfer_blocked");
+        assert_eq!(report["collision_repository_id"], 60);
+        assert_eq!(report["destination_available_proven"], false);
+        assert_eq!(report["transfer_authorized"], false);
+        assert!(m
+            .handle
+            .join()
+            .unwrap()
+            .iter()
+            .all(|line| line.starts_with("GET ")));
     }
 }

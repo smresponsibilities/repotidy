@@ -1,0 +1,154 @@
+"""Pinned GoReleaser vs manual local packaging: two synthetic versions, no publication."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+from pathlib import PurePosixPath
+import tempfile
+import time
+
+VERSION = "v2.20.6"
+CHECKSUMS_SHA = "a54989a03321a952fa35e4905f5171e69170a3ba7b7861dc7f1ab68cf3022dea"
+ASSET = "goreleaser_Linux_x86_64.tar.gz"
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def compare(report):
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    evidence = Path("evidence")
+    evidence.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="repotidy-release-compare-") as tmp:
+        root = Path(tmp)
+        home = root / "home"
+        home.mkdir(mode=0o700)
+        env = {
+            "PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "C",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0", "GOPROXY": "off", "GOSUMDB": "off",
+            "GOTOOLCHAIN": "local", "GOWORK": "off", "CGO_ENABLED": "0",
+            "GOCACHE": str(root / "cache"), "GOMODCACHE": str(root / "modules"),
+            "GIT_ALLOW_PROTOCOL": "file",
+        }
+        def run(*args, cwd=root, extra=None):
+            return subprocess.run(args, cwd=cwd, env={**env, **(extra or {})},
+                                  check=True, capture_output=True, text=True, timeout=180).stdout
+        base = "https://github.com/goreleaser/goreleaser/releases/download/" + VERSION + "/"
+        for name in ("checksums.txt", ASSET):
+            run("curl", "--fail", "--silent", "--show-error", "--location",
+                "--proto", "=https", "--proto-redir", "=https", "--max-time", "90",
+                "--max-filesize", "100000000", "--output", str(root / name), base + name)
+        assert sha(root / "checksums.txt") == CHECKSUMS_SHA
+        expected = [line.split()[0] for line in (root / "checksums.txt").read_text().splitlines()
+                    if len(line.split()) == 2 and line.split()[1].lstrip("*") == ASSET]
+        assert len(expected) == 1 and sha(root / ASSET) == expected[0]
+        tool = root / "bin" / "goreleaser"
+        tool.parent.mkdir()
+        with tarfile.open(root / ASSET) as archive:
+            members = [m for m in archive.getmembers() if m.name in ("goreleaser", "./goreleaser")]
+            assert len(members) == 1 and members[0].isfile() and members[0].size < 200_000_000
+            tool.write_bytes(archive.extractfile(members[0]).read())
+        tool.chmod(0o700)
+        version_output = run(str(tool), "--version")
+        assert VERSION[1:] in version_output
+        rows = report["rows"]
+        report["tool_version"] = version_output
+        report["tool_archive_sha256"] = expected[0]
+        report["checksums_manifest_sha256"] = CHECKSUMS_SHA
+        config = """version: 2
+project_name: fixture
+builds:
+  - binary: fixture
+    goos: [linux]
+    goarch: [amd64]
+    env: [CGO_ENABLED=0]
+archives:
+  - formats: [tar.gz]
+checksum:
+  name_template: checksums.txt
+"""
+        for method in ("manual", "goreleaser"):
+            project = root / method
+            project.mkdir()
+            (project / "go.mod").write_text("module example.invalid/fixture\n\ngo 1.22\n")
+            (project / ".goreleaser.yaml").write_text(config)
+            (project / ".gitignore").write_text("/dist/\n")
+            run("git", "init", "-q", "-b", "main", cwd=project)
+            run("git", "remote", "add", "origin", "https://github.com/fixture/fixture.git", cwd=project)
+            # Separate caches avoid giving the second method the first one's warm cache.
+            method_env = {"GOCACHE": str(root / (method + "-cache")),
+                          "GOOS": "linux", "GOARCH": "amd64"}
+            for version in ("1.0.0", "1.0.1"):
+                (project / "main.go").write_text('package main\nimport "fmt"\nfunc main(){fmt.Println("' + version + '")}\n')
+                run("git", "add", ".", cwd=project)
+                run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "-qm", version, cwd=project)
+                run("git", "tag", "v" + version, cwd=project)
+                started = time.monotonic()
+                dist = project / "dist"
+                if method == "manual":
+                    dist.mkdir(exist_ok=True)
+                    binary = dist / "fixture"
+                    run("go", "build", "-trimpath", "-o", str(binary), ".", cwd=project, extra=method_env)
+                    package = dist / ("fixture_" + version + "_linux_amd64.tar.gz")
+                    with tarfile.open(package, "w:gz") as archive:
+                        archive.add(binary, arcname="fixture")
+                    (dist / "checksums.txt").write_text(sha(package) + "  " + package.name + "\n")
+                    operations = 3
+                else:
+                    run(str(tool), "release", "--snapshot", "--clean", "--skip=publish",
+                        cwd=project, extra=method_env)
+                    packages = list(dist.glob("*.tar.gz"))
+                    assert len(packages) == 1
+                    package = packages[0]
+                    operations = 1
+                elapsed = time.monotonic() - started
+                checks = [line.split()[0] for line in (dist / "checksums.txt").read_text().splitlines()
+                          if len(line.split()) == 2 and line.split()[1].lstrip("*") == package.name]
+                assert checks == [sha(package)]
+                with tarfile.open(package) as archive:
+                    members = archive.getmembers()
+                    assert members and all(
+                        not PurePosixPath(m.name).is_absolute()
+                        and ".." not in PurePosixPath(m.name).parts
+                        and (m.isfile() or m.isdir()) for m in members
+                    )
+                    contents = [{"name": m.name, "bytes": m.size} for m in members]
+                    binaries = [m for m in archive.getmembers() if m.isfile() and Path(m.name).name == "fixture"]
+                    assert len(binaries) == 1
+                    probe = root / "probe"
+                    probe.write_bytes(archive.extractfile(binaries[0]).read())
+                    probe.chmod(0o700)
+                assert run(str(probe)).strip() == version
+                rows.append({"method": method, "version": version, "seconds": elapsed,
+                             "packaging_operations": operations, "archive_bytes": package.stat().st_size,
+                             "checksum_verified": True, "binary_version_verified": True,
+                             "archive_name": package.name, "archive_contents": contents})
+        assert len(rows) == 4
+
+
+def main():
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    evidence = Path("evidence")
+    evidence.mkdir(exist_ok=True)
+    report = {"scope": "synthetic Go packaging only; no registry, signing, RepoTidy timing or human time comparison",
+              "rows": []}
+    try:
+        compare(report)
+        report["status"] = "passed"
+    except Exception as exc:
+        report["status"] = "failed"
+        report["error"] = str(exc)[:2000]
+        if isinstance(exc, subprocess.CalledProcessError):
+            report["exit"] = exc.returncode
+            report["stdout"] = (exc.stdout or "")[-8000:]
+            report["stderr"] = (exc.stderr or "")[-8000:]
+        raise
+    finally:
+        (evidence / "competitor-release.json").write_text(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2))
+
+if __name__ == "__main__":
+    main()

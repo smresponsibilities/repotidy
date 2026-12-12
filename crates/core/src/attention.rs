@@ -102,7 +102,7 @@ pub struct Action {
 }
 
 fn fresh(observed: u64, now: u64, max_age: u64) -> bool {
-    observed <= now && now - observed <= max_age
+    observed > 0 && observed <= now && now - observed <= max_age
 }
 
 fn current<'a, T>(

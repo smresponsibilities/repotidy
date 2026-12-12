@@ -1,0 +1,2 @@
+# The exact lockfile bytes are part of native build provenance.
+Cargo.lock text eol=lf

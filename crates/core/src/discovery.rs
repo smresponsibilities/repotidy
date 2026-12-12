@@ -39,6 +39,35 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// Local marker report, never a proof of repository identity or safe retention.
+    pub fn json(&self) -> serde_json::Value {
+        let candidates: Vec<_> = self
+            .candidates
+            .iter()
+            .map(|candidate| {
+                let kind = match candidate.kind {
+                    Kind::WorkingTreeMarker => "working_tree_marker",
+                    Kind::LinkedWorktreeMarker => "linked_worktree_marker",
+                    Kind::BareMarker => "bare_marker",
+                };
+                serde_json::json!({"path": candidate.path.to_str(), "kind": kind})
+            })
+            .collect();
+        let warnings: Vec<_> = self.warnings.iter().map(|w| format!("{w:?}")).collect();
+        serde_json::json!({
+            "schema_version": 1,
+            "scope": "explicit_local_root",
+            "completeness": "partial",
+            "marker_traversal_complete": self.complete(),
+            "visited": self.visited,
+            "candidates": candidates,
+            "warnings": warnings,
+            "identity_verified": false,
+            "retention_authorized": false,
+            "remote_mutation": false
+        })
+    }
+
     /// Only declared traversal completed. Markers do not authenticate repos.
     pub fn complete(&self) -> bool {
         self.warnings.is_empty()
@@ -230,12 +259,35 @@ mod tests {
         let result = discover(&base, &[], 4, 100);
         assert!(result.complete());
         assert_eq!(result.candidates.len(), 3);
+        let report = result.json();
+        assert_eq!(report["marker_traversal_complete"], true);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(report["identity_verified"], false);
+        assert!(!report.to_string().contains("/outside/secret"));
         assert!(result
             .candidates
             .iter()
             .any(|c| c.kind == Kind::LinkedWorktreeMarker));
         assert!(result.candidates.iter().any(|c| c.kind == Kind::BareMarker));
     }
+    #[test]
+    fn unavailable_registered_protection_root_never_claims_coverage() {
+        let root = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(root.path()).unwrap();
+        fs::create_dir_all(base.join("known").join(".git")).unwrap();
+        let missing = base.join("unavailable-machine");
+        let result = discover(&base, std::slice::from_ref(&missing), 4, 100);
+        assert!(!result.complete());
+        assert!(result.warnings.contains(&Warning::RootInvalid));
+        assert!(result.candidates.is_empty());
+        assert_eq!(result.visited, 0);
+        let report = result.json();
+        assert_eq!(report["marker_traversal_complete"], false);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(report["identity_verified"], false);
+        assert!(!missing.exists());
+    }
+
     #[test]
     fn protected_and_budget_are_partial() {
         let root = tempfile::tempdir().unwrap();

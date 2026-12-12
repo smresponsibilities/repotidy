@@ -22,6 +22,7 @@ pub enum TreeScope {
     GitDirectory,
     GitCapturePair,
     LfsObjects,
+    ReleaseAssets,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -299,6 +300,9 @@ pub fn pack_tree(
     if !ordinary(&meta) || !meta.is_dir() {
         return Err(TreeError::Invalid);
     }
+    if !crate::private_root::backup_root_allowed(private_scratch) {
+        return Err(TreeError::Invalid);
+    }
     let root = fs::canonicalize(source).map_err(|_| TreeError::Io)?;
     let scratch = fs::canonicalize(private_scratch).map_err(|_| TreeError::Io)?;
     if scratch.starts_with(&root) {
@@ -307,7 +311,7 @@ pub fn pack_tree(
     let git = match scope {
         TreeScope::WorkingTree => Some(root.join(".git")),
         TreeScope::GitDirectory => Some(root.clone()),
-        TreeScope::GitCapturePair | TreeScope::LfsObjects => None,
+        TreeScope::GitCapturePair | TreeScope::LfsObjects | TreeScope::ReleaseAssets => None,
     };
     if let Some(git) = git {
         let meta = fs::symlink_metadata(&git).map_err(|_| TreeError::Invalid)?;
@@ -379,6 +383,9 @@ pub fn rehearse_tree(
         return Err(TreeError::Invalid);
     }
     validate(&manifest)?;
+    if !crate::private_root::backup_root_allowed(private_scratch) {
+        return Err(TreeError::Invalid);
+    }
     let output = tempfile::tempdir_in(private_scratch).map_err(|_| TreeError::Io)?;
     for row in &manifest.entries {
         let path = output.path().join(&row.path);

@@ -527,3 +527,346 @@ fn e2e_encrypted_repository_lifecycle() {
     fs::write(tampered, bytes).unwrap();
     assert!(rehearse_selected_with_git(snapshot, &destination, &root, &git, load).is_err());
 }
+
+#[test]
+fn encrypted_bound_lfs_rehearses_without_source_and_refuses_missing_objects() {
+    use repotidy_core::backup_manifest::Component;
+    use repotidy_core::backup_stream::StreamError;
+    use repotidy_core::backup_transaction::{capture_rehearsed_report, rehearse_selected_with_git};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use zeroize::Zeroizing;
+
+    let fixture = Fixture::new();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let asset = root.join("asset");
+    fs::write(&asset, b"lfs fixture").unwrap();
+    let digest = repotidy_core::backup::hash_artifact(&asset, 1024).unwrap();
+    let oid = digest.sha256;
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n",
+        digest.bytes
+    );
+    fixture.commit("pointer", &pointer);
+    let objects = root.join("objects");
+    let folder = objects.join(&oid[..2]).join(&oid[2..4]);
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(&oid);
+    let keys = RefCell::new(BTreeMap::new());
+    let save = |id: &[u8; 32], key: &[u8; 32]| {
+        keys.borrow_mut().insert(*id, Zeroizing::new(*key));
+        Ok(())
+    };
+    let load = |id: &[u8; 32]| {
+        keys.borrow()
+            .get(id)
+            .map(|key| Zeroizing::new(**key))
+            .ok_or(StreamError::Recovery)
+    };
+    let plan = serde_json::json!({"schema_version":1,"artifacts":[
+        {"component":"git_objects","path":source,"format":"git_bundle"},
+        {"component":"lfs","path":objects,"format":"lfs_bound_objects"}
+    ]})
+    .to_string();
+    let missing = root.join("missing");
+    assert!(capture_rehearsed_report(
+        [50; 32],
+        (&missing, &root, &git),
+        plan.as_bytes(),
+        save,
+        load,
+    )
+    .is_err());
+    assert!(!missing.exists());
+    assert!(keys.borrow().is_empty());
+    fs::copy(&asset, &file).unwrap();
+    let destination = root.join("bound");
+    let snapshot = [54; 32];
+    let report = capture_rehearsed_report(
+        snapshot,
+        (&destination, &root, &git),
+        plan.as_bytes(),
+        save,
+        load,
+    )
+    .unwrap();
+    assert_eq!(report["selected_git_lfs_pointer_set_verified"], true);
+    assert_eq!(report["retention_authorized"], false);
+    fs::rename(source, root.join("offline-source")).unwrap();
+    fs::remove_dir_all(objects).unwrap();
+    let recovered = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
+    assert!(recovered.semantic_components.contains(&Component::Lfs));
+}
+
+#[test]
+fn real_partial_clone_and_promisor_config_refuse_complete_capture() {
+    use repotidy_core::git_capture::{capture_trusted_bundle, CaptureError};
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "fixture blob\n");
+    fixture.git(&fixture.repo, &["config", "uploadpack.allowFilter", "true"]);
+    fixture.git(
+        &fixture.repo,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    let clone = fixture.root.join("partial");
+    let output = fixture
+        .command(
+            &fixture.root,
+            &[
+                "clone",
+                "--no-local",
+                "--filter=blob:none",
+                "--no-checkout",
+                fixture.repo.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        fixture.git(
+            &clone,
+            &["config", "--local", "--get", "remote.origin.promisor"]
+        ),
+        b"true\n"
+    );
+    let missing = fixture
+        .command(
+            &clone,
+            &["rev-list", "--objects", "--all", "--missing=print"],
+        )
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    assert!(missing.status.success());
+    assert!(missing
+        .stdout
+        .split(|b| *b == b'\n')
+        .any(|row| row.starts_with(b"?")));
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let clone = fs::canonicalize(&clone).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let limit = 64 * 1024 * 1024;
+    let timeout = Duration::from_secs(60);
+    let destination = root.join("partial-capture");
+    let refs = fixture.refs(&clone);
+    assert_eq!(
+        capture_trusted_bundle(&git, &clone, &destination, limit, timeout),
+        Err(CaptureError::Incomplete)
+    );
+    assert!(!destination.exists());
+    assert_eq!(fixture.refs(&clone), refs);
+
+    // Configuration-only partial selection must also fail, even if all
+    // local objects happen to be available right now.
+    fixture.git(
+        &fixture.repo,
+        &["config", "remote.fixture.promisor", "true"],
+    );
+    let destination = root.join("config-capture");
+    assert_eq!(
+        capture_trusted_bundle(&git, &source, &destination, limit, timeout),
+        Err(CaptureError::Incomplete)
+    );
+    assert!(!destination.join("capture.json").exists());
+    assert!(!destination.join("repository.bundle").exists());
+}
+
+#[test]
+fn unique_branch_and_tag_survive_capture_but_single_branch_is_local_only() {
+    use repotidy_core::backup::{parse_refs, CaptureManifest};
+    use repotidy_core::git_capture::capture_trusted_bundle;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let main = fixture.commit("base", "base\n");
+    fixture.git(&fixture.repo, &["switch", "-qc", "unique"]);
+    let unique = fixture.commit("unique work", "unique\n");
+    assert_ne!(main, unique);
+    fixture.git(&fixture.repo, &["tag", "-am", "unique tag", "unique-tag"]);
+    fixture.git(&fixture.repo, &["switch", "-q", "main"]);
+    let single = fixture.root.join("single");
+    let source_arg = fixture.repo.to_str().unwrap();
+    let single_arg = single.to_str().unwrap();
+    let result = fixture
+        .command(
+            &fixture.root,
+            &[
+                "clone",
+                "--no-local",
+                "--single-branch",
+                "--branch",
+                "unique",
+                "--no-tags",
+                source_arg,
+                single_arg,
+            ],
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    fixture.git(
+        &single,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://invalid.example/never-push",
+        ],
+    );
+    let remote = fixture.git(&single, &["remote", "get-url", "origin"]);
+    let push = fixture.git(&single, &["remote", "get-url", "--push", "origin"]);
+    assert_ne!(remote, push);
+    assert_eq!(push, b"https://invalid.example/never-push\n");
+    let source_refs = parse_refs(&fixture.refs(&fixture.repo)).unwrap();
+    let single_refs = parse_refs(&fixture.refs(&single)).unwrap();
+    assert_eq!(source_refs.len(), 3);
+    assert_eq!(source_refs[b"refs/heads/main".as_slice()], main);
+    assert_eq!(source_refs[b"refs/heads/unique".as_slice()], unique);
+    assert!(source_refs.contains_key(b"refs/tags/unique-tag".as_slice()));
+    assert_eq!(single_refs.len(), 2);
+    assert!(!single_refs.contains_key(b"refs/remotes/origin/main".as_slice()));
+    assert!(!single_refs.contains_key(b"refs/tags/unique-tag".as_slice()));
+    assert_eq!(single_refs[b"refs/heads/unique".as_slice()], unique);
+
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let limit = 64 * 1024 * 1024;
+    let timeout = Duration::from_secs(60);
+    for (source, label, count) in [(&fixture.repo, "full", 3), (&single, "single-local", 2)] {
+        let source = fs::canonicalize(source).unwrap();
+        let dest = root.join(label);
+        let before = fixture.refs(&source);
+        let evidence = capture_trusted_bundle(&git, &source, &dest, limit, timeout).unwrap();
+        assert!(evidence.git_objects_verified);
+        assert_eq!(evidence.exact_refs, count);
+        assert!(!evidence.complete_backup);
+        assert!(!evidence.local_files_verified);
+        assert!(!evidence.forge_metadata_verified);
+        assert_eq!(fixture.refs(&source), before);
+        let manifest = CaptureManifest::read(&dest.join("capture.json")).unwrap();
+        assert_eq!(manifest.evidence, evidence);
+    }
+    assert_eq!(
+        fixture.git(&single, &["remote", "get-url", "origin"]),
+        remote
+    );
+    assert_eq!(
+        fixture.git(&single, &["remote", "get-url", "--push", "origin"]),
+        push
+    );
+}
+
+// Explicit Linux signing-tool fixture, also required separately by candidate CI.
+// The private signing key is newly generated and never included in the repository.
+#[cfg(target_os = "linux")]
+#[test]
+fn signed_commit_bundle_preserves_signature_and_exact_ref() {
+    use repotidy_core::git_capture::capture_trusted_bundle;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let key = fixture.root.join("signing-fixture");
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let public = fs::read_to_string(key.with_extension("pub")).unwrap();
+    let signers = fixture.root.join("allowed-signers");
+    fs::write(
+        &signers,
+        format!("fixture@example.invalid {}", public.trim_end()),
+    )
+    .unwrap();
+    fixture.git(&fixture.repo, &["config", "gpg.format", "ssh"]);
+    fixture.git(
+        &fixture.repo,
+        &["config", "user.signingkey", key.to_str().unwrap()],
+    );
+    fixture.git(
+        &fixture.repo,
+        &[
+            "config",
+            "gpg.ssh.allowedSignersFile",
+            signers.to_str().unwrap(),
+        ],
+    );
+    fs::write(fixture.repo.join("code.txt"), "signed fixture\n").unwrap();
+    fixture.git(&fixture.repo, &["add", "code.txt"]);
+    fixture.git(&fixture.repo, &["commit", "-q", "-S", "-m", "signed"]);
+    let oid = fixture.oid("HEAD");
+    fixture.git(&fixture.repo, &["verify-commit", &oid]);
+    // Enable human signature decoration in local config. The product's
+    // for-each-ref evidence must not depend on decorated log text.
+    fixture.git(&fixture.repo, &["config", "log.showSignature", "true"]);
+
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let dest = root.join("capture");
+    let evidence = capture_trusted_bundle(
+        &git,
+        &source,
+        &dest,
+        64 * 1024 * 1024,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert!(evidence.git_objects_verified);
+    assert_eq!(evidence.exact_refs, 1);
+    assert!(!evidence.complete_backup);
+    let restored = root.join("restored");
+    let bundle = dest.join("repository.bundle");
+    let result = fixture
+        .command(
+            &root,
+            &[
+                "clone",
+                "-q",
+                "--mirror",
+                bundle.to_str().unwrap(),
+                restored.to_str().unwrap(),
+            ],
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert_eq!(fixture.refs(&restored), fixture.refs(&source));
+    let config = format!("gpg.ssh.allowedSignersFile={}", signers.display());
+    fixture.git(
+        &restored,
+        &["-c", "gpg.format=ssh", "-c", &config, "verify-commit", &oid],
+    );
+    assert_eq!(
+        fixture.git(&restored, &["cat-file", "commit", &oid]),
+        fixture.git(&source, &["cat-file", "commit", &oid])
+    );
+}

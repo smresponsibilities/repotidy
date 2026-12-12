@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="RepoTidy CI Fixture" Language="1033" Version="0.1.0" Manufacturer="RepoTidy CI" UpgradeCode="A5C847BC-116D-4EF3-8DB5-35A1904A4E12">
+  <Product Id="*" Name="RepoTidy CI Fixture" Language="1033" Version="$(var.FixtureVersion)" Manufacturer="RepoTidy CI" UpgradeCode="A5C847BC-116D-4EF3-8DB5-35A1904A4E12">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer RepoTidy CI Fixture is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

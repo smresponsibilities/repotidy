@@ -1,0 +1,41 @@
+name: Terminal dependency lock resolution
+# Isolated dependency feasibility evidence. Does not replace full CI.
+on:
+  push:
+    branches: [feat/complete-repotidy-product]
+    paths: ['.github/workflows/terminal-dependency-resolution.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolve pinned terminal dependencies on a disposable checkout
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal
+          cargo add --package repotidy-core ratatui@=0.30.2 --no-default-features --features crossterm
+          cargo add --package repotidy-core crossterm@=0.29.0
+          cargo update -p lru --precise 0.18.2
+          # Check the newer backend's infallible rendering API before exporting.
+          cargo check --workspace --locked
+          mkdir -p evidence
+          cp Cargo.lock evidence/Cargo.lock
+          cp crates/core/Cargo.toml evidence/core-Cargo.toml
+          sha256sum evidence/Cargo.lock evidence/core-Cargo.toml
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ("Cargo.lock", "core-Cargo.toml"):
+              for line in Path("evidence", name).read_text().splitlines(keepends=True):
+                  print("RT_RESOLVED:" + name + ":" + json.dumps(line))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: terminal-dependency-resolution
+          path: evidence/
+          if-no-files-found: error

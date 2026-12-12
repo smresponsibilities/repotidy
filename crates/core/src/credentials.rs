@@ -83,6 +83,117 @@ pub trait CredentialSource {
     fn load(&self, slot: &CredentialSlot) -> Result<SessionToken, CredentialError>;
 }
 
+// A single persistent lock inode per trusted user profile, independent of
+// the selected backup/scratch directory. Never delete or truncate the lock
+// file. No key material or account identifiers are stored here.
+struct ProfileWriterGuard(std::fs::File);
+
+impl Drop for ProfileWriterGuard {
+    fn drop(&mut self) {
+        // Release the advisory lock explicitly, even if a concurrent Unix fork
+        // temporarily inherited the open file description before exec.
+        // Closing still provides the OS fallback on an unlock error.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, CredentialError> {
+    use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
+    use std::io::ErrorKind;
+
+    if !profile.is_absolute() {
+        return Err(CredentialError::Invalid);
+    }
+    let profile = fs::canonicalize(profile).map_err(|_| CredentialError::Unavailable)?;
+    let directory = profile.join(".repotidy-credential-lock-v1");
+    let mut builder = DirBuilder::new();
+    builder.recursive(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(CredentialError::Unavailable),
+    }
+    let meta = fs::symlink_metadata(&directory).map_err(|_| CredentialError::Unavailable)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(CredentialError::Invalid);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = fs::metadata(&profile).map_err(|_| CredentialError::Unavailable)?;
+        if meta.mode() & 0o077 != 0 || meta.uid() != owner.uid() {
+            return Err(CredentialError::Invalid);
+        }
+    }
+    if !crate::private_root::backup_root_allowed(&directory) {
+        return Err(CredentialError::Invalid);
+    }
+
+    let path = directory.join("writer.lock");
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(&path).map_err(|_| CredentialError::Unavailable)?;
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err(CredentialError::Invalid);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 0x400 != 0 {
+                    return Err(CredentialError::Invalid);
+                }
+            }
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .map_err(|_| CredentialError::Unavailable)?
+        }
+        Err(_) => return Err(CredentialError::Unavailable),
+    };
+    let file_meta = file.metadata().map_err(|_| CredentialError::Unavailable)?;
+    if !file_meta.is_file() || file_meta.len() != 0 {
+        return Err(CredentialError::Invalid);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let path_meta = fs::symlink_metadata(&path).map_err(|_| CredentialError::Unavailable)?;
+        if file_meta.mode() & 0o077 != 0
+            || file_meta.uid() != meta.uid()
+            || file_meta.nlink() != 1
+            || file_meta.ino() != path_meta.ino()
+            || file_meta.dev() != path_meta.dev()
+        {
+            return Err(CredentialError::Invalid);
+        }
+    }
+    file.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => CredentialError::Locked,
+        TryLockError::Error(_) => CredentialError::Unavailable,
+    })?;
+    Ok(ProfileWriterGuard(file))
+}
+
+fn native_writer_lock() -> Result<ProfileWriterGuard, CredentialError> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .ok_or(CredentialError::Unavailable)?;
+    lock_in_profile(std::path::Path::new(&home))
+}
+
 mod native {
     use super::*;
     use keyring_core::{CredentialStore, Entry, Error};
@@ -126,14 +237,16 @@ mod native {
                 .map_err(map_error)
         }
 
-        /// Separate binary recovery-key namespace. Caller serializes writes;
-        /// native stores do not provide an atomic cross-process create-if-absent.
+        /// Separate binary recovery-key namespace. Serialize cooperating writers
+        /// in the same trusted user profile, across different scratch roots.
+        /// Not an OS keyring compare-and-set against external writers.
         pub fn save_recovery_key(
             &self,
             id: &[u8; 32],
             key: &[u8; 32],
         ) -> Result<(), CredentialError> {
             let entry = self.recovery_entry(id)?;
+            let _writer = native_writer_lock()?;
             match entry.get_secret() {
                 Ok(bytes) => {
                     drop(Zeroizing::new(bytes));
@@ -165,9 +278,9 @@ mod native {
 
         /// Explicit only. Removing the sole recovery key can make backups unreadable.
         pub fn remove_recovery_key(&self, id: &[u8; 32]) -> Result<(), CredentialError> {
-            self.recovery_entry(id)?
-                .delete_credential()
-                .map_err(map_error)
+            let entry = self.recovery_entry(id)?;
+            let _writer = native_writer_lock()?;
+            entry.delete_credential().map_err(map_error)
         }
 
         fn entry(&self, slot: &CredentialSlot) -> Result<Entry, CredentialError> {
@@ -176,13 +289,14 @@ mod native {
                 .map_err(map_error)
         }
         /// Refuse existing credential; caller must explicitly remove/rotate it.
-        /// Not an atomic compare-and-set across processes. Caller must serialize writes.
+        /// Cooperating writers share the same trusted profile lock.
         pub fn save_new(
             &self,
             slot: &CredentialSlot,
             token: &SessionToken,
         ) -> Result<(), CredentialError> {
             let entry = self.entry(slot)?;
+            let _writer = native_writer_lock()?;
             match entry.get_secret() {
                 Ok(bytes) => {
                     drop(Zeroizing::new(bytes));
@@ -196,7 +310,9 @@ mod native {
                 .map_err(map_error)
         }
         pub fn remove(&self, slot: &CredentialSlot) -> Result<(), CredentialError> {
-            self.entry(slot)?.delete_credential().map_err(map_error)
+            let entry = self.entry(slot)?;
+            let _writer = native_writer_lock()?;
+            entry.delete_credential().map_err(map_error)
         }
     }
     impl CredentialSource for NativeStore {
@@ -243,6 +359,87 @@ mod tests {
             Err(CredentialError::Invalid)
         ));
     }
+    #[test]
+    fn profile_writer_lock_excludes_other_process_and_releases_on_exit() {
+        const CHILD: &str = "REPOTIDY_TEST_PROFILE_LOCK_CHILD";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let path = std::path::Path::new(&path);
+            if std::env::var_os("REPOTIDY_TEST_PROFILE_LOCK_HOLDER").is_some() {
+                let _guard = lock_in_profile(path).unwrap();
+                std::fs::write(path.join("holder-ready"), b"locked").unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(90));
+                panic!("holder was not terminated");
+            }
+            assert!(matches!(
+                lock_in_profile(path),
+                Err(CredentialError::Locked)
+            ));
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        crate::private_root::private_fixture(root.path());
+        let guard = lock_in_profile(root.path()).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "credentials::tests::profile_writer_lock_excludes_other_process_and_releases_on_exit",
+            ])
+            .env(CHILD, root.path())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("lock child timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Model an inherited Unix open file description deterministically.
+        // The original strict immediate reacquisition assertion remains.
+        #[cfg(unix)]
+        let inherited = guard.0.try_clone().unwrap();
+        drop(guard);
+        assert!(lock_in_profile(root.path()).is_ok());
+        #[cfg(unix)]
+        drop(inherited);
+        let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "credentials::tests::profile_writer_lock_excludes_other_process_and_releases_on_exit",
+            ])
+            .env(CHILD, root.path())
+            .env("REPOTIDY_TEST_PROFILE_LOCK_HOLDER", "1")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let ready = loop {
+            if root.path().join("holder-ready").is_file() {
+                break true;
+            }
+            if !matches!(holder.try_wait(), Ok(None)) || std::time::Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let blocked = matches!(lock_in_profile(root.path()), Err(CredentialError::Locked));
+        let killed = holder.kill();
+        let status = holder.wait().unwrap();
+        assert!(ready && blocked);
+        killed.unwrap();
+        assert!(!status.success());
+        assert!(lock_in_profile(root.path()).is_ok());
+        assert!(root
+            .path()
+            .join(".repotidy-credential-lock-v1/writer.lock")
+            .is_file());
+    }
+
     #[test]
     fn credential_slots_are_stable_and_separate_accounts_and_selections() {
         let a = RepoId::new("github.com", 1).unwrap();
