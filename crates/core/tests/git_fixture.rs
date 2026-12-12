@@ -603,3 +603,74 @@ fn encrypted_bound_lfs_rehearses_without_source_and_refuses_missing_objects() {
     let recovered = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
     assert!(recovered.semantic_components.contains(&Component::Lfs));
 }
+
+#[test]
+fn real_partial_clone_and_promisor_config_refuse_complete_capture() {
+    use repotidy_core::git_capture::{capture_trusted_bundle, CaptureError};
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "fixture blob\n");
+    fixture.git(&fixture.repo, &["config", "uploadpack.allowFilter", "true"]);
+    fixture.git(
+        &fixture.repo,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    let clone = fixture.root.join("partial");
+    let output = fixture
+        .command(
+            &fixture.root,
+            &[
+                "clone",
+                "--no-local",
+                "--filter=blob:none",
+                "--no-checkout",
+                fixture.repo.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        fixture.git(&clone, &["config", "--local", "--get", "remote.origin.promisor"]),
+        b"true\n"
+    );
+    let missing = fixture
+        .command(&clone, &["rev-list", "--objects", "--all", "--missing=print"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    assert!(missing.status.success());
+    assert!(missing.stdout.split(|b| *b == b'\n').any(|row| row.starts_with(b"?")));
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let clone = fs::canonicalize(&clone).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let limit = 64 * 1024 * 1024;
+    let timeout = Duration::from_secs(60);
+    let destination = root.join("partial-capture");
+    let refs = fixture.refs(&clone);
+    assert_eq!(
+        capture_trusted_bundle(&git, &clone, &destination, limit, timeout),
+        Err(CaptureError::Incomplete)
+    );
+    assert!(!destination.exists());
+    assert_eq!(fixture.refs(&clone), refs);
+
+    // Configuration-only partial selection must also fail, even if all
+    // local objects happen to be available right now.
+    fixture.git(&fixture.repo, &["config", "remote.fixture.promisor", "true"]);
+    let destination = root.join("config-capture");
+    assert_eq!(
+        capture_trusted_bundle(&git, &source, &destination, limit, timeout),
+        Err(CaptureError::Incomplete)
+    );
+    assert!(!destination.join("capture.json").exists());
+    assert!(!destination.join("repository.bundle").exists());
+}

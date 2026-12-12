@@ -276,7 +276,8 @@
     ],
     "safety": [
       "locked_worktree_and_untracked_bundle_exclusion",
-      "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs"
+      "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs",
+      "real_partial_clone_and_promisor_config_refuse_complete_capture"
     ]
   }
 }

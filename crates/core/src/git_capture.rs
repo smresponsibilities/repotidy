@@ -527,6 +527,26 @@ pub fn capture_trusted_bundle(
     {
         return Err(CaptureError::Incomplete);
     }
+    // A promisor pack may intentionally omit reachable objects. Never attempt
+    // to turn a partial clone into a complete bundle by lazy acquisition.
+    let packs = gitdir.join("objects/pack");
+    match fs::symlink_metadata(&packs) {
+        Ok(_) if ordinary(&packs, true) => {
+            for (index, entry) in fs::read_dir(&packs)
+                .map_err(|_| CaptureError::Incomplete)?
+                .enumerate()
+            {
+                let entry = entry.map_err(|_| CaptureError::Incomplete)?;
+                if index >= 100000
+                    || entry.path().extension().is_some_and(|ext| ext == "promisor")
+                {
+                    return Err(CaptureError::Incomplete);
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(CaptureError::Incomplete),
+    }
     let parent = destination.parent().ok_or(CaptureError::InvalidSelection)?;
     if !crate::private_root::backup_root_allowed(parent) {
         return Err(CaptureError::InvalidSelection);
@@ -562,6 +582,21 @@ pub fn capture_trusted_bundle(
         deadline: Instant::now() + timeout,
         max_bundle,
     };
+    // Detect configurations without any downloaded promisor packs as well.
+    // Local config names only; no includes, values, or external fetch.
+    let config_keys = runner.run(
+        &source,
+        &["config", "--local", "--no-includes", "--name-only", "--list", "-z"],
+        None,
+    )?;
+    if config_keys.split(|byte| *byte == 0).any(|key| {
+        let key = key.to_ascii_lowercase();
+        key == b"extensions.partialclone"
+            || (key.starts_with(b"remote.")
+                && (key.ends_with(b".promisor") || key.ends_with(b".partialclonefilter")))
+    }) {
+        return Err(CaptureError::Incomplete);
+    }
     let before = runner.refs(&source)?;
     // Detached/unborn HEAD requires a separate preservation policy; refuse here.
     let head_ref = runner.run(&source, &["symbolic-ref", "-q", "HEAD"], None)?;
