@@ -134,3 +134,7 @@ The integrated synthetic D1/D2/D3 fixture has now been authored and made mandato
 [1c1c99b candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48940158785/job/150522901904): real filtered-clone and configuration refusal passed; credential-lock release/reacquisition passed. This strengthens 8.2 and 9.4 but does not establish all RT-C/RT-U coverage or native credential certification. New concurrency and TUI regression authored for 11.2, 11.4 and 12.2, pending execution. No compound gate promoted.
 
 Windows diagnostic run 48940309318 isolated inherited child ownership rejection (exit 12); latest constrained token-default-owner fix and focused native verifier job are authored, execution pending. Linux native after lock remediation passed at job 150524172928. No compound gate promoted.
+
+## Original competitor/user-case reconciliation
+
+[RT-C / RT-U regression evidence matrix](RT_REGRESSION_EVIDENCE.md) maps all 21 RT-C and 33 RT-U cases to exact executed test names at a3cfd83 (284 tests). Case-level totals: PASS 18; PARTIAL 25; NOT RUN 10; BLOCKED 1. Direct test PASS is not compound criterion closure. This completes mapping, not missing executions. Concurrent rehearsal and historical attention regressions passed in the linked candidate. Windows and new parser candidate still require exact certification.
