@@ -322,13 +322,18 @@ fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
         if url.is_none() {
             continue;
         }
-        let sha = hash
+        // A lone digest is not an unambiguous artifact declaration when
+        // the URL is a list, null, empty or otherwise malformed.
+        let single = url
             .and_then(serde_json::Value::as_str)
-            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+            .is_some_and(|value| !value.trim().is_empty() && !value.chars().any(char::is_control));
+        let sha = hash.and_then(serde_json::Value::as_str).filter(|hash| {
+            single && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        });
         rows.push(serde_json::json!({
             "architecture":arch,
             "declared_sha256":sha,
-            "single_url_declared":url.is_some_and(serde_json::Value::is_string),
+            "single_url_declared":single,
             "installer_bytes_verified":false
         }));
     }
@@ -1874,6 +1879,102 @@ mod tests {
         assert_eq!(summary["autoupdate_declared"], true);
         assert_eq!(summary["installation_verified"], false);
         assert!(!summary.to_string().contains("private"));
+    }
+
+    #[test]
+    fn scoop_false_current_and_autoupdate_declarations_never_prove_installation() {
+        use crate::obligations::{
+            evaluate, Arch, Artifact, Channel, Mapping, Observation, Publication, Reason, Release,
+            State, Submission,
+        };
+        let product = crate::inventory::RepoId::new("github.com", 42).unwrap();
+        let mapping = Mapping {
+            product: product.clone(),
+            channel: Channel::Scoop,
+            package: "fixture".into(),
+            arch: Arch::X64,
+            stable_only: true,
+            automatic: true,
+        };
+        let release = Release {
+            product,
+            version: "2.0.0".into(),
+            prerelease: false,
+            artifact: Artifact {
+                arch: Arch::X64,
+                sha256: "b".repeat(64),
+            },
+        };
+        let mut data = serde_json::json!({
+            "version":"2.0.0",
+            "architecture":{"64bit":{"url":"https://example.invalid/fixture.zip","hash":"a".repeat(64)}},
+            "autoupdate":{"url":"inert-$version"},
+            "checkver":"inert"
+        });
+        let summary = |data: &serde_json::Value| {
+            scoop_summary(&serde_json::to_vec(data).unwrap()).unwrap()
+        };
+        let projected = summary(&data);
+        assert_eq!(projected["publication_verified"], false);
+        assert_eq!(projected["installation_verified"], false);
+        assert_eq!(projected["autoupdate_declared"], true);
+        let mut observed = Observation {
+            channel: Channel::Scoop,
+            package: "fixture".into(),
+            observed_at: 95,
+            publication: Publication::Published {
+                version: projected["version"].as_str().unwrap().into(),
+                artifact: Some(Artifact {
+                    arch: Arch::X64,
+                    sha256: projected["architectures"][0]["declared_sha256"]
+                        .as_str()
+                        .unwrap()
+                        .into(),
+                }),
+            },
+            submission: Submission::NoneConfirmed,
+            install: None,
+            auto_wait_until: Some(120),
+            manual_exception: false,
+        };
+        let decision = evaluate(&mapping, &release, &observed, 100, 20);
+        assert_eq!(decision.state, State::Blocked);
+        assert_eq!(decision.reason, Reason::ChecksumMismatch);
+        data["version"] = "1.0.0".into();
+        let projected = summary(&data);
+        if let Publication::Published { version, .. } = &mut observed.publication {
+            *version = projected["version"].as_str().unwrap().into();
+        }
+        assert_eq!(
+            evaluate(&mapping, &release, &observed, 100, 20).state,
+            State::AwaitingAutomation
+        );
+        assert_eq!(
+            evaluate(&mapping, &release, &observed, 120, 30).state,
+            State::Drift
+        );
+        observed.submission = Submission::Unknown;
+        assert_eq!(
+            evaluate(&mapping, &release, &observed, 100, 20).state,
+            State::Unknown
+        );
+
+        for url in [
+            serde_json::json!(["https://example.invalid/a", "https://example.invalid/b"]),
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!(42),
+        ] {
+            data["architecture"]["64bit"]["url"] = url;
+            let report = summary(&data);
+            assert_eq!(
+                report["architectures"][0]["declared_sha256"],
+                serde_json::Value::Null
+            );
+            assert_eq!(report["architectures"][0]["single_url_declared"], false);
+            assert_eq!(report["publication_verified"], false);
+            assert_eq!(report["installation_verified"], false);
+        }
     }
 
     #[test]

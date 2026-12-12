@@ -177,6 +177,7 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
         "completeness":"partial",
         "source":"homebrew_public_json",
         "kind":kind,
+        "tap":tap,
         "package":name,
         "version":version,
         "revision":data["revision"].as_u64(),
@@ -232,6 +233,7 @@ mod tests {
             }}}
         });
         let report = brew_summary(formula.to_string().as_bytes(), "formula", "fixture").unwrap();
+        assert_eq!(report["tap"], "homebrew/core");
         assert_eq!(report["revision"], 2);
         assert_eq!(report["bottle_rebuild"], 3);
         assert_eq!(report["bottles"][0]["platform"], "arm64_linux");
@@ -244,6 +246,19 @@ mod tests {
             json!({"token":"fixture","tap":"homebrew/cask","version":"latest","sha256":"no_check"});
         let report = brew_summary(cask.to_string().as_bytes(), "cask", "fixture").unwrap();
         assert_eq!(report["declared_source_sha256"], Value::Null);
+        assert_eq!(report["tap"], "homebrew/cask");
         assert_eq!(report["platform_variations_resolved"], false);
+        let mut custom = formula.clone();
+        custom["tap"] = "fixture/custom".into();
+        assert_eq!(
+            brew_summary(custom.to_string().as_bytes(), "formula", "fixture"),
+            Err(Failure::EvidenceChanged)
+        );
+        let mut wrong_kind = cask.clone();
+        wrong_kind["tap"] = "homebrew/core".into();
+        assert_eq!(
+            brew_summary(wrong_kind.to_string().as_bytes(), "cask", "fixture"),
+            Err(Failure::EvidenceChanged)
+        );
     }
 }
