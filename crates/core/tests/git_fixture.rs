@@ -808,7 +808,11 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     );
     fixture.git(
         &fixture.repo,
-        &["config", "gpg.ssh.allowedSignersFile", signers.to_str().unwrap()],
+        &[
+            "config",
+            "gpg.ssh.allowedSignersFile",
+            signers.to_str().unwrap(),
+        ],
     );
     fs::write(fixture.repo.join("code.txt"), "signed fixture\n").unwrap();
     fixture.git(&fixture.repo, &["add", "code.txt"]);
@@ -843,7 +847,13 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     let result = fixture
         .command(
             &root,
-            &["clone", "-q", "--mirror", bundle.to_str().unwrap(), restored.to_str().unwrap()],
+            &[
+                "clone",
+                "-q",
+                "--mirror",
+                bundle.to_str().unwrap(),
+                restored.to_str().unwrap(),
+            ],
         )
         .env("GIT_ALLOW_PROTOCOL", "file")
         .output()
