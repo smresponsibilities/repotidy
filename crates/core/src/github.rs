@@ -1900,6 +1900,59 @@ mod tests {
     }
 
     #[test]
+    fn targeted_deep_scan_measures_actual_http_requests_at_three_scales() {
+        use std::time::Instant;
+        for count in [10usize, 100, 900] {
+            let repo = deep_repo_fixture(7, "fixture/project", false);
+            let mut responses = vec![pr_actor(), repo.clone()];
+            let mut offset = 0;
+            loop {
+                let end = (offset + 100).min(count);
+                responses.push(deep_json(serde_json::json!((offset..end)
+                    .map(|i| serde_json::json!({
+                        "name":format!("fixture-{i:04}"),
+                        "commit":{"sha":"a".repeat(40)}
+                    }))
+                    .collect::<Vec<_>>())));
+                if end - offset < 100 {
+                    break;
+                }
+                offset = end;
+            }
+            responses.extend([
+                deep_empty(),
+                deep_empty(),
+                deep_empty(),
+                deep_empty(),
+                deep_workflows(),
+                deep_empty(),
+                repo,
+            ]);
+            let expected = responses.len();
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let started = Instant::now();
+            let result = client.deep_observation(
+                &RepoId::new("github.com", 7).unwrap(),
+                "fixture/project",
+            );
+            let micros = started.elapsed().as_micros();
+            assert_eq!(result.branches.len(), count);
+            assert!(result.errors.is_empty());
+            assert!(result.identity_revalidated);
+            assert!(!result.absence_proven);
+            assert_eq!(result.requests + 1, expected);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), expected);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            println!(
+                "RT_DEEP_SCALE {{\"branches\":{count},\"requests\":{},\"elapsed_us\":{micros},\"absence_proven\":false}}",
+                result.requests
+            );
+        }
+    }
+
+    #[test]
     fn deep_observation_refuses_replaced_identity_before_fanout() {
         use crate::deep_scan::Family;
         let m = mock(vec![pr_actor(), deep_repo_fixture(8, "fixture/fork", true)]);
