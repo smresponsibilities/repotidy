@@ -46,6 +46,36 @@ def main():
         cases += [(["doctor", "--json"], 2), (["demo", "--json"], 2), (["release", "demo", "--json"], 2), (["tui", "--demo", "--render", "100", "18"], 2)]
         cases += [(["scoop-manifest", "fixture/bucket", "fixture"] + token, 4)]
         cases += [([c, "fixture/tap", "42", "main", "Formula/../fixture.rb"] + token, 4) for c in package]
+        # Preserve the original 32 cases and independently exercise routes
+        # which accept absolute paths or alternate provider scan scopes.
+        baseline_count = len(cases)
+        snapshot = str(fixture / "missing-snapshot.db")
+        cache = str(fixture / "missing-cache.db")
+        artifact = str(fixture / "missing-artifact.zip")
+        sums = str(fixture / "missing-checksums.txt")
+        config = str(fixture / "missing-config.json")
+        extended = [
+            (["scan-graphql", "--org", "fixture", "42"] + token, 3),
+            (["scan-graphql", "--organizations"] + token, 3),
+            (["scan"] + token + ["--snapshot-db", snapshot], 3),
+            (["scan"] + token + ["--cache", cache], 3),
+            (["scan"] + token + ["--snapshot-db", snapshot, "--page-budget", "1"], 3),
+            (["scan"] + token + ["--snapshot-db", snapshot, "--resume", "1"], 3),
+            (["package-verify-multi", "1", sums, config] + token, 3),
+            (["package-plan-multi", "1", sums, config] + token, 3),
+            (["package-verify-preview", "scoop", "1", "2", artifact, sums, config] + token, 3),
+            (["package-plan", "brew", "1", "2", artifact, sums, config] + token, 3),
+            (["package-new-scoop", "1", "2", artifact, sums, config] + token, 3),
+            (["package-new-brew", "1", "2", artifact, sums, config] + token, 3),
+            (["knowledge", "guideline", "fixture/repo", "42", "a" * 40, "CONTRIBUTING.md"] + token, 3),
+            (["scan-graphql", "--org", "fixture", "0"] + token, 4),
+            (["scan"] + token + ["--cache", "relative.db"], 4),
+            (["scan"] + token + ["--snapshot-db", snapshot, "--page-budget", "0"], 4),
+            (["scan"] + token + ["--snapshot-db", snapshot, "--resume", "101"], 4),
+        ]
+        cases.extend(extended)
+        if baseline_count != 32 or len(extended) != 17 or len({tuple(c) for c, _ in cases}) != 49:
+            raise RuntimeError("Unexpected synthetic audit case inventory")
         rows = []
         for command, expected in cases:
             result = subprocess.run([str(tracer), str(exe), *command], cwd=fixture, env=env, input=SENTINEL, capture_output=True, timeout=15)
@@ -68,7 +98,7 @@ def main():
         fork = subprocess.run([str(tracer), "/usr/bin/python3", "-c", "import os; os.fork()"], cwd=fixture, env=env, capture_output=True, timeout=15)
         if fork.returncode != 126:
             raise RuntimeError("Fork positive control failed")
-        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows, "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}}, indent=2))
+        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}}, indent=2))
 
 
 if __name__ == "__main__":
