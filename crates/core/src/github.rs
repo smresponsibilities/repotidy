@@ -3391,6 +3391,57 @@ mod tests {
     }
 
     #[test]
+    fn hostile_provider_title_and_ref_are_inert_in_attention_projection() {
+        for (branch, valid) in [
+            ("fixture-\u{1b}\u{202e}branch", false),
+            ("fixture-$(never-execute)", true),
+        ] {
+            let mut open = pr_detail(7, 9);
+            let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+            body["state"] = "open".into();
+            body["merged"] = false.into();
+            body["draft"] = true.into();
+            body["title"] = "fixture-title-\u{1b}\u{202e}$(never-execute)".into();
+            body["base"]["ref"] = "main".into();
+            body["base"]["sha"] = "b".repeat(40).into();
+            body["head"]["ref"] = branch.into();
+            body["head"]["repo"] = serde_json::json!({"id":42});
+            open.2 = body.to_string();
+            let m = mock(vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                open,
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result = client.attention_queue(10);
+            assert_eq!(result["rows"][0]["action"], "draft");
+            assert_eq!(result["rows"][0]["merge_authorized"], false);
+            assert_eq!(result["remote_mutation"], false);
+            assert!(!result.to_string().contains("fixture-title"));
+            let binding = &result["rows"][0]["pull"]["stack_binding"];
+            if valid {
+                assert_eq!(binding["head_ref"], branch);
+            } else {
+                assert!(binding.is_null());
+            }
+            let projection = crate::pull_evidence::historical_attention(
+                &client.scope(),
+                &serde_json::to_vec(&result).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(projection["rows"][0]["current_actor"], "unknown");
+            assert_eq!(projection["live_authority"], false);
+            assert!(!projection.to_string().contains("never-execute"));
+            assert!(!projection.to_string().contains("fixture-title"));
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 3);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            assert_eq!(trace[2], "GET /repos/upstream/project/pulls/7 HTTP/1.1");
+            assert!(!trace.iter().any(|line| line.contains("never-execute")));
+        }
+    }
+
+    #[test]
     fn attention_queue_preserves_unknown_when_policy_unavailable() {
         let head = "a".repeat(40);
         let mut open = pr_detail(7, 9);
