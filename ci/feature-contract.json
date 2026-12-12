@@ -199,7 +199,8 @@
       "tui::tests::refresh_rejects_old_wrong_scope_and_partial_observations",
       "tui::tests::focus_refresh_requires_regain_cooldown_idle_and_has_session_cap",
       "tui::tests::resize_preserves_historical_selection_filter_and_focus",
-      "tui::tests::historical_attention_keeps_unknown_visible_during_search"
+      "tui::tests::historical_attention_keeps_unknown_visible_during_search",
+      "tui::tests::contrast_palettes_preserve_content_selection_and_unknowns"
     ],
     "winget": [
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",

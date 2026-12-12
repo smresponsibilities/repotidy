@@ -4,7 +4,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
@@ -55,6 +55,34 @@ fn historical_count(report: &Value, field: &str) -> String {
         .map_or_else(|| "UNKNOWN".into(), |count| count.to_string())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Contrast {
+    #[default]
+    Terminal,
+    Dark,
+    Light,
+}
+
+impl Contrast {
+    fn next(self) -> Self {
+        match self {
+            Self::Terminal => Self::Dark,
+            Self::Dark => Self::Light,
+            Self::Light => Self::Terminal,
+        }
+    }
+
+    fn style(self) -> Option<Style> {
+        let black = Color::Rgb(0, 0, 0);
+        let white = Color::Rgb(255, 255, 255);
+        match self {
+            Self::Terminal => None,
+            Self::Dark => Some(Style::default().fg(white).bg(black)),
+            Self::Light => Some(Style::default().fg(black).bg(white)),
+        }
+    }
+}
+
 pub struct Dashboard {
     heading: String,
     snapshot: Snapshot,
@@ -65,6 +93,7 @@ pub struct Dashboard {
     query: String,
     searching: bool,
     focused: bool,
+    contrast: Contrast,
 }
 
 impl Dashboard {
@@ -140,6 +169,7 @@ impl Dashboard {
             query: String::new(),
             searching: false,
             focused: true,
+            contrast: Contrast::default(),
         }
     }
 
@@ -261,6 +291,9 @@ impl Dashboard {
                 self.query.clear();
             }
             KeyCode::Char('/') => self.searching = true,
+            KeyCode::Char('h') if key.modifiers.is_empty() => {
+                self.contrast = self.contrast.next();
+            }
             KeyCode::Char('x') => {
                 self.query.clear();
                 self.cursor = 0;
@@ -295,6 +328,14 @@ impl Dashboard {
     }
 
     fn draw(&self, frame: &mut Frame<'_>) {
+        self.draw_content(frame);
+        if let Some(style) = self.contrast.style() {
+            let area = frame.area();
+            frame.buffer_mut().set_style(area, style);
+        }
+    }
+
+    fn draw_content(&self, frame: &mut Frame<'_>) {
         let area = frame.area();
         if area.width < 20 || area.height < 8 {
             frame.render_widget(Paragraph::new("Resize terminal. q: quit"), area);
@@ -372,7 +413,7 @@ impl Dashboard {
                 },
                 inert(&self.query),
                 self.refresh_status
-                    .unwrap_or("Tab/←/→ view | ↑↓ scroll | x clear | q quit")
+                    .unwrap_or("Tab/←/→ view | ↑↓ scroll | h contrast | x clear | q quit")
             )),
             areas[2],
         );
@@ -728,6 +769,52 @@ mod tests {
         assert!(!filtered.contains("fixture/other"));
         assert_eq!(dashboard.rows[5].len(), 3);
         assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn contrast_palettes_preserve_content_selection_and_unknowns() {
+        let snapshot = crate::report::demo();
+        let mut dashboard = Dashboard::new(&snapshot, None, None, None);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let black = Color::Rgb(0, 0, 0);
+        let white = Color::Rgb(255, 255, 255);
+        for tab in TABS {
+            assert!(dashboard.select_view(tab));
+            let original = render_text(&dashboard, 100, 18).unwrap();
+            assert!(original.contains("NOT LIVE AUTHORITY"));
+            for (contrast, fg, bg) in [
+                (Contrast::Dark, white, black),
+                (Contrast::Light, black, white),
+            ] {
+                assert!(!dashboard.key(key(KeyCode::Char('h'))));
+                assert_eq!(dashboard.contrast, contrast);
+                assert_eq!(render_text(&dashboard, 100, 18).unwrap(), original);
+                for (width, height) in [(100, 18), (10, 4)] {
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|frame| dashboard.draw(frame)).unwrap();
+                    let cells = &terminal.backend().buffer().content;
+                    assert!(cells.iter().all(|cell| cell.fg == fg && cell.bg == bg));
+                    if width == 100 && !dashboard.filtered().is_empty() {
+                        assert!(cells
+                            .iter()
+                            .any(|cell| cell.modifier.contains(Modifier::BOLD)));
+                    }
+                }
+            }
+            assert!(!dashboard.key(key(KeyCode::Char('h'))));
+            assert_eq!(dashboard.contrast, Contrast::Terminal);
+            assert_eq!(render_text(&dashboard, 100, 18).unwrap(), original);
+        }
+        assert!(dashboard.select_view("Attention"));
+        assert!(!dashboard.key(key(KeyCode::Char('/'))));
+        assert!(!dashboard.key(key(KeyCode::Char('h'))));
+        assert_eq!(dashboard.query, "h");
+        assert_eq!(dashboard.contrast, Contrast::Terminal);
+        assert!(!dashboard.key(key(KeyCode::Enter)));
+        let before = render_text(&dashboard, 100, 18).unwrap();
+        assert!(!dashboard.key(key(KeyCode::Char('h'))));
+        assert_eq!(dashboard.query, "h");
+        assert_eq!(render_text(&dashboard, 100, 18).unwrap(), before);
     }
 
     #[test]
