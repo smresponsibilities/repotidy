@@ -686,3 +686,94 @@ fn real_partial_clone_and_promisor_config_refuse_complete_capture() {
     assert!(!destination.join("capture.json").exists());
     assert!(!destination.join("repository.bundle").exists());
 }
+
+#[test]
+fn unique_branch_and_tag_survive_capture_but_single_branch_is_local_only() {
+    use repotidy_core::backup::{parse_refs, CaptureManifest};
+    use repotidy_core::git_capture::capture_trusted_bundle;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let main = fixture.commit("base", "base\n");
+    fixture.git(&fixture.repo, &["switch", "-qc", "unique"]);
+    let unique = fixture.commit("unique work", "unique\n");
+    assert_ne!(main, unique);
+    fixture.git(&fixture.repo, &["tag", "-am", "unique tag", "unique-tag"]);
+    fixture.git(&fixture.repo, &["switch", "-q", "main"]);
+    let single = fixture.root.join("single");
+    let source_arg = fixture.repo.to_str().unwrap();
+    let single_arg = single.to_str().unwrap();
+    let result = fixture
+        .command(
+            &fixture.root,
+            &[
+                "clone",
+                "--no-local",
+                "--single-branch",
+                "--branch",
+                "unique",
+                "--no-tags",
+                source_arg,
+                single_arg,
+            ],
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    fixture.git(
+        &single,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://invalid.example/never-push",
+        ],
+    );
+    let remote = fixture.git(&single, &["remote", "get-url", "origin"]);
+    let push = fixture.git(&single, &["remote", "get-url", "--push", "origin"]);
+    assert_ne!(remote, push);
+    assert_eq!(push, b"https://invalid.example/never-push\n");
+    let source_refs = parse_refs(&fixture.refs(&fixture.repo)).unwrap();
+    let single_refs = parse_refs(&fixture.refs(&single)).unwrap();
+    assert_eq!(source_refs.len(), 3);
+    assert_eq!(source_refs[b"refs/heads/main".as_slice()], main);
+    assert_eq!(source_refs[b"refs/heads/unique".as_slice()], unique);
+    assert!(source_refs.contains_key(b"refs/tags/unique-tag".as_slice()));
+    assert_eq!(single_refs.len(), 2);
+    assert!(!single_refs.contains_key(b"refs/remotes/origin/main".as_slice()));
+    assert!(!single_refs.contains_key(b"refs/tags/unique-tag".as_slice()));
+    assert_eq!(single_refs[b"refs/heads/unique".as_slice()], unique);
+
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let limit = 64 * 1024 * 1024;
+    let timeout = Duration::from_secs(60);
+    for (source, label, count) in [(&fixture.repo, "full", 3), (&single, "single-local", 2)] {
+        let source = fs::canonicalize(source).unwrap();
+        let dest = root.join(label);
+        let before = fixture.refs(&source);
+        let evidence = capture_trusted_bundle(&git, &source, &dest, limit, timeout).unwrap();
+        assert!(evidence.git_objects_verified);
+        assert_eq!(evidence.exact_refs, count);
+        assert!(!evidence.complete_backup);
+        assert!(!evidence.local_files_verified);
+        assert!(!evidence.forge_metadata_verified);
+        assert_eq!(fixture.refs(&source), before);
+        let manifest = CaptureManifest::read(&dest.join("capture.json")).unwrap();
+        assert_eq!(manifest.evidence, evidence);
+    }
+    assert_eq!(
+        fixture.git(&single, &["remote", "get-url", "origin"]),
+        remote
+    );
+    assert_eq!(
+        fixture.git(&single, &["remote", "get-url", "--push", "origin"]),
+        push
+    );
+}

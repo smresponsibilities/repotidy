@@ -60,3 +60,7 @@ All 54 cases are reconciled against the source research, not invented new requir
 | RT-U33 | Retention property checks | `retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale`; `retention::tests::digest_is_order_independent_and_changes_with_bound_observations` | PASS | 27 independent gates; no destructive authority. |
 
 Case-level totals: PASS 18; PARTIAL 25; NOT RUN 10; BLOCKED 1. The 58 compound criteria remain separately tracked. No live mutation, pilot or full release certification implied.
+
+### New fixture candidates
+
+RT-C07 / RT-U03 / RT-U15 / RT-U19: actual local Git bundle/ref experiment passed with distinct fetch/push URLs and omitted remote default ref/tag. Production Rust fixture `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` is authored and mandatory, not executed yet. It tests local capture, not remote identity resolution. The new unavailable protection path test is a proxy for an unavailable registered machine; no networked machine enumeration implemented. RT-U20 remains NOT RUN (local signing tool missing).

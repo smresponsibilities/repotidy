@@ -53,7 +53,8 @@
       "github::tests::wider_network_detects_other_author_pull_into_sibling_fork"
     ],
     "discovery": [
-      "discovery::tests::opt_in_marker_discovery_never_reads_git_file"
+      "discovery::tests::opt_in_marker_discovery_never_reads_git_file",
+      "discovery::tests::unavailable_registered_protection_root_never_claims_coverage"
     ],
     "forge_capture": [
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
@@ -280,7 +281,8 @@
     "safety": [
       "locked_worktree_and_untracked_bundle_exclusion",
       "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs",
-      "real_partial_clone_and_promisor_config_refuse_complete_capture"
+      "real_partial_clone_and_promisor_config_refuse_complete_capture",
+      "unique_branch_and_tag_survive_capture_but_single_branch_is_local_only"
     ]
   }
 }

@@ -271,6 +271,24 @@ mod tests {
         assert!(result.candidates.iter().any(|c| c.kind == Kind::BareMarker));
     }
     #[test]
+    fn unavailable_registered_protection_root_never_claims_coverage() {
+        let root = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(root.path()).unwrap();
+        fs::create_dir_all(base.join("known").join(".git")).unwrap();
+        let missing = base.join("unavailable-machine");
+        let result = discover(&base, &[missing.clone()], 4, 100);
+        assert!(!result.complete());
+        assert!(result.warnings.contains(&Warning::RootInvalid));
+        assert!(result.candidates.is_empty());
+        assert_eq!(result.visited, 0);
+        let report = result.json();
+        assert_eq!(report["marker_traversal_complete"], false);
+        assert_eq!(report["retention_authorized"], false);
+        assert_eq!(report["identity_verified"], false);
+        assert!(!missing.exists());
+    }
+
+    #[test]
     fn protected_and_budget_are_partial() {
         let root = tempfile::tempdir().unwrap();
         let base = fs::canonicalize(root.path()).unwrap();
