@@ -1809,11 +1809,11 @@ impl Github {
             }
             let repo = &page["data"]["repository"];
             let pull = &repo["pullRequest"];
-            if repo["databaseId"].as_u64() != Some(repository_id)
+            if graph_id(&repo["fullDatabaseId"]) != Some(repository_id)
                 || !repo["nameWithOwner"]
                     .as_str()
                     .is_some_and(|name| name.eq_ignore_ascii_case(path))
-                || pull["databaseId"].as_u64() != Some(id)
+                || graph_id(&pull["fullDatabaseId"]) != Some(id)
                 || pull["number"].as_u64() != Some(issue.number)
                 || pull["headRefOid"].as_str() != Some(head)
                 || pull["state"] != state
@@ -1887,7 +1887,7 @@ impl Github {
                 if node["id"].as_str() != Some(thread.id.as_str())
                     || node["isResolved"].as_bool() != Some(thread.resolved)
                     || node["isOutdated"].as_bool() != Some(thread.outdated)
-                    || graph_id(&node["repository"]["databaseId"]) != Some(repository_id)
+                    || graph_id(&node["repository"]["fullDatabaseId"]) != Some(repository_id)
                     || graph_id(&pull["fullDatabaseId"]) != Some(snapshot.pull_id)
                     || pull["number"].as_u64() != Some(snapshot.number)
                     || pull["headRefOid"].as_str() != Some(snapshot.head_sha.as_str())

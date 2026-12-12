@@ -591,7 +591,7 @@ impl Github {
         number: u64,
         cursor: Option<&str>,
     ) -> Result<serde_json::Value, Failure> {
-        const QUERY: &str = "query ReviewThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){databaseId nameWithOwner pullRequest(number:$number){databaseId number headRefOid state isDraft reviewThreads(first:50,after:$cursor){totalCount nodes{id isResolved isOutdated} pageInfo{hasNextPage endCursor}}}}}";
+        const QUERY: &str = "query ReviewThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){fullDatabaseId nameWithOwner pullRequest(number:$number){fullDatabaseId number headRefOid state isDraft reviewThreads(first:50,after:$cursor){totalCount nodes{id isResolved isOutdated} pageInfo{hasNextPage endCursor}}}}}";
         if !crate::inventory::valid_path(path)
             || number == 0
             || number > i32::MAX as u64
@@ -614,7 +614,7 @@ impl Github {
         id: &str,
         cursor: Option<&str>,
     ) -> Result<serde_json::Value, Failure> {
-        const QUERY: &str = "query ReviewThreadComments($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{id isResolved isOutdated repository{databaseId} pullRequest{fullDatabaseId number headRefOid state isDraft} comments(first:50,after:$cursor){totalCount nodes{fullDatabaseId pullRequest{fullDatabaseId}} pageInfo{hasNextPage endCursor}}}}}";
+        const QUERY: &str = "query ReviewThreadComments($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{id isResolved isOutdated repository{fullDatabaseId} pullRequest{fullDatabaseId number headRefOid state isDraft} comments(first:50,after:$cursor){totalCount nodes{fullDatabaseId pullRequest{fullDatabaseId}} pageInfo{hasNextPage endCursor}}}}}";
         if id.is_empty()
             || id.len() > 512
             || id.chars().any(char::is_control)
@@ -1024,7 +1024,7 @@ struct GraphqlInventory<'a> {
     observed: usize,
 }
 
-fn positive_id(value: &serde_json::Value) -> Option<u64> {
+pub(crate) fn positive_id(value: &serde_json::Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| {
@@ -2590,8 +2590,8 @@ mod tests {
         }]));
         let thread = |next: bool, id: &str| {
             deep_json(serde_json::json!({"data":{"repository":{
-                "databaseId":42,"nameWithOwner":"fixture/repo","pullRequest":{
-                    "databaseId":101,"number":1,"headRefOid":"a".repeat(40),
+                "fullDatabaseId":"42","nameWithOwner":"fixture/repo","pullRequest":{
+                    "fullDatabaseId":"101","number":1,"headRefOid":"a".repeat(40),
                     "state":"OPEN","isDraft":false,"reviewThreads":{
                         "totalCount":2,"nodes":[{"id":id,"isResolved":!next,"isOutdated":false}],
                         "pageInfo":{"hasNextPage":next,"endCursor":"cursor-1"}
@@ -2610,7 +2610,7 @@ mod tests {
                 .collect();
             deep_json(serde_json::json!({"data":{"node":{
                 "id":id,"isResolved":id=="thread-2","isOutdated":false,
-                "repository":{"databaseId":42},
+                "repository":{"fullDatabaseId":"42"},
                 "pullRequest":{"fullDatabaseId":"101","number":1,"headRefOid":"a".repeat(40),
                     "state":"OPEN","isDraft":false},
                 "comments":{"totalCount":total,"nodes":nodes,
@@ -3382,11 +3382,13 @@ mod tests {
         let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
         body["state"] = "open".into();
         body["merged"] = false.into();
+        body["id"] = 4294967803u64.into();
+        body["base"]["repo"]["id"] = 4294967337u64.into();
         open.2 = body.to_string();
         let page = |next: bool, cursor: &str, id: &str| {
             deep_json(serde_json::json!({"data":{"repository":{
-                "databaseId":41,"nameWithOwner":"upstream/project","pullRequest":{
-                    "databaseId":507,"number":7,"headRefOid":"a".repeat(40),
+                "fullDatabaseId":"4294967337","nameWithOwner":"upstream/project","pullRequest":{
+                    "fullDatabaseId":"4294967803","number":7,"headRefOid":"a".repeat(40),
                     "state":"OPEN","isDraft":false,"reviewThreads":{
                         "totalCount":2,"nodes":[{"id":id,"isResolved":false,"isOutdated":false}],
                         "pageInfo":{"hasNextPage":next,"endCursor":cursor}
@@ -3403,7 +3405,7 @@ mod tests {
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         let report = client
-            .review_threads_report("upstream/project", 41, 7, 3)
+            .review_threads_report("upstream/project", 4294967337, 7, 3)
             .unwrap();
         assert_eq!(report["coverage_complete"], true);
         assert_eq!(report["unresolved"], 2);
@@ -3420,7 +3422,7 @@ mod tests {
         ]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         let report = client
-            .review_threads_report("upstream/project", 41, 7, 3)
+            .review_threads_report("upstream/project", 4294967337, 7, 3)
             .unwrap();
         assert_eq!(report["coverage_complete"], false);
         assert_eq!(report["observed_threads"], 1);

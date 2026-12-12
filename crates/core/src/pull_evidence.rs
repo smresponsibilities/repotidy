@@ -778,11 +778,11 @@ impl Github {
             }
             let repo = &page["data"]["repository"];
             let pull = &repo["pullRequest"];
-            if repo["databaseId"].as_u64() != Some(base_id)
+            if crate::github::positive_id(&repo["fullDatabaseId"]) != Some(base_id)
                 || !repo["nameWithOwner"]
                     .as_str()
                     .is_some_and(|name| name.eq_ignore_ascii_case(path))
-                || pull["databaseId"].as_u64() != Some(pr.provider_pr_id)
+                || crate::github::positive_id(&pull["fullDatabaseId"]) != Some(pr.provider_pr_id)
                 || pull["number"].as_u64() != Some(number)
                 || pull["headRefOid"].as_str() != Some(pr.head_sha.as_str())
                 || pull["state"] != "OPEN"

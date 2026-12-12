@@ -110,3 +110,5 @@ Consented real-account pilot, disposable remote mutation authorization, physical
 Windows native and application credential jobs at 390ba43 failed again; diagnostics identified module autoload failure. Module-independent ACL implementation authored after 7aa9cdb, verification pending. Gate 9.4 remains failed until exact native proof.
 
 The integrated synthetic D1/D2/D3 fixture has now been authored and made mandatory; execution and real task comparison remain pending. Existing historical scorecard rows are not superseded by unexecuted code.
+
+[7aa9cdb candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48938978946/job/150519083481): 280 ordinary Rust tests passed; mandatory renamed/cancelled HTTP trace, historical JSON golden and early malformed parent fixture all passed. Criteria 3.1, 3.3 and 9.3 have stronger evidence but complete compound gates remain open. 64-bit GraphQL thread identity change authored, pending execution. Integrated fixture formatting was corrected from the actual CI export; no test passed yet for that fixture.
