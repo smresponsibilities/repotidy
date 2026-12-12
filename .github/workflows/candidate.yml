@@ -57,6 +57,12 @@ jobs:
           PYTHONPATH=ci python -c 'from pathlib import Path; from installed_e2e import require_coverage; require_coverage(Path("evidence/tests.log").read_text(), "linux-candidate", Path("evidence"))'
       - name: Real bounded ext4 filesystem exhaustion and prior backup recovery
         run: bash ci/storage-exhaustion.sh
+      - name: Verify signed Git fixture explicitly on native Linux
+        run: |
+          set -euo pipefail
+          command -v ssh-keygen
+          cargo test --locked -p repotidy-core --test git_fixture signed_commit_bundle_preserves_signature_and_exact_ref -- --exact --nocapture 2>&1 | tee evidence/signed-git.log
+          grep -F '1 passed; 0 failed' evidence/signed-git.log
       - name: Build and execute installed CLI fixture on Linux
         run: |
           cargo build --workspace --release --locked

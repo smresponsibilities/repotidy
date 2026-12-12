@@ -64,3 +64,5 @@ Case-level totals: PASS 18; PARTIAL 25; NOT RUN 10; BLOCKED 1. The 58 compound c
 ### New fixture candidates
 
 RT-C07 / RT-U03 / RT-U15 / RT-U19: actual local Git bundle/ref experiment passed with distinct fetch/push URLs and omitted remote default ref/tag. Production Rust fixture `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` is authored and mandatory, not executed yet. It tests local capture, not remote identity resolution. The new unavailable protection path test is a proxy for an unavailable registered machine; no networked machine enumeration implemented. RT-U20 remains NOT RUN (local signing tool missing).
+
+RT-U20: actual SSH-signed Git commit preservation regression authored for native Linux candidate, with mandatory exact invocation; execution pending. No claim of cross-platform signed-log parsing or production signing.

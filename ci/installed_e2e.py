@@ -142,8 +142,11 @@ def repeat_release_workflow(run, root, out, name):
         for i, row in enumerate(inputs):
             run(f"repeat_workflow_{index}_retry_{i}", record, 2, json.dumps(row))
         retry_seconds = time.perf_counter() - start
-        with sqlite3.connect(db) as conn:
+        conn = sqlite3.connect(db)
+        try:
             count = conn.execute("SELECT count(*) FROM release_observation").fetchone()[0]
+        finally:
+            conn.close()
         assert count == len(expected)
         report["phases"].append({
             "version": version, "explicit_checklist_assignments": len(inputs),

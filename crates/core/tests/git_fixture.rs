@@ -777,3 +777,86 @@ fn unique_branch_and_tag_survive_capture_but_single_branch_is_local_only() {
         push
     );
 }
+
+// Explicit Linux signing-tool fixture, also required separately by candidate CI.
+// The private signing key is newly generated and never included in the repository.
+#[cfg(target_os = "linux")]
+#[test]
+fn signed_commit_bundle_preserves_signature_and_exact_ref() {
+    use repotidy_core::git_capture::capture_trusted_bundle;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let key = fixture.root.join("signing-fixture");
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let public = fs::read_to_string(key.with_extension("pub")).unwrap();
+    let signers = fixture.root.join("allowed-signers");
+    fs::write(
+        &signers,
+        format!("fixture@example.invalid {}", public.trim_end()),
+    )
+    .unwrap();
+    fixture.git(&fixture.repo, &["config", "gpg.format", "ssh"]);
+    fixture.git(
+        &fixture.repo,
+        &["config", "user.signingkey", key.to_str().unwrap()],
+    );
+    fixture.git(
+        &fixture.repo,
+        &["config", "gpg.ssh.allowedSignersFile", signers.to_str().unwrap()],
+    );
+    fs::write(fixture.repo.join("code.txt"), "signed fixture\n").unwrap();
+    fixture.git(&fixture.repo, &["add", "code.txt"]);
+    fixture.git(&fixture.repo, &["commit", "-q", "-S", "-m", "signed"]);
+    let oid = fixture.oid("HEAD");
+    fixture.git(&fixture.repo, &["verify-commit", &oid]);
+    // Enable human signature decoration in local config. The product's
+    // for-each-ref evidence must not depend on decorated log text.
+    fixture.git(&fixture.repo, &["config", "log.showSignature", "true"]);
+
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let dest = root.join("capture");
+    let evidence = capture_trusted_bundle(
+        &git,
+        &source,
+        &dest,
+        64 * 1024 * 1024,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert!(evidence.git_objects_verified);
+    assert_eq!(evidence.exact_refs, 1);
+    assert!(!evidence.complete_backup);
+    let restored = root.join("restored");
+    let bundle = dest.join("repository.bundle");
+    let result = fixture
+        .command(
+            &root,
+            &["clone", "-q", "--mirror", bundle.to_str().unwrap(), restored.to_str().unwrap()],
+        )
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert_eq!(fixture.refs(&restored), fixture.refs(&source));
+    let config = format!("gpg.ssh.allowedSignersFile={}", signers.display());
+    fixture.git(
+        &restored,
+        &["-c", "gpg.format=ssh", "-c", &config, "verify-commit", &oid],
+    );
+    assert_eq!(
+        fixture.git(&restored, &["cat-file", "commit", &oid]),
+        fixture.git(&source, &["cat-file", "commit", &oid])
+    );
+}
