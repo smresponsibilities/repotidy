@@ -286,18 +286,52 @@ def installed_cli(binary, name, out):
                                       "author":payload["scope"]["actor"],"number":7,"provider_pr_id":71,
                                       "head_sha":"a"*40,"observed_at":10},
                               "actor":"contributor","action":"review_requested","merge_authorized":False}]}
+        # Provider/user content is inert. Valid historical rows intentionally
+        # discard arbitrary titles, refs, body and unknown fields.
+        hostile_title = "fixture-title-\x1b]52;c;SYNTHETIC_CLIPBOARD\x07\u202e"
+        hostile_ref = "fixture-branch-$(echo_SYNTHETIC_NOT_A_COMMAND)"
+        attention["rows"][0]["pull"]["title"] = hostile_title
+        attention["rows"][0]["pull"]["stack_binding"] = {
+            "base_ref": "main", "base_sha": "b"*40, "head_ref": hostile_ref}
         attention_file.write_text(json.dumps(attention))
         attention_args = ["tui","--db",db,"--actor","1","--selection","2","--attention",attention_file,
                           "--view","attention","--render","100","18"]
         screen = run("tui_attention_import",attention_args,2)
         assert "UNVERIFIED IMPORT" in screen and "current actor UNKNOWN" in screen
+        assert "Historical contributor | review_requested" in screen
+        assert "fixture/repo #7" in screen
+        assert "\x1b" not in screen and "\u202e" not in screen
+        assert "fixture-title-" not in screen and "fixture-branch-" not in screen
         attention_db = root / "attention.db"
         record_attention = ["attention","record","--db",attention_db,"--actor","1","--selection","2","--revision","1","--stdin","--json"]
         persisted = json.loads(run("attention_record",record_attention,2,json.dumps(attention)))
-        assert persisted["live_authority"] is False
+        expected_attention = {
+            "schema_version": 1, "scope": payload["scope"],
+            "completeness": "historical", "provenance": "unverified_import",
+            "rows": [{"path": "fixture/repo", "upstream": {"host": "github.com", "provider_id": 42},
+                      "number": 7, "provider_pr_id": 71, "head": "a"*40,
+                      "observed_at_unix": 10, "historical_actor": "contributor",
+                      "historical_action": "review_requested", "current_actor": "unknown",
+                      "merge_authorized": False}],
+            "observed_count": 1, "live_authority": False, "absence_proven": False,
+            "remote_mutation": False,
+        }
+        assert persisted == expected_attention
         run("attention_record_retry",record_attention,2,json.dumps(attention))
+        attention_before = hashlib.sha256(attention_db.read_bytes()).hexdigest()
+        invalid_attention = json.loads(json.dumps(attention))
+        invalid_attention["rows"][0]["pull"]["upstream_path"] = "fixture/\x1b[2J"
+        attention_file.write_text(json.dumps(invalid_attention))
+        run("tui_hostile_attention_path_refused", attention_args, 4)
+        next_revision = record_attention.copy()
+        next_revision[next_revision.index("--revision")+1] = "2"
+        rejected = run("attention_hostile_path_refused", next_revision, 5, json.dumps(invalid_attention))
+        assert rejected == ""
+        assert hashlib.sha256(attention_db.read_bytes()).hexdigest() == attention_before
+        attention_file.write_text(json.dumps(attention))
         stored = json.loads(run("attention_history",["attention","history","--db",attention_db,"--actor","1","--selection","2","--json"],2))
         assert stored == persisted
+        assert "fixture-title-" not in json.dumps(stored) and "fixture-branch-" not in json.dumps(stored)
         assert run("attention_history_other_scope",["attention","history","--db",attention_db,"--actor","1","--selection","3","--json"],2) == ""
         screen = run("tui_attention_db",["tui","--db",db,"--actor","1","--selection","2","--attention-db",attention_db,"--view","attention","--render","100","18"],2)
         assert "UNVERIFIED IMPORT" in screen
@@ -354,7 +388,25 @@ def installed_cli(binary, name, out):
             ledger.chmod(0o600)
         ledger_before = hashlib.sha256(ledger.read_bytes()).hexdigest()
         knowledge = json.loads(run("knowledge_index",["knowledge","list","--db",ledger,"--json"],2))
-        assert knowledge["upstreams"][0]["path"] == "fixture/upstream"
+        assert knowledge == {
+            "schema_version": 1, "scope": "selected_local_ledger",
+            "completeness": "historical", "truncated": False,
+            "upstreams": [{"id": {"host": "github.com", "provider_id": 42},
+                           "path": "fixture/upstream"}],
+            "live_authority": False, "remote_mutation": False,
+        }
+        recipe_args = ["knowledge", "show", "--db", ledger, "github.com", "42", "private", "1", "--json"]
+        expected_recipe = {
+            "schema_version": 1, "scope": "selected_local_ledger",
+            "completeness": "historical", "upstream": {"host": "github.com", "provider_id": 42},
+            "name": "private", "revision": 1, "body": "fixture-private-recipe-body",
+            "live_authority": False, "remote_mutation": False,
+        }
+        assert json.loads(run("knowledge_recipe_golden", recipe_args, 2)) == expected_recipe
+        recipe_args[-2] = "2"
+        expected_recipe["revision"] = 2
+        expected_recipe["body"] = None
+        assert json.loads(run("knowledge_missing_revision_golden", recipe_args, 2)) == expected_recipe
         knowledge_request = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":modern_meta,"name":"knowledge_index"}}
         knowledge_mcp = ["mcp","--db",db,"--actor","1","--selection","2"]
         knowledge_result = json.loads(run("mcp_knowledge",knowledge_mcp+["--ledger",ledger],2,json.dumps(knowledge_request)+"\n"))["result"]["structuredContent"]
@@ -379,7 +431,14 @@ def installed_cli(binary, name, out):
         assert not portable.exists()
         assert "fixture-private-recipe-body" not in run("ledger_export_private",export_args+["--include-private"],0)
         original_portable = portable.read_bytes()
-        assert "fixture-private-recipe-body" in original_portable.decode("utf-8")
+        assert json.loads(original_portable) == {
+            "schema_version": 1,
+            "upstreams": [["github.com", "42", "fixture/upstream"]],
+            "aliases": [["github.com", "42", "fixture/upstream"]],
+            "workspaces": [],
+            "recipes": [["github.com", "42", "private", 1, "fixture-private-recipe-body"]],
+            "contributions": [], "events": [],
+        }
         run("ledger_export_no_overwrite",export_args+["--include-private"],5)
         assert portable.read_bytes() == original_portable
         restored = private / "restored.db"
@@ -438,6 +497,8 @@ def installed_cli(binary, name, out):
         evidence_input = "".join(json.dumps(m)+"\n" for m in evidence_calls)
         evidence = [json.loads(line) for line in run("mcp_selected_evidence",selected_mcp,2,evidence_input).splitlines()]
         assert evidence[0]["result"]["structuredContent"] == stored
+        assert "fixture-title-" not in json.dumps(evidence[0])
+        assert "fixture-branch-" not in json.dumps(evidence[0])
         selected_queue = evidence[1]["result"]["structuredContent"]
         # The independent CLI and MCP sessions may start in different seconds.
         assert selected_queue["scope"] == queue["scope"]
