@@ -1246,6 +1246,7 @@ mod tests {
         let restored = imported.rebuild().unwrap();
         assert_eq!(restored.export_portable().unwrap(), exported);
         let root = tempfile::tempdir().unwrap();
+        crate::private_root::private_fixture(root.path());
         let destination = root.path().join("restored.db");
         let private = root.path().join("ledger.json");
         exported.write_private(&private).unwrap();
