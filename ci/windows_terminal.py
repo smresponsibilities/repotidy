@@ -67,6 +67,16 @@ with tempfile.TemporaryDirectory(prefix="repotidy-conpty-") as tmp:
             expect("not absence proof", start)
             expect("search: z", start)
             expect("NOT LIVE AUTHORITY", start)
+            for mode in ("dark", "lite", "auto"):
+                child.write("h")
+                start = len(transcript)
+                child.setwinsize(6, 100)
+                expect("Resize terminal. q: quit", start)
+                start = len(transcript)
+                child.setwinsize(24, 100)
+                expect("theme: " + mode, start)
+                expect("search: z", start)
+                expect("NOT LIVE AUTHORITY", start)
             child.write(exit_key)
             deadline = time.monotonic() + 15
             while child.isalive():
@@ -74,7 +84,8 @@ with tempfile.TemporaryDirectory(prefix="repotidy-conpty-") as tmp:
                 pump()
             assert child.exitstatus == 2, (name, child.exitstatus)
             results.append({"exit":name,"returncode":2,"navigation":True,
-                            "resize_preserved_selection_and_filter":True})
+                            "resize_preserved_selection_and_filter":True,
+                            "contrast_cycle_preserved_filter":True})
         finally:
             if child is not None:
                 if child.isalive():

@@ -72,6 +72,14 @@ impl Contrast {
         }
     }
 
+    fn label(self) -> &'static str {
+        match self {
+            Self::Terminal => "auto",
+            Self::Dark => "dark",
+            Self::Light => "lite",
+        }
+    }
+
     fn style(self) -> Option<Style> {
         let black = Color::Rgb(0, 0, 0);
         let white = Color::Rgb(255, 255, 255);
@@ -349,8 +357,21 @@ impl Dashboard {
                 Constraint::Length(2),
             ])
             .split(area);
-        frame.render_widget(
-            Paragraph::new(format!(
+        let compact = area.width < 60;
+        let heading = if compact {
+            format!(
+                "{} [{}]\nNOT LIVE AUTHORITY",
+                if self.refresh_status.is_some() && self.tab < 3
+                    && self.heading.starts_with("SESSION OBSERVATION")
+                {
+                    "SESSION"
+                } else {
+                    "STALE"
+                },
+                TABS[self.tab]
+            )
+        } else {
+            format!(
                 "{}\n[{}]  {}/{}{}",
                 self.heading,
                 TABS[self.tab],
@@ -361,15 +382,21 @@ impl Dashboard {
                 } else {
                     ""
                 }
-            ))
-            .block(Block::default().borders(Borders::BOTTOM)),
+            )
+        };
+        frame.render_widget(
+            Paragraph::new(heading).block(Block::default().borders(Borders::BOTTOM)),
             areas[0],
         );
         let rows = self.filtered();
         let visible = usize::from(areas[1].height.saturating_sub(2)).max(1);
         let first = self.cursor.saturating_sub(visible.saturating_sub(1));
         let items: Vec<_> = if rows.is_empty() {
-            vec![ListItem::new("No matching rows (not absence proof)")]
+            vec![ListItem::new(if compact {
+                "Not absence proof"
+            } else {
+                "No matching rows (not absence proof)"
+            })]
         } else {
             rows.iter()
                 .enumerate()
@@ -387,23 +414,31 @@ impl Dashboard {
                 })
                 .collect()
         };
-        let title = format!(
-            "{} of {} | NOT LIVE AUTHORITY{}",
-            rows.len(),
-            self.rows[self.tab].len(),
+        let title = if compact {
             if self.tab == 5 {
-                " | CURRENT ACTOR UNKNOWN"
+                "ACTOR UNKNOWN".into()
             } else {
-                ""
+                format!("{} of {}", rows.len(), self.rows[self.tab].len())
             }
-        );
+        } else {
+            format!(
+                "{} of {} | NOT LIVE AUTHORITY{}",
+                rows.len(),
+                self.rows[self.tab].len(),
+                if self.tab == 5 {
+                    " | CURRENT ACTOR UNKNOWN"
+                } else {
+                    ""
+                }
+            )
+        };
         frame.render_widget(
             List::new(items).block(Block::default().borders(Borders::ALL).title(title)),
             areas[1],
         );
         frame.render_widget(
             Paragraph::new(format!(
-                "{} / search: {}\n{}",
+                "{} / theme: {} / search: {}\n{}",
                 if !self.focused {
                     "UNFOCUSED"
                 } else if self.searching {
@@ -411,6 +446,7 @@ impl Dashboard {
                 } else {
                     "READ ONLY"
                 },
+                self.contrast.label(),
                 inert(&self.query),
                 self.refresh_status
                     .unwrap_or("Tab/←/→ view | ↑↓ scroll | h contrast | x clear | q quit")
@@ -788,7 +824,12 @@ mod tests {
             ] {
                 assert!(!dashboard.key(key(KeyCode::Char('h'))));
                 assert_eq!(dashboard.contrast, contrast);
-                assert_eq!(render_text(&dashboard, 100, 18).unwrap(), original);
+                let rendered = render_text(&dashboard, 100, 18).unwrap();
+                assert!(rendered.contains(&format!("theme: {}", contrast.label())));
+                assert_eq!(
+                    rendered.replace(&format!("theme: {}", contrast.label()), "theme: auto"),
+                    original
+                );
                 for (width, height) in [(100, 18), (10, 4)] {
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                     terminal.draw(|frame| dashboard.draw(frame)).unwrap();
@@ -814,7 +855,33 @@ mod tests {
         let before = render_text(&dashboard, 100, 18).unwrap();
         assert!(!dashboard.key(key(KeyCode::Char('h'))));
         assert_eq!(dashboard.query, "h");
-        assert_eq!(render_text(&dashboard, 100, 18).unwrap(), before);
+        assert_eq!(
+            render_text(&dashboard, 100, 18)
+                .unwrap()
+                .replace("theme: dark", "theme: auto"),
+            before
+        );
+    }
+
+    #[test]
+    fn compact_terminal_keeps_authority_and_actor_warnings_visible() {
+        let snapshot = crate::report::demo();
+        let mut dashboard = Dashboard::new(&snapshot, None, None, None);
+        for tab in TABS {
+            assert!(dashboard.select_view(tab));
+            dashboard.query = "no-such-fixture-row".into();
+            for width in 20..60 {
+                for height in [8, 18] {
+                    let rendered = render_text(&dashboard, width, height).unwrap();
+                    assert!(rendered.contains("NOT LIVE AUTHORITY"));
+                    assert!(rendered.contains("STALE"));
+                    assert!(rendered.contains("Not absence proof"));
+                    if tab == "Attention" {
+                        assert!(rendered.contains("ACTOR UNKNOWN"));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

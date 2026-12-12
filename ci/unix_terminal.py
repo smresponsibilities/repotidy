@@ -64,6 +64,17 @@ def interactive_terminal(binary, evidence):
                 expect(b"not absence proof", start)
                 expect(b"search: z", start)
                 expect(b"NOT LIVE AUTHORITY", start)
+                for mode in (b"dark", b"lite", b"auto"):
+                    os.write(master, b"h")
+                    # Resize forces a full redraw, independent of diff/SGR optimization.
+                    start = len(transcript)
+                    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 6, 100, 0, 0))
+                    expect(b"Resize terminal. q: quit", start)
+                    start = len(transcript)
+                    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+                    expect(b"theme: " + mode, start)
+                    expect(b"search: z", start)
+                    expect(b"NOT LIVE AUTHORITY", start)
                 os.write(master, exit_key)
                 deadline = time.monotonic() + 10
                 while process.poll() is None and time.monotonic() < deadline:
@@ -78,7 +89,8 @@ def interactive_terminal(binary, evidence):
                 assert termios.tcgetattr(slave) == original
                 results.append({"exit":name,"returncode":2,
                                 "terminal_restored":True,"navigation":True,
-                                "resize_preserved_selection_and_filter":True})
+                                "resize_preserved_selection_and_filter":True,
+                                "contrast_cycle_preserved_filter":True})
             finally:
                 if process is not None and process.poll() is None:
                     process.kill()
