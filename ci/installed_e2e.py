@@ -69,6 +69,93 @@ def terminal_pty_smoke(binary, root, out, name):
         os.close(slave)
 
 
+def repeat_release_workflow(run, root, out, name):
+    """Automated offline task comparison, not human timing or packaging speed."""
+    import time
+
+    now = int(time.time())
+    db = root / "repeat-workflow.db"
+    scope = ["--db", db, "--actor", "1", "--selection", "2"]
+    record = ["release", "record", *scope, "--stdin", "--json"]
+    queue_args = ["release", "queue", *scope, "--json"]
+    report = {
+        "scope": "synthetic two-product, two-release, three-channel checklist; no network, no human time, no packaging comparison",
+        "phases": [],
+    }
+    expected = {}
+    for index, version in enumerate(("1.0.0", "1.1.0")):
+        start = time.perf_counter()
+        inputs = []
+        for product_id in (41, 42):
+            product = {"host": "github.com", "provider_id": product_id}
+            package = f"Fixture.Product{product_id}"
+            for channel in ("win_get", "scoop", "manual"):
+                old = {"arch": "x64", "sha256": "a" * 64}
+                artifact = {"arch": "x64", "sha256": ("a" if index == 0 else "b") * 64}
+                submission = "none_confirmed"
+                if index == 1 and channel == "win_get":
+                    submission = {"present": {"version": version, "artifact": artifact, "state": "open"}}
+                # Independent fixed checklist: first release installed; second
+                # WinGet has an existing PR, Scoop waits, manual needs update.
+                if index == 0:
+                    decision = ("verified", "none", "installation", "none", now - 2)
+                elif channel == "win_get":
+                    decision = ("awaiting_maintainer", "unknown", "submission", "inspect_existing_submission", now - 5)
+                elif channel == "scoop":
+                    decision = ("awaiting_automation", "automation", "automation_window", "wait_for_automation", now - 5)
+                else:
+                    decision = ("drift", "contributor", "publication_and_submission", "prepare_manual_update", now - 5)
+                expected[(product_id, channel, version)] = decision
+                inputs.append({
+                    "schema_version": 1, "observed_now": now, "max_age": 1200,
+                    "mapping": {"product": product, "channel": channel, "package": package,
+                                "arch": "x64", "stable_only": True, "automatic": channel == "scoop"},
+                    "release": {"product": product, "version": version, "prerelease": False, "artifact": artifact},
+                    "observation": {
+                        "channel": channel, "package": package, "observed_at": now - 5,
+                        "publication": {"published": {"version": "1.0.0", "artifact": old}},
+                        "submission": submission,
+                        "install": {"version": "1.0.0", "artifact": old, "observed_at": now - 2, "succeeded": True},
+                        "auto_wait_until": now + 600 if channel == "scoop" else None,
+                        "manual_exception": False,
+                    },
+                })
+        checklist_seconds = time.perf_counter() - start
+        start = time.perf_counter()
+        for i, row in enumerate(inputs):
+            run(f"repeat_workflow_{index}_record_{i}", record, 2, json.dumps(row))
+        record_seconds = time.perf_counter() - start
+        start = time.perf_counter()
+        queue = json.loads(run(f"repeat_workflow_{index}_queue", queue_args, 2))
+        queue_seconds = time.perf_counter() - start
+        assert queue["submission_authorized"] is False and queue["live_authority"] is False
+        fields = ("state", "actor", "source", "next_action", "observed_at")
+        actual = {
+            (row["product"]["provider_id"], row["channel"], row["version"]):
+                tuple(row["decision"][field] for field in fields)
+            for row in queue["rows"]
+        }
+        assert len(queue["rows"]) == len(expected)
+        assert actual == expected, (actual, expected)
+        # Retry exactly the same release observations. No duplicate history.
+        start = time.perf_counter()
+        for i, row in enumerate(inputs):
+            run(f"repeat_workflow_{index}_retry_{i}", record, 2, json.dumps(row))
+        retry_seconds = time.perf_counter() - start
+        with sqlite3.connect(db) as conn:
+            count = conn.execute("SELECT count(*) FROM release_observation").fetchone()[0]
+        assert count == len(expected)
+        report["phases"].append({
+            "version": version, "explicit_checklist_assignments": len(inputs),
+            "checklist_construction_seconds": checklist_seconds,
+            "repotidy_record_processes": len(inputs), "repotidy_record_seconds": record_seconds,
+            "repotidy_queue_seconds": queue_seconds, "repotidy_retry_seconds": retry_seconds,
+            "retry_rows_added": 0, "retained_rows": count, "decision_errors": 0,
+        })
+    (out / f"repeat-workflow-{name}.json").write_text(json.dumps(report, indent=2))
+    print("RT_REPEAT_WORKFLOW " + json.dumps(report))
+
+
 def installed_cli(binary, name, out):
     """Run actual installed executable; no live credentials or API traffic."""
     binary = Path(binary).resolve()
@@ -295,6 +382,7 @@ def installed_cli(binary, name, out):
         assert len(releases["rows"]) == 4 and releases["installation_verified"] is False
         assert [row["decision"]["state"] for row in releases["rows"]] == ["verified","awaiting_maintainer"]*2
         run("malformed_release", ["release","status","--stdin","--json"],4,"not json")
+        repeat_release_workflow(run, root, out, name)
         run("invalid_recipe", ["knowledge","import","--db",root/"missing-ledger.db","--stdin"],4,"{}")
         assert not (root/"missing-ledger.db").exists()
         run("missing_backup", ["backup","verify-ledger",root/"missing-ledger.db","1","a"*64,"--json"],5)

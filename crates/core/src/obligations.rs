@@ -261,10 +261,20 @@ pub fn evaluate(
         || mapping.package != observed.package
         || release.version.is_empty()
     {
-        return result(State::Blocked, Reason::IdentityMismatch, Actor::Unknown, Source::Binding);
+        return result(
+            State::Blocked,
+            Reason::IdentityMismatch,
+            Actor::Unknown,
+            Source::Binding,
+        );
     }
     if !release.artifact.valid() {
-        return result(State::Blocked, Reason::InvalidArtifact, Actor::Contributor, Source::Release);
+        return result(
+            State::Blocked,
+            Reason::InvalidArtifact,
+            Actor::Contributor,
+            Source::Release,
+        );
     }
     if release.artifact.arch != mapping.arch {
         return result(
@@ -283,30 +293,65 @@ pub fn evaluate(
         );
     }
     if !fresh(observed.observed_at, now, max_age) {
-        return result(State::Unknown, Reason::StaleObservation, Actor::Unknown, Source::Observation);
+        return result(
+            State::Unknown,
+            Reason::StaleObservation,
+            Actor::Unknown,
+            Source::Observation,
+        );
     }
     if observed.manual_exception {
-        return result(State::Blocked, Reason::ManualException, Actor::Unknown, Source::Observation);
+        return result(
+            State::Blocked,
+            Reason::ManualException,
+            Actor::Unknown,
+            Source::Observation,
+        );
     }
     match &observed.publication {
         Publication::Unknown => {
-            return result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown, Source::Publication);
+            return result(
+                State::Unknown,
+                Reason::PublicationUnknown,
+                Actor::Unknown,
+                Source::Publication,
+            );
         }
         Publication::Published { version, artifact } => {
             if let Some(artifact) = artifact {
                 if artifact.arch != mapping.arch {
-                    return result(State::Blocked, Reason::WrongArchitecture, Actor::Unknown, Source::Publication);
+                    return result(
+                        State::Blocked,
+                        Reason::WrongArchitecture,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 }
                 if !artifact.valid() {
-                    return result(State::Blocked, Reason::InvalidArtifact, Actor::Unknown, Source::Publication);
+                    return result(
+                        State::Blocked,
+                        Reason::InvalidArtifact,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 }
             }
             if version == &release.version {
                 let Some(artifact) = artifact else {
-                    return result(State::Unknown, Reason::ArtifactUnknown, Actor::Unknown, Source::Publication);
+                    return result(
+                        State::Unknown,
+                        Reason::ArtifactUnknown,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 };
                 if !artifact.matches(&release.artifact) {
-                    return result(State::Blocked, Reason::ChecksumMismatch, Actor::Unknown, Source::Publication);
+                    return result(
+                        State::Blocked,
+                        Reason::ChecksumMismatch,
+                        Actor::Unknown,
+                        Source::Publication,
+                    );
                 }
                 if let Some(install) = &observed.install {
                     if install.version == release.version
@@ -380,9 +425,12 @@ pub fn evaluate(
                     Actor::Unknown,
                     Source::PublicationAndSubmission,
                 ),
-                SubmissionState::Rejected => {
-                    result(State::Blocked, Reason::PreviousRejection, Actor::Unknown, Source::Submission)
-                }
+                SubmissionState::Rejected => result(
+                    State::Blocked,
+                    Reason::PreviousRejection,
+                    Actor::Unknown,
+                    Source::Submission,
+                ),
             };
         }
         Submission::NoneConfirmed => {}
@@ -395,11 +443,26 @@ pub fn evaluate(
                 Actor::Automation,
                 Source::AutomationWindow,
             ),
-            None => result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown, Source::AutomationWindow),
-            Some(_) => result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor, Source::AutomationWindow),
+            None => result(
+                State::Unknown,
+                Reason::PublicationUnknown,
+                Actor::Unknown,
+                Source::AutomationWindow,
+            ),
+            Some(_) => result(
+                State::Drift,
+                Reason::ManualUpdateNeeded,
+                Actor::Contributor,
+                Source::AutomationWindow,
+            ),
         };
     }
-    result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor, Source::PublicationAndSubmission)
+    result(
+        State::Drift,
+        Reason::ManualUpdateNeeded,
+        Actor::Contributor,
+        Source::PublicationAndSubmission,
+    )
 }
 
 #[derive(Deserialize, Serialize)]
