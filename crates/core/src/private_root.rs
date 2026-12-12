@@ -6,12 +6,14 @@ use std::path::Path;
 #[cfg(windows)]
 const VERIFY: &str = r#"
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 try {
     $path = $env:REPOTIDY_ACL_TARGET
-    $item = Get-Item -LiteralPath $path -Force
-    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
+    $item = [IO.DirectoryInfo]::new($path)
+    if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl = Get-Acl -LiteralPath $path
+    $sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner
+    $acl = $item.GetAccessControl($sections)
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 4 }
     if (-not $acl.AreAccessRulesCanonical) { exit 4 }
     $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
@@ -35,7 +37,7 @@ try {
     }
     if (-not $hasInheritedOwnerAccess) { exit 4 }
     exit 0
-} catch { exit 5 }
+} catch { [Console]::Error.WriteLine($_.Exception.GetType().FullName); exit 5 }
 "#;
 
 // Windows PowerShell expects UTF-16LE Base64 for -EncodedCommand. Encode only
@@ -102,6 +104,8 @@ fn run_script(path: &Path, script: &str) -> bool {
     if !exe.is_absolute() || !exe.is_file() {
         return false;
     }
+    // Do not inherit PowerShell 7 or user-controlled module search paths.
+    let modules = exe.parent().expect("absolute system executable").join("Modules");
     let encoded = encoded_script(script);
     let Ok(mut child) = Command::new(exe)
         .args([
@@ -111,6 +115,7 @@ fn run_script(path: &Path, script: &str) -> bool {
             "-EncodedCommand",
             &encoded,
         ])
+        .env("PSModulePath", modules)
         .env("REPOTIDY_ACL_TARGET", value)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -178,13 +183,14 @@ pub(crate) fn private_fixture(path: &Path) {
     {
         const PRIVATE: &str = r#"
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetOwner($sid)
 $acl.SetAccessRuleProtection($true, $false)
 $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
 $acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
+[IO.DirectoryInfo]::new($env:REPOTIDY_ACL_TARGET).SetAccessControl($acl)
 "#;
         assert!(run_script(path, PRIVATE));
         assert!(backup_root_allowed(path));
@@ -212,13 +218,14 @@ mod tests {
             std::fs::create_dir(&fixture).unwrap();
             const PRIVATE: &str = r#"
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetOwner($sid)
 $acl.SetAccessRuleProtection($true, $false)
 $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
 $acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
+[IO.DirectoryInfo]::new($env:REPOTIDY_ACL_TARGET).SetAccessControl($acl)
 "#;
             assert!(run_script(&fixture, PRIVATE));
             assert!(backup_root_allowed(&fixture));
@@ -227,11 +234,13 @@ Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
             assert!(backup_root_allowed(&child));
             const BROAD: &str = r#"
 $ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET
+$PSModuleAutoLoadingPreference = 'None'
+$sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner
+$acl = [IO.DirectoryInfo]::new($env:REPOTIDY_ACL_TARGET).GetAccessControl($sections)
 $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
 $rule = [Security.AccessControl.FileSystemAccessRule]::new($everyone, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
 $acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
+[IO.DirectoryInfo]::new($env:REPOTIDY_ACL_TARGET).SetAccessControl($acl)
 "#;
             assert!(run_script(&fixture, BROAD));
             assert!(!backup_root_allowed(&fixture));
