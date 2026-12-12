@@ -128,3 +128,7 @@ Windows native and application credential jobs at 390ba43 failed again; diagnost
 The integrated synthetic D1/D2/D3 fixture has now been authored and made mandatory; execution and real task comparison remain pending. Existing historical scorecard rows are not superseded by unexecuted code.
 
 [7aa9cdb candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48938978946/job/150519083481): 280 ordinary Rust tests passed; mandatory renamed/cancelled HTTP trace, historical JSON golden and early malformed parent fixture all passed. Criteria 3.1, 3.3 and 9.3 have stronger evidence but complete compound gates remain open. 64-bit GraphQL thread identity change authored, pending execution. Integrated fixture formatting was corrected from the actual CI export; no test passed yet for that fixture.
+
+### Subsequent 282-test checkpoint
+
+[1c1c99b candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48940158785/job/150522901904): real filtered-clone and configuration refusal passed; credential-lock release/reacquisition passed. This strengthens 8.2 and 9.4 but does not establish all RT-C/RT-U coverage or native credential certification. New concurrency and TUI regression authored for 11.2, 11.4 and 12.2, pending execution. No compound gate promoted.

@@ -119,23 +119,28 @@ impl Journal {
         if !path.is_absolute() {
             return Err(JournalError::Invalid);
         }
-        let conn = db_guard::open(path, true, true).map_err(|_| JournalError::Database)?;
+        let mut conn = db_guard::open(path, true, true).map_err(|_| JournalError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
         let expected = Connection::open_in_memory()?;
         expected.execute_batch(SCHEMA)?;
-        let objects = db_guard::schema_objects(&conn)?;
-        let version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        let app: u32 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        // Inspect and initialize under a single write reservation. A second
+        // opener must see either the entire schema or the untouched database.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let objects = db_guard::schema_objects(&tx)?;
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: u32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
         if objects.is_empty() && version == 0 && app == 0 {
-            conn.execute_batch(SCHEMA)?;
+            tx.execute_batch(SCHEMA)?;
         }
-        let version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        let app: u32 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: u32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
         if version != 1
             || app != 1381255754
-            || db_guard::schema_objects(&conn)? != db_guard::schema_objects(&expected)?
+            || db_guard::schema_objects(&tx)? != db_guard::schema_objects(&expected)?
         {
             return Err(JournalError::Invalid);
         }
+        tx.commit()?;
         Ok(Self { conn })
     }
 
@@ -256,6 +261,58 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn concurrent_rehearsal_initialization_and_target_claim_are_serialized() {
+        use std::sync::{Arc, Barrier};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal.db");
+        // Existing empty private file: no unrelated race in file creation.
+        drop(db_guard::open(&path, true, true).unwrap());
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = [Action::Archive, Action::Delete]
+            .into_iter()
+            .enumerate()
+            .map(|(index, action)| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let input = fixture();
+                    let decision = evaluate(&input, 20);
+                    let nonce = format!("{:064x}", index + 1);
+                    let plan = Plan::prepare(&decision, action, &nonce, 20, 90).unwrap();
+                    barrier.wait();
+                    let mut journal = Journal::open(&path).unwrap();
+                    let result = journal.begin(&plan, &decision, &input, &plan.confirmation(), 21);
+                    (plan, result)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|(_, r)| r.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|(_, r)| *r == Err(JournalError::Replay))
+                .count(),
+            1
+        );
+        let mut journal = Journal::open(&path).unwrap();
+        let winner = &results.iter().find(|(_, r)| r.is_ok()).unwrap().0;
+        let loser = &results.iter().find(|(_, r)| r.is_err()).unwrap().0;
+        assert_eq!(journal.state(winner).unwrap().as_deref(), Some("pending"));
+        assert_eq!(journal.state(loser).unwrap(), None);
+        journal.mark_uncertain(winner).unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        let input = fixture();
+        let decision = evaluate(&input, 20);
+        assert_eq!(
+            journal.begin(loser, &decision, &input, &loser.confirmation(), 22),
+            Err(JournalError::Replay)
+        );
+        assert_eq!(journal.state(winner).unwrap().as_deref(), Some("uncertain"));
     }
 
     #[test]

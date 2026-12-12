@@ -49,6 +49,12 @@ fn json_rows(value: Option<&Value>, field: &str) -> Vec<String> {
         .unwrap_or_else(|| vec!["UNKNOWN: no selected historical evidence".into()])
 }
 
+fn historical_count(report: &Value, field: &str) -> String {
+    report[field]
+        .as_u64()
+        .map_or_else(|| "UNKNOWN".into(), |count| count.to_string())
+}
+
 pub struct Dashboard {
     heading: String,
     snapshot: Snapshot,
@@ -88,9 +94,9 @@ impl Dashboard {
             Some(report) => {
                 let mut rows = vec![format!(
                     "Changed: {} | Newly observed: {} | Not observed: {}",
-                    report["changed_count"],
-                    report["newly_observed_count"],
-                    report["not_observed_count"]
+                    historical_count(report, "changed_count"),
+                    historical_count(report, "newly_observed_count"),
+                    historical_count(report, "not_observed_count")
                 )];
                 for field in ["changed", "newly_observed", "not_observed"] {
                     rows.extend(
@@ -140,7 +146,24 @@ impl Dashboard {
     /// Explicit imported observations are rendered as stale, never current tasks.
     pub fn with_attention(mut self, report: &Value) -> Self {
         self.rows[5] = vec!["UNVERIFIED IMPORT: current actor UNKNOWN".into()];
-        self.rows[5].extend(json_rows(Some(report), "rows"));
+        if let Some(rows) = report["rows"].as_array() {
+            for row in rows.iter().take(1000) {
+                let field = |name: &str| inert(row[name].as_str().unwrap_or("unknown"));
+                self.rows[5].push(format!(
+                    "Historical {} | {} | {} #{} | observed {}",
+                    field("historical_actor"),
+                    field("historical_action"),
+                    field("path"),
+                    historical_count(row, "number"),
+                    historical_count(row, "observed_at_unix")
+                ));
+            }
+            if rows.len() > 1000 {
+                self.rows[5].push("PARTIAL: attention list truncated".into());
+            }
+        } else {
+            self.rows[5].push("UNKNOWN: no selected historical evidence".into());
+        }
         self
     }
 
@@ -324,9 +347,14 @@ impl Dashboard {
                 .collect()
         };
         let title = format!(
-            "{} of {} | NOT LIVE AUTHORITY",
+            "{} of {} | NOT LIVE AUTHORITY{}",
             rows.len(),
-            self.rows[self.tab].len()
+            self.rows[self.tab].len(),
+            if self.tab == 5 {
+                " | CURRENT ACTOR UNKNOWN"
+            } else {
+                ""
+            }
         );
         frame.render_widget(
             List::new(items).block(Block::default().borders(Borders::ALL).title(title)),
@@ -665,6 +693,41 @@ mod tests {
         assert!(after.contains("READ ONLY"));
         assert!(after.contains("not absence proof"));
         assert!(after.contains("NOT LIVE AUTHORITY"));
+    }
+
+    #[test]
+    fn historical_attention_keeps_unknown_visible_during_search() {
+        let snapshot = crate::report::demo();
+        let report = serde_json::json!({
+            "rows":[
+                {"historical_actor":"contributor","historical_action":"review_requested",
+                 "path":"fixture/repo","number":7,"observed_at_unix":10},
+                {"historical_actor":"unknown","historical_action":"insufficient_evidence",
+                 "path":"fixture/other","number":8,"observed_at_unix":11}
+            ]
+        });
+        let changes = serde_json::json!({
+            "changed_count":"\u{202e}untrusted", "newly_observed_count":1
+        });
+        let mut dashboard =
+            Dashboard::new(&snapshot, Some(&changes), None, None).with_attention(&report);
+        assert!(dashboard.select_view("Changes"));
+        let rendered = render_text(&dashboard, 100, 18).unwrap();
+        assert!(rendered.contains("Changed: UNKNOWN"));
+        assert!(!rendered.contains("untrusted"));
+        assert!(dashboard.select_view("Attention"));
+        let rendered = render_text(&dashboard, 100, 18).unwrap();
+        assert!(rendered.contains("Historical contributor | review_requested"));
+        assert!(rendered.contains("fixture/repo #7"));
+        assert!(rendered.contains("CURRENT ACTOR UNKNOWN"));
+        dashboard.query = "contributor".into();
+        let filtered = render_text(&dashboard, 100, 18).unwrap();
+        assert!(filtered.contains("CURRENT ACTOR UNKNOWN"));
+        assert!(filtered.contains("NOT LIVE AUTHORITY"));
+        assert!(filtered.contains("Historical contributor"));
+        assert!(!filtered.contains("fixture/other"));
+        assert_eq!(dashboard.rows[5].len(), 3);
+        assert_eq!(report["rows"].as_array().unwrap().len(), 2);
     }
 
     #[test]
