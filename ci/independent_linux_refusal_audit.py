@@ -73,8 +73,29 @@ def main():
             (["scan"] + token + ["--snapshot-db", snapshot, "--page-budget", "0"], 4),
             (["scan"] + token + ["--snapshot-db", snapshot, "--resume", "101"], 4),
         ]
+        # Exercise every explicit remote backup entry point with no real inputs.
+        view = root / "attention-view.json"
+        view_bytes = json.dumps({"schema_version": 1, "scope": {"actor": {"host": "github.com", "provider_id": 1}, "selection": 1}, "actors": [], "upstream_ids": []}).encode()
+        view.write_bytes(view_bytes)
+        destination = str(fixture / "missing-capture")
+        scratch = str(fixture / "missing-scratch")
+        git = str(fixture / "never-execute-git")
+        capture = ["a" * 64, destination, scratch, git, "fixture/repo", "42"]
+        capture_flags = ["--token-stdin", "--trusted", "--json"]
+        extended += [
+            (["attention", "5", "--view", str(view)] + token, 3),
+            (["release", "verify-asset", "fixture/repo", "42", "1", "2", "fixture.zip", artifact, sums] + token, 3),
+            (["backup", "capture-release"] + capture + ["1"] + capture_flags, 3),
+        ]
+        extended += [(["backup", kind] + capture + capture_flags, 3) for kind in
+                     ("capture-forge", "capture-remote-git", "capture-remote-wiki", "capture-remote-lfs")]
+        extended += [
+            (["attention", "5", "--view", "relative.json"] + token, 4),
+            (["release", "verify-asset", "fixture/repo", "42", "1", "0", "fixture.zip", artifact, sums] + token, 4),
+            (["backup", "capture-forge", "0" * 64] + capture[1:] + capture_flags, 4),
+        ]
         cases.extend(extended)
-        if baseline_count != 32 or len(extended) != 17 or len({tuple(c) for c, _ in cases}) != 49:
+        if baseline_count != 32 or len(extended) != 27 or len({tuple(c) for c, _ in cases}) != 59:
             raise RuntimeError("Unexpected synthetic audit case inventory")
         rows = []
         for command, expected in cases:
@@ -88,6 +109,8 @@ def main():
             rows.append({"command": command, "expected_exit": expected, "syscall_entries": values[0], "network": 0, "spawn": 0, "fs_mutation_attempts": 0, "stdin_reads": 0})
         if {p.name for p in fixture.iterdir()} != {"repotidy"}:
             raise RuntimeError("Unexpected fixture files")
+        if view.read_bytes() != view_bytes:
+            raise RuntimeError("Attention view changed during refusal audit")
         # Positive control: unconnected socket, synthetic stdin and disposable file.
         control = subprocess.run([str(tracer), "/usr/bin/python3", "-c", 'import os,socket; s=socket.socket(); s.close(); os.read(0, 1); open("control", "w").write("fixture")'], cwd=fixture, env=env, input=b"x", capture_output=True, timeout=15)
         match = TRACE.search(control.stderr)
