@@ -2671,9 +2671,9 @@ mod tests {
             assert_eq!(client.request_progress().attempted, limit);
             let trace = m.handle.join().unwrap();
             assert_eq!(trace.len(), limit);
-            assert!(trace.iter().all(|line| {
-                line.starts_with("GET ") || line == "POST /graphql HTTP/1.1"
-            }));
+            assert!(trace
+                .iter()
+                .all(|line| { line.starts_with("GET ") || line == "POST /graphql HTTP/1.1" }));
         }
     }
 

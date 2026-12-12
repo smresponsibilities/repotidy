@@ -162,11 +162,73 @@ pub enum Actor {
     None,
 }
 
+/// Family of the supplied evidence used to reach a decision. This is not
+/// provider provenance; an imported observation remains unverified.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceSource {
+    Binding,
+    Release,
+    Observation,
+    Publication,
+    Submission,
+    Installation,
+    AutomationWindow,
+    PublicationAndSubmission,
+}
+
+/// A manual follow-up suggestion, never authorization to publish or submit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NextAction {
+    None,
+    ReviewBinding,
+    ReviewArtifact,
+    RefreshEvidence,
+    ReviewManualException,
+    VerifyPublication,
+    VerifyInstallation,
+    InvestigateInstallFailure,
+    InspectExistingSubmission,
+    InvestigateSubmissionConflict,
+    ReviewRejection,
+    WaitForAutomation,
+    PrepareManualUpdate,
+    RefreshSubmissionCoverage,
+}
+
+impl Reason {
+    fn next_action(self) -> NextAction {
+        match self {
+            Self::IdentityMismatch => NextAction::ReviewBinding,
+            Self::InvalidArtifact | Self::WrongArchitecture | Self::ChecksumMismatch => {
+                NextAction::ReviewArtifact
+            }
+            Self::PrereleaseExcluded | Self::ExactInstallationVerified => NextAction::None,
+            Self::StaleObservation => NextAction::RefreshEvidence,
+            Self::ManualException => NextAction::ReviewManualException,
+            Self::PublicationUnknown | Self::ArtifactUnknown | Self::MergedNotPublished => {
+                NextAction::VerifyPublication
+            }
+            Self::InstallationMissingOrStale => NextAction::VerifyInstallation,
+            Self::InstallationFailed => NextAction::InvestigateInstallFailure,
+            Self::SubmissionCoverageUnknown => NextAction::RefreshSubmissionCoverage,
+            Self::ExistingSubmission => NextAction::InspectExistingSubmission,
+            Self::ConflictingSubmission => NextAction::InvestigateSubmissionConflict,
+            Self::PreviousRejection => NextAction::ReviewRejection,
+            Self::AutomaticUpdateWindow => NextAction::WaitForAutomation,
+            Self::ManualUpdateNeeded => NextAction::PrepareManualUpdate,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Decision {
     pub state: State,
     pub reason: Reason,
     pub actor: Actor,
+    pub source: EvidenceSource,
+    pub next_action: NextAction,
     pub observed_at: u64,
 }
 
@@ -184,10 +246,13 @@ pub fn evaluate(
     now: u64,
     max_age: u64,
 ) -> Decision {
-    let result = |state, reason, actor| Decision {
+    use EvidenceSource as Source;
+    let result = |state, reason: Reason, actor, source| Decision {
         state,
         reason,
         actor,
+        source,
+        next_action: reason.next_action(),
         observed_at: observed.observed_at,
     };
     if mapping.product != release.product
@@ -196,16 +261,17 @@ pub fn evaluate(
         || mapping.package != observed.package
         || release.version.is_empty()
     {
-        return result(State::Blocked, Reason::IdentityMismatch, Actor::Unknown);
+        return result(State::Blocked, Reason::IdentityMismatch, Actor::Unknown, Source::Binding);
     }
     if !release.artifact.valid() {
-        return result(State::Blocked, Reason::InvalidArtifact, Actor::Contributor);
+        return result(State::Blocked, Reason::InvalidArtifact, Actor::Contributor, Source::Release);
     }
     if release.artifact.arch != mapping.arch {
         return result(
             State::Blocked,
             Reason::WrongArchitecture,
             Actor::Contributor,
+            Source::Binding,
         );
     }
     if mapping.stable_only && release.prerelease {
@@ -213,33 +279,34 @@ pub fn evaluate(
             State::NotApplicable,
             Reason::PrereleaseExcluded,
             Actor::None,
+            Source::Release,
         );
     }
     if !fresh(observed.observed_at, now, max_age) {
-        return result(State::Unknown, Reason::StaleObservation, Actor::Unknown);
+        return result(State::Unknown, Reason::StaleObservation, Actor::Unknown, Source::Observation);
     }
     if observed.manual_exception {
-        return result(State::Blocked, Reason::ManualException, Actor::Unknown);
+        return result(State::Blocked, Reason::ManualException, Actor::Unknown, Source::Observation);
     }
     match &observed.publication {
         Publication::Unknown => {
-            return result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown);
+            return result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown, Source::Publication);
         }
         Publication::Published { version, artifact } => {
             if let Some(artifact) = artifact {
                 if artifact.arch != mapping.arch {
-                    return result(State::Blocked, Reason::WrongArchitecture, Actor::Unknown);
+                    return result(State::Blocked, Reason::WrongArchitecture, Actor::Unknown, Source::Publication);
                 }
                 if !artifact.valid() {
-                    return result(State::Blocked, Reason::InvalidArtifact, Actor::Unknown);
+                    return result(State::Blocked, Reason::InvalidArtifact, Actor::Unknown, Source::Publication);
                 }
             }
             if version == &release.version {
                 let Some(artifact) = artifact else {
-                    return result(State::Unknown, Reason::ArtifactUnknown, Actor::Unknown);
+                    return result(State::Unknown, Reason::ArtifactUnknown, Actor::Unknown, Source::Publication);
                 };
                 if !artifact.matches(&release.artifact) {
-                    return result(State::Blocked, Reason::ChecksumMismatch, Actor::Unknown);
+                    return result(State::Blocked, Reason::ChecksumMismatch, Actor::Unknown, Source::Publication);
                 }
                 if let Some(install) = &observed.install {
                     if install.version == release.version
@@ -251,6 +318,8 @@ pub fn evaluate(
                                 state: State::Verified,
                                 reason: Reason::ExactInstallationVerified,
                                 actor: Actor::None,
+                                source: Source::Installation,
+                                next_action: NextAction::None,
                                 observed_at: install.observed_at,
                             }
                         } else {
@@ -258,6 +327,8 @@ pub fn evaluate(
                                 state: State::InstallFailed,
                                 reason: Reason::InstallationFailed,
                                 actor: Actor::Unknown,
+                                source: Source::Installation,
+                                next_action: NextAction::InvestigateInstallFailure,
                                 observed_at: install.observed_at,
                             }
                         };
@@ -267,6 +338,7 @@ pub fn evaluate(
                     State::PublishedUnverified,
                     Reason::InstallationMissingOrStale,
                     Actor::Contributor,
+                    Source::Installation,
                 );
             }
         }
@@ -279,6 +351,7 @@ pub fn evaluate(
                 State::Unknown,
                 Reason::SubmissionCoverageUnknown,
                 Actor::Unknown,
+                Source::Submission,
             );
         }
         Submission::Present {
@@ -291,6 +364,7 @@ pub fn evaluate(
                     State::Blocked,
                     Reason::ConflictingSubmission,
                     Actor::Unknown,
+                    Source::Submission,
                 );
             }
             return match state {
@@ -298,14 +372,16 @@ pub fn evaluate(
                     State::AwaitingMaintainer,
                     Reason::ExistingSubmission,
                     Actor::Unknown,
+                    Source::Submission,
                 ),
                 SubmissionState::Merged => result(
                     State::MergedUnpublished,
                     Reason::MergedNotPublished,
                     Actor::Unknown,
+                    Source::PublicationAndSubmission,
                 ),
                 SubmissionState::Rejected => {
-                    result(State::Blocked, Reason::PreviousRejection, Actor::Unknown)
+                    result(State::Blocked, Reason::PreviousRejection, Actor::Unknown, Source::Submission)
                 }
             };
         }
@@ -317,12 +393,13 @@ pub fn evaluate(
                 State::AwaitingAutomation,
                 Reason::AutomaticUpdateWindow,
                 Actor::Automation,
+                Source::AutomationWindow,
             ),
-            None => result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown),
-            Some(_) => result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor),
+            None => result(State::Unknown, Reason::PublicationUnknown, Actor::Unknown, Source::AutomationWindow),
+            Some(_) => result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor, Source::AutomationWindow),
         };
     }
-    result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor)
+    result(State::Drift, Reason::ManualUpdateNeeded, Actor::Contributor, Source::PublicationAndSubmission)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -869,6 +946,81 @@ mod tests {
             evaluate(&map, &release, &observation, 100, 20).reason,
             Reason::ManualException
         );
+    }
+
+    #[test]
+    fn exact_release_followup_source_action_and_time_remain_non_authoritative() {
+        let (mut mapping, mut release, mut observation) = fixture();
+        let decision = |mapping: &Mapping, release: &Release, observation: &Observation| {
+            serde_json::to_value(evaluate(mapping, release, observation, 100, 20)).unwrap()
+        };
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"drift","reason":"manual_update_needed","actor":"contributor",
+                "source":"publication_and_submission","next_action":"prepare_manual_update",
+                "observed_at":95
+            })
+        );
+        observation.submission = Submission::Present {
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            state: SubmissionState::Open,
+        };
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"awaiting_maintainer","reason":"existing_submission","actor":"unknown",
+                "source":"submission","next_action":"inspect_existing_submission",
+                "observed_at":95
+            })
+        );
+        observation.submission = Submission::NoneConfirmed;
+        mapping.channel = Channel::Scoop;
+        observation.channel = Channel::Scoop;
+        mapping.automatic = true;
+        observation.auto_wait_until = Some(120);
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"awaiting_automation","reason":"automatic_update_window","actor":"automation",
+                "source":"automation_window","next_action":"wait_for_automation","observed_at":95
+            })
+        );
+        observation.publication = Publication::Published {
+            version: release.version.clone(),
+            artifact: Some(release.artifact.clone()),
+        };
+        observation.install = Some(Installation {
+            version: release.version.clone(),
+            artifact: release.artifact.clone(),
+            observed_at: 98,
+            succeeded: true,
+        });
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"verified","reason":"exact_installation_verified","actor":"none",
+                "source":"installation","next_action":"none","observed_at":98
+            })
+        );
+        release.artifact.sha256 = "b".repeat(64);
+        assert_eq!(
+            decision(&mapping, &release, &observation),
+            serde_json::json!({
+                "state":"blocked","reason":"checksum_mismatch","actor":"unknown",
+                "source":"publication","next_action":"review_artifact","observed_at":95
+            })
+        );
+        let wire = serde_json::json!({
+            "schema_version":1,"observed_now":100,"max_age":20,
+            "mapping":mapping,"release":release,"observation":observation
+        });
+        let report = manual_report(wire.to_string().as_bytes()).unwrap();
+        assert_eq!(report["scope"], "manual_unverified_input");
+        assert_eq!(report["live_authority"], false);
+        assert_eq!(report["installation_verified"], false);
+        assert_eq!(report["submission_authorized"], false);
     }
 
     #[test]

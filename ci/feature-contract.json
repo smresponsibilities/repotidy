@@ -138,6 +138,7 @@
       "obligations::tests::only_matching_fresh_install_is_verified",
       "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission",
       "obligations::tests::manual_report_and_repeat_release_never_authorize",
+      "obligations::tests::exact_release_followup_source_action_and_time_remain_non_authoritative",
       "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness"
     ],
     "pull_evidence": [
