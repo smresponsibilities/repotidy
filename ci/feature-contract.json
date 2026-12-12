@@ -48,6 +48,7 @@
     ],
     "deep_scan": [
       "github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage",
+      "github::tests::targeted_deep_scan_measures_actual_http_requests_at_three_scales",
       "github::tests::wider_network_detects_other_author_pull_into_sibling_fork"
     ],
     "discovery": [
