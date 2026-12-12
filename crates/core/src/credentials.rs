@@ -366,6 +366,7 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
+        crate::private_root::private_fixture(root.path());
         let guard = lock_in_profile(root.path()).unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
