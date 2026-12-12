@@ -276,7 +276,7 @@ mod tests {
         let base = fs::canonicalize(root.path()).unwrap();
         fs::create_dir_all(base.join("known").join(".git")).unwrap();
         let missing = base.join("unavailable-machine");
-        let result = discover(&base, &[missing.clone()], 4, 100);
+        let result = discover(&base, std::slice::from_ref(&missing), 4, 100);
         assert!(!result.complete());
         assert!(result.warnings.contains(&Warning::RootInvalid));
         assert!(result.candidates.is_empty());

@@ -2543,8 +2543,7 @@ mod tests {
         assert_eq!(&trace[2..6], &trace[6..10]);
     }
 
-    #[test]
-    fn forge_discussions_paginate_and_bind_parent_without_following_links() {
+    fn nested_forge_responses() -> Vec<(u16, String, String)> {
         let identity = deep_json(serde_json::json!({
             "id":42,"full_name":"fixture/repo","has_wiki":false
         }));
@@ -2637,7 +2636,50 @@ mod tests {
         responses.extend(pass.clone());
         responses.extend(pass);
         responses.push(identity);
-        let m = mock(responses);
+        responses
+    }
+
+    #[test]
+    fn nested_forge_request_budget_stops_at_each_acquisition_boundary() {
+        let all = nested_forge_responses();
+        assert_eq!(all.len(), 31);
+        let repo = RepoId::new("github.com", 42).unwrap();
+        for limit in [5, 10, 12, 14, 16, 20, 30] {
+            let m = mock(all[..limit].to_vec());
+            let client = Github::connect_at_with_limits(
+                "fixture-only",
+                m.base,
+                RequestLimits {
+                    max_requests: limit,
+                    max_duration: Duration::from_secs(30),
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(Failure::RequestBudget)
+            ));
+            assert_eq!(client.request_progress().attempted, limit);
+            assert_eq!(
+                client.request_progress().stopped,
+                Some(Failure::RequestBudget)
+            );
+            assert!(matches!(
+                client.forge_observation(&repo, "fixture/repo"),
+                Err(Failure::RequestBudget)
+            ));
+            assert_eq!(client.request_progress().attempted, limit);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), limit);
+            assert!(trace.iter().all(|line| {
+                line.starts_with("GET ") || line == "POST /graphql HTTP/1.1"
+            }));
+        }
+    }
+
+    #[test]
+    fn forge_discussions_paginate_and_bind_parent_without_following_links() {
+        let m = mock(nested_forge_responses());
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         let repo = RepoId::new("github.com", 42).unwrap();
         let result = client.forge_observation(&repo, "fixture/repo").unwrap();

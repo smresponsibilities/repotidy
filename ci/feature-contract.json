@@ -61,6 +61,7 @@
       "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
       "github::tests::changed_forge_metadata_refuses_capture_before_key_persistence",
       "github::tests::forge_discussions_paginate_and_bind_parent_without_following_links",
+      "github::tests::nested_forge_request_budget_stops_at_each_acquisition_boundary",
       "github::tests::forge_discussions_reject_hostile_links_and_wrong_parent",
       "github::tests::malformed_pull_discussion_parent_stops_before_nested_requests",
       "github::tests::changed_discussion_refuses_backup_before_staging_or_keys",
