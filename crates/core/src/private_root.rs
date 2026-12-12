@@ -105,7 +105,10 @@ fn run_script(path: &Path, script: &str) -> bool {
         return false;
     }
     // Do not inherit PowerShell 7 or user-controlled module search paths.
-    let modules = exe.parent().expect("absolute system executable").join("Modules");
+    let modules = exe
+        .parent()
+        .expect("absolute system executable")
+        .join("Modules");
     let encoded = encoded_script(script);
     let Ok(mut child) = Command::new(exe)
         .args([
