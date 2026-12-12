@@ -42,8 +42,7 @@ try {
 // fixed program-owned scripts; selected paths are still passed as data.
 #[cfg(any(windows, test))]
 fn encoded_script(script: &str) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut encoded = String::new();
     for chunk in bytes.chunks(3) {
