@@ -1,5 +1,21 @@
 # Production acceptance scorecard — 2026-12-12
 
+## Latest verified evidence overlay (supersedes the initial checkpoint rows below)
+
+As of this checkpoint, **PASS 0; FAIL 5; PARTIAL 46; BLOCKED 6; NOT RUN 1. Zero compound gates closed.** Only 10.5 changes category from FAIL to PARTIAL; both competitor executions now succeed but equivalent task/rework comparisons remain incomplete. The original table is preserved as the historical baseline, not the current status.
+
+- 2.3 / 4.3 / 4.5 / 8.1: all 14 original offline assertion equivalents executed, including post-DDL rollback at [277-test candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48938368507/job/150517083052); compound CLI and certification limitations remain.
+- 3.1 / 3.3 / 9.3: rename/cancellation exact trace, historical JSON golden, cold/warm/tampered two-attempt counts and early malformed-parent rejection passed at [280-test candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48938978946/job/150519083481).
+- 4.1 / 4.2 / 6.1 / 6.3 / 6.5 / 7.3 / 10.1 / 10.3: integrated two-product/two-release/two-workspace lifecycle, 12 channel obligations and idempotence, rule invalidation and exact attention evidence passed at [281-test candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48939442115/job/150520556104); full provider/user comparison and native release certification remain partial.
+- 5.1 / 5.2: fixed review-thread query accepts canonical full-width repository and PR IDs above 2^32, preserving partial errors; [281-test candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48939582766/job/150521011910). Live schema execution remains unverified.
+- 5.4 / 10.5: actual comparator [GoReleaser](https://github.com/smresponsibilities/repotidy/actions/runs/48938368507/job/150518138226) and [gh-dash](https://github.com/smresponsibilities/repotidy/actions/runs/48938368507/job/150518138231) passed; equivalent RepoTidy task and human repeated-release rework are not measured.
+- 2.2 / 3.4 / 7.1 / 9.4 / 11.3: completed run 48938368507 had 17/20 successes, Windows native/application ACL failures and failed aggregate certification. New module-independent ACL code still needs native verification. A later Linux native job [150521869641](https://github.com/smresponsibilities/repotidy/actions/runs/48939442115/job/150521869641) failed immediate lock reacquisition despite a passing candidate; normal-drop explicit unlock remediation and deterministic duplicate-descriptor regression are authored, not yet executed.
+- 8.2: real filtered partial clone preflight and refusal fixture added; independent local Git fixture confirms missing blob and promisor pack. Rust execution pending after exact formatting correction.
+
+External approvals, production signing and pilot evidence remain blocked. Do not promote any compound gate or claim current-head certification from predecessor runs.
+
+## Historical baseline
+
 All 58 compound criteria from the acceptance crosswalk. Evidence branch SHA `126fabbe5c27191d82dc5eaeb93bd0026f783b5e`, tested merge `d9972226bb9bba3a3cdbe51e0b11dbe38ad6404b`, matching tree `0640b33d490f4aaf703d2f8ed727b75e82d2c301`. Every named Rust test was checked against the actual successful line in [candidate job](https://github.com/smresponsibilities/repotidy/actions/runs/48906661186/job/150411220951). Evidence SHA column abbreviates this exact SHA. New source revision `390ba436c38db6c2eefddc003319021d9e4296b2` has authored fixes and regression, not yet certified. PASS requires all clauses and current certification.
 
 PASS 0; FAIL 6; PARTIAL 45; BLOCKED 6; NOT RUN 1. 99 distinct named successful test results. **0/58 closeable.**

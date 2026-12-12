@@ -538,7 +538,10 @@ pub fn capture_trusted_bundle(
             {
                 let entry = entry.map_err(|_| CaptureError::Incomplete)?;
                 if index >= 100000
-                    || entry.path().extension().is_some_and(|ext| ext == "promisor")
+                    || entry
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "promisor")
                 {
                     return Err(CaptureError::Incomplete);
                 }
@@ -586,7 +589,14 @@ pub fn capture_trusted_bundle(
     // Local config names only; no includes, values, or external fetch.
     let config_keys = runner.run(
         &source,
-        &["config", "--local", "--no-includes", "--name-only", "--list", "-z"],
+        &[
+            "config",
+            "--local",
+            "--no-includes",
+            "--name-only",
+            "--list",
+            "-z",
+        ],
         None,
     )?;
     if config_keys.split(|byte| *byte == 0).any(|key| {

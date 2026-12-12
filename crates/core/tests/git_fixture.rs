@@ -634,16 +634,25 @@ fn real_partial_clone_and_promisor_config_refuse_complete_capture() {
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(
-        fixture.git(&clone, &["config", "--local", "--get", "remote.origin.promisor"]),
+        fixture.git(
+            &clone,
+            &["config", "--local", "--get", "remote.origin.promisor"]
+        ),
         b"true\n"
     );
     let missing = fixture
-        .command(&clone, &["rev-list", "--objects", "--all", "--missing=print"])
+        .command(
+            &clone,
+            &["rev-list", "--objects", "--all", "--missing=print"],
+        )
         .env("GIT_NO_LAZY_FETCH", "1")
         .output()
         .unwrap();
     assert!(missing.status.success());
-    assert!(missing.stdout.split(|b| *b == b'\n').any(|row| row.starts_with(b"?")));
+    assert!(missing
+        .stdout
+        .split(|b| *b == b'\n')
+        .any(|row| row.starts_with(b"?")));
     let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
         .find(|p| p.is_file())
@@ -665,7 +674,10 @@ fn real_partial_clone_and_promisor_config_refuse_complete_capture() {
 
     // Configuration-only partial selection must also fail, even if all
     // local objects happen to be available right now.
-    fixture.git(&fixture.repo, &["config", "remote.fixture.promisor", "true"]);
+    fixture.git(
+        &fixture.repo,
+        &["config", "remote.fixture.promisor", "true"],
+    );
     let destination = root.join("config-capture");
     assert_eq!(
         capture_trusted_bundle(&git, &source, &destination, limit, timeout),

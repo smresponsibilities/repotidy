@@ -86,7 +86,18 @@ pub trait CredentialSource {
 // A single persistent lock inode per trusted user profile, independent of
 // the selected backup/scratch directory. Never delete or truncate the lock
 // file. No key material or account identifiers are stored here.
-fn lock_in_profile(profile: &std::path::Path) -> Result<std::fs::File, CredentialError> {
+struct ProfileWriterGuard(std::fs::File);
+
+impl Drop for ProfileWriterGuard {
+    fn drop(&mut self) {
+        // Release the advisory lock explicitly, even if a concurrent Unix fork
+        // temporarily inherited the open file description before exec.
+        // Closing still provides the OS fallback on an unlock error.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, CredentialError> {
     use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
     use std::io::ErrorKind;
 
@@ -174,10 +185,10 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<std::fs::File, Credentia
         TryLockError::WouldBlock => CredentialError::Locked,
         TryLockError::Error(_) => CredentialError::Unavailable,
     })?;
-    Ok(file)
+    Ok(ProfileWriterGuard(file))
 }
 
-fn native_writer_lock() -> Result<std::fs::File, CredentialError> {
+fn native_writer_lock() -> Result<ProfileWriterGuard, CredentialError> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .ok_or(CredentialError::Unavailable)?;
     lock_in_profile(std::path::Path::new(&home))
@@ -389,8 +400,14 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        // Model an inherited Unix open file description deterministically.
+        // The original strict immediate reacquisition assertion remains.
+        #[cfg(unix)]
+        let inherited = guard.0.try_clone().unwrap();
         drop(guard);
         assert!(lock_in_profile(root.path()).is_ok());
+        #[cfg(unix)]
+        drop(inherited);
         let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
