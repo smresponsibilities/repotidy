@@ -69,6 +69,20 @@ def terminal_pty_smoke(binary, root, out, name):
         os.close(slave)
 
 
+def ledger_fixture_directory(path, broad=False):
+    """Explicit fresh synthetic ACL, never modify an existing user directory."""
+    if os.name != "nt":
+        path.mkdir(mode=0o755 if broad else 0o700)
+        path.chmod(0o755 if broad else 0o700)
+        return
+    env = {**os.environ, "REPOTIDY_LEDGER_FIXTURE": str(path)}
+    args = ["pwsh", "-NoProfile", "-NonInteractive", "-File",
+            str(ROOT / "ci/windows-ledger-fixture.ps1")]
+    if broad:
+        args.append("-Broad")
+    subprocess.run(args, env=env, check=True, timeout=30)
+
+
 def repeat_release_workflow(run, root, out, name):
     """Automated offline task comparison, not human timing or packaging speed."""
     import time
@@ -352,7 +366,13 @@ def installed_cli(binary, name, out):
         assert "fixture-private-recipe-body" not in knowledge_screen
         assert hashlib.sha256(ledger.read_bytes()).hexdigest() == ledger_before
         private = root / "private-ledger-exchange"
-        private.mkdir(mode=0o700)
+        ledger_fixture_directory(private)
+        broad = root / "broad-ledger-exchange"
+        ledger_fixture_directory(broad, broad=True)
+        refused = broad / "never-exported.json"
+        run("ledger_export_broad_root_refused",
+            ["knowledge","export-ledger","--db",ledger,"--output",refused,"--include-private"],5)
+        assert not refused.exists()
         portable = private / "portable.json"
         export_args = ["knowledge","export-ledger","--db",ledger,"--output",portable]
         run("ledger_export_requires_private_opt_in",export_args,4)
