@@ -1932,10 +1932,8 @@ mod tests {
             let m = mock(responses);
             let client = Github::connect_at("fixture-only", m.base).unwrap();
             let started = Instant::now();
-            let result = client.deep_observation(
-                &RepoId::new("github.com", 7).unwrap(),
-                "fixture/project",
-            );
+            let result =
+                client.deep_observation(&RepoId::new("github.com", 7).unwrap(), "fixture/project");
             let micros = started.elapsed().as_micros();
             assert_eq!(result.branches.len(), count);
             assert!(result.errors.is_empty());
