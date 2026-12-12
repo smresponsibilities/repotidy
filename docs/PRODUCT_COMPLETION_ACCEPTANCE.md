@@ -397,3 +397,7 @@ Opt-in `scan --token-stdin --json --cache ABSOLUTE_DB` stores bounded validated 
 ### Provider release-asset acquisition
 
 `backup capture-release SNAPSHOT DEST SCRATCH GIT OWNER/REPO REPO_ID RELEASE_ID --token-stdin --trusted --json` acquires one exact release asset set, repeated authenticated release/asset identity and digest checks, bounded byte transfer (512 MiB aggregate), selected asset encryption and independent semantic rehearsal. Fixed asset API accepts binary 200 or one HTTPS redirect to exact GitHub release CDN hosts; the redirected request carries no session authorization, cookies or referer. Unrecognized redirects are rejected, never logged. No production CDN success claim: mock covers direct 200 and hostile redirect refusal, live credential testing remains external. Staging plaintext is normally removed, not securely erased; private trusted scratch required. No original forge identity, complete backup, portable provider provenance or retention authority. Official API https://docs.github.com/en/rest/releases/assets . Exact-head CI pending.
+
+## Production certification checkpoint
+
+See [production acceptance scorecard](PRODUCTION_ACCEPTANCE_SCORECARD.md) and chronological [crosswalk](ACCEPTANCE_EVIDENCE_CROSSWALK.md). All 58 gates remain open pending compound acceptance and exact-head certification.

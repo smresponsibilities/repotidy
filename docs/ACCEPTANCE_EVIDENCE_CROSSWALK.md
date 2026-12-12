@@ -247,3 +247,7 @@ Gate 10.5: [GoReleaser job](https://github.com/smresponsibilities/repotidy/actio
 ### Migration rollback regression (pending execution)
 
 Added mandatory `ledger::tests::migration_interrupt_after_ddl_rolls_back_exact_legacy_schema`. The test injects failure after migration DDL and integrity checks, before commit; it reopens both the source and old backup, verifies exact legacy schema and committed recipe body, and retries migration to a distinct backup. This is deterministic transaction interruption, not physical power loss. The previous pre-DDL failure test is retained. No execution claim until CI completes.
+
+## Current compound acceptance ledger
+
+See [production acceptance scorecard](PRODUCTION_ACCEPTANCE_SCORECARD.md) for all 58 gates, evidence revisions, actual executable test lines, statuses, blockers and original offline assertions. Historical evidence does not close current compound gates.
