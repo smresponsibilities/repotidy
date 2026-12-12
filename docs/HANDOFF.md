@@ -276,3 +276,16 @@ Opt-in `scan --token-stdin --json --cache ABSOLUTE_DB` stores bounded validated 
 ### Provider release-asset acquisition
 
 `backup capture-release SNAPSHOT DEST SCRATCH GIT OWNER/REPO REPO_ID RELEASE_ID --token-stdin --trusted --json` acquires one exact release asset set, repeated authenticated release/asset identity and digest checks, bounded byte transfer (512 MiB aggregate), selected asset encryption and independent semantic rehearsal. Fixed asset API accepts binary 200 or one HTTPS redirect to exact GitHub release CDN hosts; the redirected request carries no session authorization, cookies or referer. Unrecognized redirects are rejected, never logged. No production CDN success claim: mock covers direct 200 and hostile redirect refusal, live credential testing remains external. Staging plaintext is normally removed, not securely erased; private trusted scratch required. No original forge identity, complete backup, portable provider provenance or retention authority. Official API https://docs.github.com/en/rest/releases/assets . Exact-head CI pending.
+
+## Current verified handoff
+
+
+## Full automated certification #321 — 21/21 jobs succeeded
+
+Branch `8257c0b109c61c5f48e44cc253e15a88a308002a`; actual tested PR merge `bce72ce89c15a81307562d9111775cf9fa0fe74b`; exact matching tree `4a124fd47c3f1f97146a6cdde2f896739cf2cd74`. Linux ordinary tests 290 (47+219+11+10+2+1); both macOS architectures 289, Windows 287 (Unix-only and Linux-only tests excluded). All zero failed, one native interruption ignored in ordinary suites and explicitly passed in four application credential jobs. Signed Git fixture passed both ordinary and separate exact Linux invocation. Windows installed private ledger export/restore and broad-root rejection passed; four platform fixture package lifecycle/rollback passed. Full certification [artifact 16604521287](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/artifacts/16604521287) API ZIP digest sha256:7407c2f3733e93429b267ea9f5eb5aa609e4247800d57807d0cee6e47b394246. No signing or publication claim.
+
+The lockfile hash difference was independently reproduced from the actual committed ASCII lockfile: LF fdb4ed83f948331b01e9d9b09cb1dda5614f56d21dbbb99ecf5abf1a322e2fa2; exact CRLF conversion 97b9067ce7c364068c251c77edb1619942be76259d323def70bacc1adb64b2b3 matches Windows log. Same dependency content, not same bytes. Successor pins Cargo.lock LF and checks raw committed and working bytes before/after build. It also adds mandatory SQLite foreign-key enforcement on fresh, reopened, read-only and restored connections and corrupt external-writer refusal. Sources https://git-scm.com/docs/gitattributes and https://sqlite.org/foreignkeys.html. Successor not certified yet.
+
+Current scorecard 19 PASS, 33 PARTIAL, 6 BLOCKED, 0 FAIL, 0 NOT RUN at tested tree. External prerequisites unchanged; no main changes or publication.
+
+Start from [current scorecard](PRODUCTION_ACCEPTANCE_SCORECARD.md), [case evidence](RT_REGRESSION_EVIDENCE.md), [maintainer quickstart](MAINTAINER_QUICKSTART.md) and [unpublished candidate notes](CANDIDATE_RELEASE_NOTES.md). Do not repeat completed Windows remediation or the full baseline audit. Continue direct partial criteria, then obtain independent owner decisions. PR #14 remains draft.
