@@ -299,3 +299,8 @@ Latest certified revision: `f4b97ac231e9cc985c1b6bbc7a254d0d3a7bf434`, [#333 21/
 ## Independent artifact acceptance continuation
 
 7.1 now PASS at exact #335 source, independently downloaded five archives and verified 16 manifest entries, 667 portable case results and 8/8 Linux quickstart. See updated quickstart and crosswalk. Compound 24 PASS / 28 PARTIAL / 6 BLOCKED. #337 pending; no latest-source certification, no owner publication decision. Preserve prior concurrent documentation.
+
+
+## Independent Linux syscall refusal audit
+
+Executed against actual independently hashed #335 Linux executable `bcb3070cc0da66a1bc4b3e97a2d3e9b0e1f94347f6b44d2347b8fbdf132e5e6c` in disposable HOME/XDG, no real tokens. 32/32 cases: 23 valid CI-refused routes exit 3, 5 malformed routes exit 4, 4 offline views exit 2. Across 2,396 traced syscall entries, zero monitored network operations, process creation, filesystem mutation attempts or read(0) calls, one initial exec each, no synthetic token echoed, no extra files. Positive control: one socket, one write-capable open, one stdin read; fork positive control refused with exit 126. Harness: `python ci/independent_linux_refusal_audit.py /path/to/verified/repotidy EXPECTED_SHA256` (Linux x86-64, cc, /usr/bin/python3, ptrace). This is intentionally a selected-syscall probe, not a sandbox, full egress/security audit, live-provider observation, all-platform coverage or exhaustive mutation detection. CI flag intentionally set. Initial positive control using interpreter from ambient PATH failed under isolated environment, corrected to explicit /usr/bin/python3 and complete harness rerun. Audit is independent/manual, not mandatory CI. Criteria 2.4, 3.2, 8.4 remain PARTIAL; no score promotion. No remote mutation.
