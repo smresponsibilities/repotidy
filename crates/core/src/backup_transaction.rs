@@ -1187,6 +1187,7 @@ mod tests {
             }
         }
         let root = tempfile::tempdir().unwrap();
+        crate::private_root::private_fixture(root.path());
         let root_path = fs::canonicalize(root.path()).unwrap();
         let mut prior = [0; 32];
         let mut snapshot = [0; 32];
