@@ -44,6 +44,10 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust
         run: rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
+      - name: Prepare private Windows fixture directories
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ci/windows-private-fixture.ps1
       - name: Execute native validation
         run: python ci/native.py
         env:

@@ -97,7 +97,10 @@ def main():
         raise
     finally:
         (evidence / "competitor-dashboard.json").write_text(json.dumps(report, indent=2))
-        print(json.dumps({key: value for key, value in report.items() if key != "runs"}))
+        summary = {key: value for key, value in report.items() if key != "runs"}
+        summary["runs"] = [{key: value for key, value in row.items() if key != "output"}
+                           for row in report["runs"]]
+        print(json.dumps(summary))
 
 if __name__ == "__main__":
     main()

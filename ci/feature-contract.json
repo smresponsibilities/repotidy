@@ -14,7 +14,8 @@
       "backup_crypto::tests::every_byte_tamper_and_truncation_rejected"
     ],
     "private_root": [
-      "private_root::tests::backup_acl_preflight_native_fixture"
+      "private_root::tests::backup_acl_preflight_native_fixture",
+      "private_root::tests::encoded_command_preserves_utf16le"
     ],
     "backup_manifest": [
       "backup_manifest::tests::partial_capture_keeps_every_missing_component_visible"

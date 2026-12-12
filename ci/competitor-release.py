@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tarfile
+from pathlib import PurePosixPath
 import tempfile
 import time
 
@@ -15,7 +16,7 @@ ASSET = "goreleaser_Linux_x86_64.tar.gz"
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def main():
+def compare(report):
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     evidence = Path("evidence")
     evidence.mkdir(exist_ok=True)
@@ -43,7 +44,8 @@ def main():
         expected = [line.split()[0] for line in (root / "checksums.txt").read_text().splitlines()
                     if len(line.split()) == 2 and line.split()[1].lstrip("*") == ASSET]
         assert len(expected) == 1 and sha(root / ASSET) == expected[0]
-        tool = root / "goreleaser"
+        tool = root / "bin" / "goreleaser"
+        tool.parent.mkdir()
         with tarfile.open(root / ASSET) as archive:
             members = [m for m in archive.getmembers() if m.name in ("goreleaser", "./goreleaser")]
             assert len(members) == 1 and members[0].isfile() and members[0].size < 200_000_000
@@ -51,7 +53,10 @@ def main():
         tool.chmod(0o700)
         version_output = run(str(tool), "--version")
         assert VERSION[1:] in version_output
-        rows = []
+        rows = report["rows"]
+        report["tool_version"] = version_output
+        report["tool_archive_sha256"] = expected[0]
+        report["checksums_manifest_sha256"] = CHECKSUMS_SHA
         config = """version: 2
 project_name: fixture
 builds:
@@ -104,6 +109,13 @@ checksum:
                           if len(line.split()) == 2 and line.split()[1].lstrip("*") == package.name]
                 assert checks == [sha(package)]
                 with tarfile.open(package) as archive:
+                    members = archive.getmembers()
+                    assert members and all(
+                        not PurePosixPath(m.name).is_absolute()
+                        and ".." not in PurePosixPath(m.name).parts
+                        and (m.isfile() or m.isdir()) for m in members
+                    )
+                    contents = [{"name": m.name, "bytes": m.size} for m in members]
                     binaries = [m for m in archive.getmembers() if m.isfile() and Path(m.name).name == "fixture"]
                     assert len(binaries) == 1
                     probe = root / "probe"
@@ -112,9 +124,29 @@ checksum:
                 assert run(str(probe)).strip() == version
                 rows.append({"method": method, "version": version, "seconds": elapsed,
                              "packaging_operations": operations, "archive_bytes": package.stat().st_size,
-                             "checksum_verified": True, "binary_version_verified": True})
-        report = {"scope": "synthetic Go packaging only; no registry, signing, RepoTidy timing or human time comparison",
-                  "tool_version": version_output, "tool_archive_sha256": expected[0], "rows": rows}
+                             "checksum_verified": True, "binary_version_verified": True,
+                             "archive_name": package.name, "archive_contents": contents})
+        assert len(rows) == 4
+
+
+def main():
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    evidence = Path("evidence")
+    evidence.mkdir(exist_ok=True)
+    report = {"scope": "synthetic Go packaging only; no registry, signing, RepoTidy timing or human time comparison",
+              "rows": []}
+    try:
+        compare(report)
+        report["status"] = "passed"
+    except Exception as exc:
+        report["status"] = "failed"
+        report["error"] = str(exc)[:2000]
+        if isinstance(exc, subprocess.CalledProcessError):
+            report["exit"] = exc.returncode
+            report["stdout"] = (exc.stdout or "")[-8000:]
+            report["stderr"] = (exc.stderr or "")[-8000:]
+        raise
+    finally:
         (evidence / "competitor-release.json").write_text(json.dumps(report, indent=2))
         print(json.dumps(report, indent=2))
 

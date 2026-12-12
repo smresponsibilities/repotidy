@@ -35,8 +35,37 @@ try {
     }
     if (-not $hasInheritedOwnerAccess) { exit 4 }
     exit 0
-} catch { exit 4 }
+} catch { exit 5 }
 "#;
+
+// Windows PowerShell expects UTF-16LE Base64 for -EncodedCommand. Encode only
+// fixed program-owned scripts; selected paths are still passed as data.
+#[cfg(any(windows, test))]
+fn encoded_script(script: &str) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut encoded = String::new();
+    for chunk in bytes.chunks(3) {
+        let a = u32::from(chunk[0]);
+        let b = u32::from(*chunk.get(1).unwrap_or(&0));
+        let c = u32::from(*chunk.get(2).unwrap_or(&0));
+        let word = (a << 16) | (b << 8) | c;
+        encoded.push(char::from(ALPHABET[((word >> 18) & 63) as usize]));
+        encoded.push(char::from(ALPHABET[((word >> 12) & 63) as usize]));
+        encoded.push(if chunk.len() > 1 {
+            char::from(ALPHABET[((word >> 6) & 63) as usize])
+        } else {
+            '='
+        });
+        encoded.push(if chunk.len() > 2 {
+            char::from(ALPHABET[(word & 63) as usize])
+        } else {
+            '='
+        });
+    }
+    encoded
+}
 
 #[cfg(windows)]
 fn run_script(path: &Path, script: &str) -> bool {
@@ -74,18 +103,23 @@ fn run_script(path: &Path, script: &str) -> bool {
     if !exe.is_absolute() || !exe.is_file() {
         return false;
     }
+    let encoded = encoded_script(script);
     let Ok(mut child) = Command::new(exe)
         .args([
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
-            "-Command",
-            script,
+            "-EncodedCommand",
+            &encoded,
         ])
         .env("REPOTIDY_ACL_TARGET", value)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(if cfg!(test) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .spawn()
     else {
         return false;
@@ -93,7 +127,13 @@ fn run_script(path: &Path, script: &str) -> bool {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) => {
+                #[cfg(test)]
+                if !status.success() {
+                    eprintln!("ACL fixture subprocess status: {:?}", status.code());
+                }
+                return status.success();
+            }
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -155,6 +195,14 @@ Set-Acl -LiteralPath $env:REPOTIDY_ACL_TARGET -AclObject $acl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_command_preserves_utf16le() {
+        assert_eq!(encoded_script(""), "");
+        assert_eq!(encoded_script("A"), "QQA=");
+        assert_eq!(encoded_script("A😀"), "QQA92ADe");
+        assert_eq!(encoded_script("A\nB"), "QQAKAEIA");
+    }
 
     #[test]
     fn backup_acl_preflight_native_fixture() {
