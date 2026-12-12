@@ -55,3 +55,6 @@ $report = [pscustomobject]@{
 }
 $report | ConvertTo-Json -Depth 4 | Tee-Object -FilePath acl-evidence/results.json
 if (@($results | Where-Object { -not $_.passed }).Count -ne 0) { throw 'native ACL preflight failed' }
+# All exact positive and negative exit codes matched. GitHub Actions otherwise
+# propagates the last expected negative native exit code from this shell.
+exit 0
