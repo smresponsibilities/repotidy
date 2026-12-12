@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import re
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,15 +72,22 @@ def serve_exact_files(files):
             self.send_header("Content-Length", str(length))
             self.end_headers()
             if send_body:
-                with path.open("rb") as stream:
-                    stream.seek(start)
-                    remaining = length
-                    while remaining:
-                        chunk = stream.read(min(remaining, 65536))
-                        if not chunk:
-                            raise RuntimeError("fixture changed while serving")
-                        self.wfile.write(chunk)
-                        remaining -= len(chunk)
+                try:
+                    with path.open("rb") as stream:
+                        stream.seek(start)
+                        remaining = length
+                        while remaining:
+                            chunk = stream.read(min(remaining, 65536))
+                            if not chunk:
+                                raise RuntimeError("fixture changed while serving")
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    # Download managers can abandon probes; record this
+                    # separately. Installed binary and checksum assertions
+                    # still require a successful complete acquisition.
+                    requests.append({"method": self.command, "path": self.path,
+                                     "status": "client_disconnected"})
 
         def do_GET(self):
             self.respond(True)
@@ -114,7 +122,10 @@ class Evidence:
         )
         self.rows.append({"case": label, "exit": result.returncode, "expected": expected})
         if result.returncode != expected:
-            print(label, result.stdout, result.stderr, flush=True)
+            # Keep the native exit status even on a legacy Windows console.
+            print(label, f"exit={result.returncode} (0x{result.returncode & 0xffffffff:08x})",
+                  "expected=", expected, flush=True)
+            print(ascii(result.stdout), ascii(result.stderr), flush=True)
             raise RuntimeError(f"{label}: exit {result.returncode}, expected {expected}")
         return result.stdout
 
@@ -131,6 +142,38 @@ class Evidence:
                         "steps": self.rows, "observations": self.info}, indent=2),
             encoding="utf-8",
         )
+
+
+@contextlib.contextmanager
+def intel_brew_runner_directory(prefix, evidence):
+    """Narrow temporary repair for one observed hosted-runner directory only."""
+    path = Path("/usr/local/libexec")
+    if (sys.platform != "darwin" or os.uname().machine != "x86_64"
+            or prefix != "/usr/local" or os.access(path, os.W_OK)):
+        yield
+        return
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    before = path.lstat()
+    assert stat.S_ISDIR(before.st_mode) and path.resolve() == path
+    assert before.st_uid == 0
+    mode = stat.S_IMODE(before.st_mode)
+    evidence.info["intel_brew_runner_directory_repair"] = "single directory, nonrecursive"
+    changed = False
+    try:
+        evidence.run("brew-runner-owner", ["sudo", "-n", "chown", str(os.getuid()), path])
+        changed = True
+        evidence.run("brew-runner-write", ["chmod", "u+w", path])
+        assert os.access(path, os.W_OK)
+        yield
+    finally:
+        if changed:
+            evidence.run("brew-runner-restore-mode", ["sudo", "-n", "chmod", oct(mode)[2:], path])
+            evidence.run("brew-runner-restore-owner", ["sudo", "-n", "chown", str(before.st_uid), path])
+            after = path.lstat()
+            assert (after.st_uid, after.st_gid, stat.S_IMODE(after.st_mode)) == (
+                before.st_uid, before.st_gid, mode
+            )
 
 
 def brew_fixture(root, binary, evidence):
@@ -155,8 +198,10 @@ def brew_fixture(root, binary, evidence):
     commands = brew("commands", ["commands", "--quiet"]).split()
     assert tap not in brew("initial-taps", ["tap"]).splitlines()
     cellar = Path(brew("cellar", ["--cellar"]).strip())
+    brew_prefix = brew("base-prefix", ["--prefix"]).strip()
     assert not (cellar / name).exists()
-    with serve_exact_files({archive.name: archive}) as (base, requests):
+    with intel_brew_runner_directory(brew_prefix, evidence), serve_exact_files(
+            {archive.name: archive}) as (base, requests):
         formula = (
             "class RepotidyCiFixture < Formula\n"
             '  desc "Disposable RepoTidy CI fixture"\n'
@@ -318,7 +363,7 @@ def winget_fixture(root, binary, msi, evidence):
             evidence.verify_binary("winget-installed", installed, binary)
             assert any(row["method"] == "GET" for row in requests), requests
             evidence.run("winget-local-uninstall", ["winget", "uninstall", "--product-code",
-                         entries[0][0], "--silent", "--disable-interactivity"])
+                         entries[0][0], "--source", "winget", "--silent", "--disable-interactivity"])
             assert products() == [] and not installed.exists()
         finally:
             # Cleanup only this exact generated fixture on failure, never a

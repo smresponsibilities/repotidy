@@ -223,3 +223,7 @@ Native Windows predecessor passed 283 ordinary Rust tests and ConPTY lifecycle b
 ### Successor candidate evidence
 
 [CI #322 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48955120480/job/150571226799) passed 291 ordinary Rust tests, including `ledger::tests::every_ledger_connection_enforces_foreign_keys_and_rejects_orphans`. Native exact lock bytes still pending full matrix. Additional installed goldens and hostile-title/ref/path cases authored for 4.4/4.5/11.2/11.4; not executed yet. The 19 closeable criteria above apply to certified #321 tree; no new gate promotion from candidate only.
+
+### Successor certification and new package-channel scope
+
+[CI #322](https://github.com/smresponsibilities/repotidy/actions/runs/48955120480) fully passed 21/21 jobs with exact LF lockfile provenance and new foreign-key regression. The expanded #325 channel run failed two native jobs and aggregate; ARM Homebrew passed, Windows reached WinGet uninstall after successful Scoop and WinGet install verification, Intel Homebrew failed on runner prefix permissions. This is new expanded evidence, not invalidation of the older certified tree. 10.4 remains PARTIAL; 13.1 remains PASS only for certified native ZIP/DEB/MSI/PKG fixture scope. Latest candidate is not certified until all required new jobs pass.

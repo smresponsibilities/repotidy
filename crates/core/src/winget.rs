@@ -1911,9 +1911,8 @@ mod tests {
             "autoupdate":{"url":"inert-$version"},
             "checkver":"inert"
         });
-        let summary = |data: &serde_json::Value| {
-            scoop_summary(&serde_json::to_vec(data).unwrap()).unwrap()
-        };
+        let summary =
+            |data: &serde_json::Value| scoop_summary(&serde_json::to_vec(data).unwrap()).unwrap();
         let projected = summary(&data);
         assert_eq!(projected["publication_verified"], false);
         assert_eq!(projected["installation_verified"], false);
