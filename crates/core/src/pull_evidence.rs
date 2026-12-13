@@ -663,11 +663,34 @@ pub fn historical_attention(
                 )
             })
             .ok_or(Failure::Malformed)?;
-        projected.push(serde_json::json!({
+        let mut projection = serde_json::json!({
             "path":path,"upstream":upstream,"number":number,"provider_pr_id":id,"head":head,
             "observed_at_unix":observed,"historical_actor":actor,
             "historical_action":action,"current_actor":"unknown","merge_authorized":false
-        }));
+        });
+        // Older persisted reports omit action provenance. New reports must
+        // carry a consistent pair of fields, never arbitrary source text.
+        if row.get("action_source").is_some() || row.get("action_observed_at_unix").is_some() {
+            let expected_source = match action {
+                "review_requested" => "review",
+                "required_head_check_failed" => "required_head_policy",
+                "observed_head_check_running" | "observed_head_deployment_waiting" => "check",
+                _ => "pull",
+            };
+            let action_time = row["action_observed_at_unix"]
+                .as_u64()
+                .filter(|time| *time >= observed)
+                .ok_or(Failure::Malformed)?;
+            if row["action_source"] != expected_source
+                || (expected_source == "pull" && action_time != observed)
+                || (action == "observed_head_deployment_waiting" && actor != "unknown")
+            {
+                return Err(Failure::Malformed);
+            }
+            projection["historical_action_source"] = expected_source.into();
+            projection["historical_action_observed_at_unix"] = action_time.into();
+        }
+        projected.push(projection);
     }
     Ok(serde_json::json!({
         "schema_version":1,"scope":scope,"completeness":"historical",
