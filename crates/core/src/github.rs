@@ -3988,4 +3988,195 @@ mod tests {
             .iter()
             .all(|line| line.starts_with("GET ")));
     }
+
+    #[test]
+    fn transfer_preflight_permission_archive_and_destination_matrix() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let owner = deep_json(serde_json::json!({
+            "id":51,"login":"target","type":"Organization"
+        }));
+        let missing = (404, String::new(), String::new());
+        let occupied = deep_json(serde_json::json!({
+            "id":60,"full_name":"target/source","has_wiki":false
+        }));
+        let redirected = deep_json(serde_json::json!({
+            "id":60,"full_name":"other/renamed","has_wiki":false
+        }));
+        let alias = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/source","has_wiki":false
+        }));
+        for (archived, admin, destination, state, observation) in [
+            (
+                false,
+                Some(true),
+                missing.clone(),
+                "destination_and_dependency_review_required",
+                "not_found_or_not_visible",
+            ),
+            (
+                false,
+                Some(false),
+                missing.clone(),
+                "source_admin_permission_unknown_or_missing",
+                "not_found_or_not_visible",
+            ),
+            (
+                false,
+                None,
+                missing.clone(),
+                "source_admin_permission_unknown_or_missing",
+                "not_found_or_not_visible",
+            ),
+            (
+                true,
+                Some(true),
+                missing.clone(),
+                "archived_source_review_required",
+                "not_found_or_not_visible",
+            ),
+            (
+                false,
+                Some(true),
+                occupied,
+                "destination_collision_or_redirect",
+                "occupied",
+            ),
+            (
+                false,
+                Some(true),
+                redirected,
+                "destination_collision_or_redirect",
+                "different_canonical_path",
+            ),
+            (
+                false,
+                Some(true),
+                alias,
+                "destination_collision_or_redirect",
+                "source_identity_at_destination",
+            ),
+        ] {
+            let source = deep_json(serde_json::json!({
+                "id":42,"full_name":"fixture/source","fork":false,"archived":archived,
+                "permissions":admin.map(|value| serde_json::json!({"admin":value}))
+            }));
+            let m = mock(vec![
+                actor(),
+                source.clone(),
+                owner.clone(),
+                destination.clone(),
+                destination,
+                source,
+                owner.clone(),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client
+                .transfer_preflight(&repo, "fixture/source", "target", "source")
+                .unwrap();
+            assert_eq!(report["state"], state);
+            assert_eq!(report["destination_observation"], observation);
+            assert_eq!(report["source_admin_observed"], serde_json::json!(admin));
+            for field in [
+                "destination_available_proven",
+                "destination_permission_verified",
+                "dependency_coverage_complete",
+                "transfer_authorized",
+                "remote_mutation",
+            ] {
+                assert_eq!(report[field], false);
+            }
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 7);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
+    fn transfer_preflight_refuses_malformed_destination_and_changed_evidence() {
+        let repo = RepoId::new("github.com", 42).unwrap();
+        let source = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/source","fork":false,"archived":false,
+            "permissions":{"admin":true}
+        }));
+        let owner = deep_json(serde_json::json!({
+            "id":51,"login":"target","type":"Organization"
+        }));
+        let missing = (404, String::new(), String::new());
+        let malformed = deep_json(serde_json::json!({
+            "id":60,"full_name":"../unsafe","has_wiki":false
+        }));
+        let occupied = deep_json(serde_json::json!({
+            "id":60,"full_name":"target/source","has_wiki":false
+        }));
+        let revoked = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/source","fork":false,"archived":false,
+            "permissions":{"admin":false}
+        }));
+        let changed_owner = deep_json(serde_json::json!({
+            "id":52,"login":"target","type":"Organization"
+        }));
+        for (responses, expected) in [
+            (
+                vec![actor(), source.clone(), owner.clone(), malformed],
+                Failure::Malformed,
+            ),
+            (
+                vec![
+                    actor(),
+                    source.clone(),
+                    owner.clone(),
+                    (403, String::new(), String::new()),
+                ],
+                Failure::Forbidden,
+            ),
+            (
+                vec![
+                    actor(),
+                    source.clone(),
+                    owner.clone(),
+                    missing.clone(),
+                    occupied,
+                    source.clone(),
+                    owner.clone(),
+                ],
+                Failure::EvidenceChanged,
+            ),
+            (
+                vec![
+                    actor(),
+                    source.clone(),
+                    owner.clone(),
+                    missing.clone(),
+                    missing.clone(),
+                    revoked,
+                ],
+                Failure::EvidenceChanged,
+            ),
+            (
+                vec![
+                    actor(),
+                    source.clone(),
+                    owner.clone(),
+                    missing.clone(),
+                    missing,
+                    source.clone(),
+                    changed_owner,
+                ],
+                Failure::EvidenceChanged,
+            ),
+        ] {
+            let count = responses.len();
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            assert_eq!(
+                client
+                    .transfer_preflight(&repo, "fixture/source", "target", "source")
+                    .unwrap_err(),
+                expected
+            );
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), count);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
 }
