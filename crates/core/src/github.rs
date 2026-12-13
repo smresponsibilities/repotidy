@@ -3569,6 +3569,12 @@ mod tests {
         assert_eq!(row["review_thread_evidence"], serde_json::Value::Null);
         assert_eq!(row["warnings"][0], "evidence_changed");
         assert_eq!(row["merge_authorized"], false);
+        assert_eq!(result["stack_graph"]["warning"], "evidence_changed");
+        assert_eq!(
+            result["stack_graph"]["rows"][0]["status"],
+            "evidence_changed"
+        );
+        assert_eq!(result["stack_graph"]["absence_proven"], false);
         let trace = m.handle.join().unwrap();
         assert_eq!(trace.len(), 18);
         let posts: Vec<_> = trace
