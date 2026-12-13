@@ -144,8 +144,34 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
     }
     let version = version
         .as_str()
-        .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))
+        .filter(|v| {
+            !v.is_empty()
+                && v.trim() == *v
+                && v.len() <= 128
+                && !v.chars().any(char::is_control)
+        })
         .ok_or(Failure::Malformed)?;
+    // Missing metadata remains unknown; a supplied malformed value is not
+    // equivalent to missing metadata and must not become a partial success.
+    for value in [
+        &data["bottle"],
+        &data["bottle"]["stable"],
+        &data["bottle"]["stable"]["files"],
+    ] {
+        if !value.is_null() && !value.is_object() {
+            return Err(Failure::Malformed);
+        }
+    }
+    for value in [&data["revision"], &data["bottle"]["stable"]["rebuild"]] {
+        if !value.is_null() && value.as_u64().is_none() {
+            return Err(Failure::Malformed);
+        }
+    }
+    for value in [&data["disabled"], &data["deprecated"]] {
+        if !value.is_null() && value.as_bool().is_none() {
+            return Err(Failure::Malformed);
+        }
+    }
     let mut bottles = Vec::new();
     if let Some(files) = data["bottle"]["stable"]["files"].as_object() {
         if files.len() > 128 {
@@ -172,6 +198,12 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
     } else {
         &data["sha256"]
     };
+    let declared_checksum = match checksum {
+        Value::Null => None,
+        Value::String(hash) if sha256(hash) => Some(hash.as_str()),
+        Value::String(hash) if kind == "cask" && hash == "no_check" => None,
+        _ => return Err(Failure::Malformed),
+    };
     Ok(json!({
         "schema_version":1,
         "completeness":"partial",
@@ -184,7 +216,7 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
         "bottle_rebuild":data["bottle"]["stable"]["rebuild"].as_u64(),
         "disabled":data["disabled"].as_bool(),
         "deprecated":data["deprecated"].as_bool(),
-        "declared_source_sha256":checksum.as_str().filter(|hash| sha256(hash)),
+        "declared_source_sha256":declared_checksum,
         "bottles":bottles,
         "platform_variations_resolved":false,
         "artifact_bytes_verified":false,
