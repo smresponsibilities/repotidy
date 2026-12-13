@@ -194,6 +194,11 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
         }
     }
     let checksum = if kind == "formula" {
+        for value in [&data["urls"], &data["urls"]["stable"]] {
+            if !value.is_null() && !value.is_object() {
+                return Err(Failure::Malformed);
+            }
+        }
         &data["urls"]["stable"]["checksum"]
     } else {
         &data["sha256"]
@@ -254,6 +259,8 @@ mod tests {
             ("bottle", json!({"stable":false})),
             ("bottle", json!({"stable":{"files":[]}})),
             ("bottle", json!({"stable":{"rebuild":-1}})),
+            ("urls", json!([])),
+            ("urls", json!({"stable":false})),
             ("urls", json!({"stable":{"checksum":"no_check"}})),
             ("urls", json!({"stable":{"checksum":"invalid"}})),
             ("versions", json!({"stable":" 2.0.0 "})),
