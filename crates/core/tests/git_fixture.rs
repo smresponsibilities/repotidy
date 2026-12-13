@@ -870,3 +870,91 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
         fixture.git(&source, &["cat-file", "commit", &oid])
     );
 }
+
+#[test]
+fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
+    use repotidy_core::backup_manifest::Component;
+    use repotidy_core::backup_stream::StreamError;
+    use repotidy_core::backup_transaction::{capture_rehearsed_report, rehearse_selected_with_git};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use zeroize::Zeroizing;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "base\n");
+    fixture.git(&fixture.repo, &["tag", "-am", "fixture", "v1"]);
+    fs::write(fixture.repo.join("code.txt"), "stashed").unwrap();
+    fixture.git(&fixture.repo, &["stash", "push", "-m", "fixture stash"]);
+    fs::write(fixture.repo.join(".gitignore"), "ignored\n").unwrap();
+    fs::write(fixture.repo.join("ignored"), "ignored bytes").unwrap();
+    fs::write(fixture.repo.join("untracked"), "untracked bytes").unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|path| path.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|path| path.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let ledger = root.join("combined-ledger.db");
+    repotidy_core::ledger::Ledger::in_memory()
+        .unwrap()
+        .backup(&ledger)
+        .unwrap();
+    let assets = root.join("combined-assets");
+    fs::create_dir(&assets).unwrap();
+    let asset = assets.join("asset-9.bin");
+    fs::write(&asset, b"combined release fixture").unwrap();
+    let digest = repotidy_core::backup::hash_artifact(&asset, 1024).unwrap();
+    fs::write(
+        assets.join("release-set.json"),
+        serde_json::json!({
+            "schema_version":1,"repository_id":42,"release_id":7,"tag_name":"v1",
+            "assets":[{"id":9,"name":"fixture.zip","size":digest.bytes,
+                "digest":format!("sha256:{}",digest.sha256),"state":"uploaded"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let plan = serde_json::json!({"schema_version":1,"artifacts":[
+        {"component":"git_objects","path":source,"format":"git_bundle"},
+        {"component":"working_tree","path":source,"format":"working_tree"},
+        {"component":"git_local_state","path":source.join(".git"),"format":"git_directory"},
+        {"component":"ledger","path":ledger,"format":"ledger_online"},
+        {"component":"release_assets","path":assets,"format":"release_set_v1"}
+    ]});
+    let keys = RefCell::new(BTreeMap::new());
+    let save = |id: &[u8; 32], key: &[u8; 32]| {
+        keys.borrow_mut().insert(*id, Zeroizing::new(*key));
+        Ok(())
+    };
+    let load = |id: &[u8; 32]| {
+        keys.borrow()
+            .get(id)
+            .map(|key| Zeroizing::new(**key))
+            .ok_or(StreamError::Recovery)
+    };
+    let snapshot = [67; 32];
+    let destination = root.join("combined-capture");
+    let report = capture_rehearsed_report(
+        snapshot,
+        (&destination, &root, &git),
+        plan.to_string().as_bytes(),
+        save,
+        load,
+    )
+    .unwrap();
+    assert_eq!(report["declared_count"], 5);
+    assert_eq!(report["selected_release_asset_set_verified"], true);
+    assert_eq!(report["complete_backup"], false);
+    assert_eq!(report["retention_authorized"], false);
+    fs::rename(source, root.join("combined-offline-source")).unwrap();
+    fs::remove_file(ledger).unwrap();
+    fs::remove_dir_all(assets).unwrap();
+    let restored = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
+    assert_eq!(
+        restored.missing(&snapshot).unwrap(),
+        vec![Component::Lfs, Component::ForgeMetadata, Component::Wiki]
+    );
+    assert_eq!(restored.semantic_components, vec![Component::ReleaseAssets]);
+    assert_eq!(report["manifest"], serde_json::to_value(restored).unwrap());
+}
