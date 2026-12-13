@@ -80,7 +80,9 @@
       "forge_capture::package_first_add_tests::first_add_states_preserve_overlap_and_incomplete_evidence",
       "github::tests::winget_presence_walks_only_pinned_subtrees_and_rejects_truncation",
       "github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search",
-      "github::tests::transfer_preflight_blocks_forks_and_preserves_redirect_collision"
+      "github::tests::transfer_preflight_blocks_forks_and_preserves_redirect_collision",
+      "github::tests::transfer_preflight_permission_archive_and_destination_matrix",
+      "github::tests::transfer_preflight_refuses_malformed_destination_and_changed_evidence"
     ],
     "git_capture": [
       "production_capture_restores_exact_refs_without_claiming_local_file_backup",
