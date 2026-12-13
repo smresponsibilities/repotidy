@@ -585,13 +585,15 @@ pub fn capture_trusted_bundle(
         deadline: Instant::now() + timeout,
         max_bundle,
     };
-    // Detect configurations without any downloaded promisor packs as well.
-    // Local config names only; no includes, values, or external fetch.
+    // Inspect the selected config as a file from isolated scratch, not as
+    // a discovered repository. Do not follow includes or read values.
+    let config_path = git_path(&gitdir.join("config"))?;
     let config_keys = runner.run(
-        &source,
+        scratch.path(),
         &[
             "config",
-            "--local",
+            "--file",
+            &config_path,
             "--no-includes",
             "--name-only",
             "--list",
@@ -602,6 +604,16 @@ pub fn capture_trusted_bundle(
     if config_keys.split(|byte| *byte == 0).any(|key| {
         let key = key.to_ascii_lowercase();
         key == b"extensions.partialclone"
+            || key == b"extensions.worktreeconfig"
+            || key == b"core.worktree"
+            || key == b"core.alternaterefscommand"
+            || key == b"core.alternaterefsprefixes"
+            || key == b"uploadpack.packobjectshook"
+            || key.starts_with(b"include.")
+            || key.starts_with(b"includeif.")
+            || key.starts_with(b"fsck.")
+            || key.starts_with(b"fetch.fsck.")
+            || key.starts_with(b"receive.fsck.")
             || (key.starts_with(b"remote.")
                 && (key.ends_with(b".promisor") || key.ends_with(b".partialclonefilter")))
     }) {
