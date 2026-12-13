@@ -245,7 +245,8 @@
       "mutation_rehearsal::tests::concurrent_rehearsal_initialization_and_target_claim_are_serialized"
     ],
     "registry": [
-      "registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata"
+      "registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata",
+      "registry::tests::registry_refuses_malformed_metadata_instead_of_reporting_missing_fields"
     ]
   },
   "journeys": {
