@@ -318,6 +318,14 @@ pub fn evaluate(
             );
         }
         Publication::Published { version, artifact } => {
+            if version.trim().is_empty() || version.chars().any(char::is_control) {
+                return result(
+                    State::Unknown,
+                    Reason::PublicationUnknown,
+                    Actor::Unknown,
+                    Source::Publication,
+                );
+            }
             if let Some(artifact) = artifact {
                 if artifact.arch != mapping.arch {
                     return result(
@@ -1011,6 +1019,14 @@ mod tests {
                 Reason::ArtifactUnknown
             );
             observation.publication = Publication::Unknown;
+            assert_eq!(
+                evaluate(&map, &release, &observation, 100, 20).reason,
+                Reason::PublicationUnknown
+            );
+            observation.publication = Publication::Published {
+                version: " ".into(),
+                artifact: Some(release.artifact.clone()),
+            };
             assert_eq!(
                 evaluate(&map, &release, &observation, 100, 20).reason,
                 Reason::PublicationUnknown
