@@ -1229,9 +1229,21 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
 
+    struct TraceHandle(thread::JoinHandle<Vec<String>>);
+
+    impl TraceHandle {
+        fn join(self) -> thread::Result<Vec<String>> {
+            let traces = self.0.join()?;
+            // Emit on the calling test thread so libtest captures this trace
+            // with the test, never between another test's name and result.
+            println!("sanitized HTTP trace: {traces:?}");
+            Ok(traces)
+        }
+    }
+
     struct Mock {
         base: Url,
-        handle: thread::JoinHandle<Vec<String>>,
+        handle: TraceHandle,
     }
 
     fn mock(responses: Vec<(u16, String, String)>) -> Mock {
@@ -1330,10 +1342,12 @@ mod tests {
                 let headers = headers.replace("{origin}", &format!("http://{address}"));
                 write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len()).unwrap();
             }
-            println!("sanitized HTTP trace: {traces:?}");
             traces
         });
-        Mock { base, handle }
+        Mock {
+            base,
+            handle: TraceHandle(handle),
+        }
     }
 
     fn graphql_fixture(
