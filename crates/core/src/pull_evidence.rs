@@ -531,8 +531,12 @@ impl Github {
                                 2,
                             ) {
                                 Ok(report) if thread_matches_pull(&report, pr) => {
-                                    threads_known = report["coverage_complete"] == true;
-                                    thread_report = report;
+                                    if report["warning"] == "evidence_changed" {
+                                        warnings.push(Failure::EvidenceChanged);
+                                    } else {
+                                        threads_known = report["coverage_complete"] == true;
+                                        thread_report = report;
+                                    }
                                 }
                                 Ok(_) => warnings.push(Failure::EvidenceChanged),
                                 Err(failure) => warnings.push(failure),
@@ -550,6 +554,17 @@ impl Github {
                         }
                     }
                 }
+            }
+            // Later observations can invalidate earlier exact-head evidence.
+            // Do not present a stale recommendation alongside a drift warning.
+            if warnings.contains(&Failure::EvidenceChanged) {
+                action = "insufficient_evidence";
+                actor = "unknown";
+                required = "unknown";
+                action_source = "pull";
+                action_observed_at = pr.observed_at;
+                threads_known = false;
+                thread_report = serde_json::Value::Null;
             }
             rows.push(serde_json::json!({
                 "pull": pr,
