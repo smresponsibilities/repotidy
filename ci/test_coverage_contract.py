@@ -20,6 +20,16 @@ class ContractTests(unittest.TestCase):
         _, rows = evaluate_contract(self.contract, self.modules, "test tests::one ... ignored\ntest lifecycle ... FAILED")
         self.assertTrue(all(row["missing"] for row in rows.values()))
 
+    def test_interleaved_diagnostics_never_manufacture_a_pass(self):
+        log = 'test tests::one ... sanitized HTTP trace: ["GET /user HTTP/1.1"]\nok\n'
+        passed, rows = evaluate_contract(self.contract, self.modules, log)
+        self.assertNotIn("tests::one", passed)
+        self.assertEqual(rows["lib"]["missing"], ["tests::one"])
+        grouped = 'test tests::one ... ok\n\n---- tests::one stdout ----\nsanitized HTTP trace: ["GET /user HTTP/1.1"]\n'
+        passed, rows = evaluate_contract(self.contract, self.modules, grouped)
+        self.assertIn("tests::one", passed)
+        self.assertEqual(rows["lib"]["missing"], [])
+
     def test_empty_duplicate_invalid_and_removed_mappings(self):
         for value in ([], ["tests::one", "tests::one"], [""], [None], "tests::one"):
             with self.subTest(value=value), self.assertRaises(ValueError):
