@@ -1099,15 +1099,33 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
         hash.update(&snapshot);
         hash.update(label.as_bytes());
         let id: [u8; 32] = hash.finish().as_ref().try_into().unwrap();
-        let output = inspect.path().join(label);
+        let source = destination.join(format!("{label}.sealed"));
+        let output = fs::canonicalize(inspect.path()).unwrap().join(label);
+        let mut header = [0; 49];
+        use std::io::Read;
+        fs::File::open(&source)
+            .unwrap()
+            .read_exact(&mut header)
+            .unwrap();
+        assert_eq!(&header[..8], b"RTBAS001", "{label}: magic");
+        assert_eq!(header[8], purpose as u8, "{label}: purpose");
+        assert_eq!(&header[9..41], &id, "{label}: context");
+        let size = u64::from_be_bytes(header[41..].try_into().unwrap());
+        let frames = size.div_ceil(1024 * 1024).max(1);
+        assert_eq!(
+            fs::metadata(&source).unwrap().len(),
+            49 + size + frames * 16,
+            "{label}: ciphertext length"
+        );
+        assert!(source.is_absolute() && output.is_absolute());
         restore_file(
-            &destination.join(format!("{label}.sealed")),
+            &source,
             &output,
             purpose,
             &id,
             &recovered.load(&id).unwrap(),
         )
-        .unwrap();
+        .unwrap_or_else(|error| panic!("{label}: direct restore failed: {error:?}"));
         output
     };
     let worktree = rehearse_tree(
