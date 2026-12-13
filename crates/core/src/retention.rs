@@ -545,19 +545,33 @@ mod tests {
         assert!(still_matches(&prior, &original, 21));
         for gate in [Gate::BackupManifest, Gate::RestoreVerified] {
             let mut current = original.clone();
-            let row = current.evidence.iter_mut().find(|row| row.gate == gate).unwrap();
+            let row = current
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
             row.expires_at = 21;
             let decision = evaluate(&current, 21);
             assert!(decision.reasons.contains(&Reason::Stale(gate)));
             assert!(decision.plan_sha256.is_none());
             assert!(!still_matches(&prior, &current, 21));
             let mut current = original.clone();
-            let row = current.evidence.iter_mut().find(|row| row.gate == gate).unwrap();
+            let row = current
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
             row.head = "b".repeat(40);
-            assert!(evaluate(&current, 21).reasons.contains(&Reason::WrongBinding(gate)));
+            assert!(evaluate(&current, 21)
+                .reasons
+                .contains(&Reason::WrongBinding(gate)));
             assert!(!still_matches(&prior, &current, 21));
             let mut current = original.clone();
-            let row = current.evidence.iter_mut().find(|row| row.gate == gate).unwrap();
+            let row = current
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap();
             row.id = "replacement-backup-evidence".into();
             assert!(!still_matches(&prior, &current, 21));
         }
