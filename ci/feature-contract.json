@@ -159,6 +159,7 @@
       "github::tests::fixed_review_thread_query_preserves_partial_errors",
       "github::tests::review_threads_refuse_changed_stack_or_head_repository",
       "pull_evidence::thread_binding_tests::attention_thread_binding_rejects_old_head_and_other_pr",
+      "pull_evidence::thread_binding_tests::attention_stack_drift_never_promotes_an_ambiguous_parent",
       "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage",
       "pull_evidence::historical_attention_tests::historical_attention_rejects_scope_and_authority_and_projects_only_known_fields",
       "pull_evidence::deployment_wait_tests::waiting_deployment_never_guesses_approver_or_hides_failure",
