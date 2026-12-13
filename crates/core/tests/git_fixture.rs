@@ -935,10 +935,15 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
 
 #[test]
 fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
+    use repotidy_core::backup_crypto::Purpose;
     use repotidy_core::backup_manifest::{BackupManifest, Component};
-    use repotidy_core::backup_stream::StreamError;
+    use repotidy_core::backup_stream::{restore_file, StreamError};
     use repotidy_core::backup_transaction::{capture_rehearsed_report, rehearse_selected_with_git};
+    use repotidy_core::inventory::RepoId;
+    use repotidy_core::ledger::Ledger;
+    use repotidy_core::local_archive::{rehearse_tree, TreeScope};
     use repotidy_core::recovery_export::{export_keys, RecoveredKeys};
+    use ring::digest::{Context, SHA256};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use zeroize::Zeroizing;
@@ -970,6 +975,8 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
         lfs_digest.bytes
     );
     fixture.commit("LFS pointer", &pointer);
+    let expected_refs = fixture.refs(&source);
+    let expected_wiki_refs = wiki.refs(&wiki_source);
     let objects = root.join("combined-lfs-objects");
     let folder = objects.join(&oid[..2]).join(&oid[2..4]);
     fs::create_dir_all(&folder).unwrap();
@@ -988,10 +995,12 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     )
     .unwrap();
     let ledger = root.join("combined-ledger.db");
-    repotidy_core::ledger::Ledger::in_memory()
-        .unwrap()
-        .backup(&ledger)
-        .unwrap();
+    let mut ledger_db = Ledger::in_memory().unwrap();
+    let upstream = RepoId::new("github.com", 42).unwrap();
+    ledger_db.observe_upstream(&upstream, "fixture/repo").unwrap();
+    let expected_ledger = ledger_db.knowledge_index().unwrap();
+    ledger_db.backup(&ledger).unwrap();
+    drop(ledger_db);
     let assets = root.join("combined-assets");
     fs::create_dir(&assets).unwrap();
     let asset = assets.join("asset-9.bin");
@@ -1078,6 +1087,116 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
         ]
     );
     assert_eq!(report["manifest"], serde_json::to_value(restored).unwrap());
+
+    // Independently inspect actual recovered bytes in disposable private
+    // staging, not just the production report's manifest and flags.
+    let inspect = tempfile::tempdir_in(&root).unwrap();
+    let restore = |label: &str, purpose: Purpose| {
+        let mut hash = Context::new(&SHA256);
+        hash.update(b"repotidy/backup/transaction/v1");
+        hash.update(&snapshot);
+        hash.update(label.as_bytes());
+        let id: [u8; 32] = hash.finish().as_ref().try_into().unwrap();
+        let output = inspect.path().join(label);
+        restore_file(
+            &destination.join(format!("{label}.sealed")),
+            &output,
+            purpose,
+            &id,
+            &recovered.load(&id).unwrap(),
+        )
+        .unwrap();
+        output
+    };
+    let worktree = rehearse_tree(
+        &restore("working-tree", Purpose::LocalState),
+        inspect.path(),
+        TreeScope::WorkingTree,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(worktree.path().join("ignored")).unwrap(),
+        b"ignored bytes"
+    );
+    assert_eq!(
+        fs::read(worktree.path().join("untracked")).unwrap(),
+        b"untracked bytes"
+    );
+    assert_eq!(
+        fs::read(worktree.path().join("code.txt")).unwrap(),
+        pointer.as_bytes()
+    );
+    assert!(!worktree.path().join(".git").exists());
+    let git_state = rehearse_tree(
+        &restore("git-local-state", Purpose::LocalState),
+        inspect.path(),
+        TreeScope::GitDirectory,
+    )
+    .unwrap();
+    fs::rename(git_state.path(), worktree.path().join(".git")).unwrap();
+    assert_eq!(fixture.refs(worktree.path()), expected_refs);
+    assert_eq!(
+        fixture.git(worktree.path(), &["show", "refs/stash:code.txt"]),
+        b"stashed"
+    );
+    fixture.git(worktree.path(), &["fsck", "--full"]);
+
+    let ledger_db = Ledger::open_read_only(&restore("ledger", Purpose::Ledger)).unwrap();
+    assert_eq!(ledger_db.knowledge_index().unwrap(), expected_ledger);
+    drop(ledger_db);
+    let release = rehearse_tree(
+        &restore("release-assets", Purpose::LocalState),
+        inspect.path(),
+        TreeScope::ReleaseAssets,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(release.path().join("asset-9.bin")).unwrap(),
+        b"combined release fixture"
+    );
+    let lfs = rehearse_tree(
+        &restore("lfs", Purpose::LocalState),
+        inspect.path(),
+        TreeScope::LfsObjects,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(lfs.path().join(&oid[..2]).join(&oid[2..4]).join(oid)).unwrap(),
+        b"combined LFS fixture"
+    );
+    let forge: serde_json::Value =
+        serde_json::from_slice(&fs::read(restore("forge-metadata", Purpose::LocalState)).unwrap())
+            .unwrap();
+    assert_eq!(forge["repository_id"], 42);
+    assert_eq!(forge["full_name"], "fixture/repo");
+    assert_eq!(forge["complete_backup"], false);
+
+    for (label, expected) in [
+        ("git-objects", expected_refs),
+        ("wiki", expected_wiki_refs),
+    ] {
+        let pair = rehearse_tree(
+            &restore(label, Purpose::GitBundle),
+            inspect.path(),
+            TreeScope::GitCapturePair,
+        )
+        .unwrap();
+        let bundle = pair.path().join("repository.bundle");
+        let mirror = inspect.path().join(format!("{label}-mirror"));
+        fixture.git(
+            inspect.path(),
+            &[
+                "clone",
+                "--mirror",
+                "--no-local",
+                bundle.to_str().unwrap(),
+                mirror.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(fixture.refs(&mirror), expected);
+        fixture.git(&mirror, &["fsck", "--full"]);
+    }
+    drop(inspect);
     let forge_ciphertext = destination.join("forge-metadata.sealed");
     let original = fs::read(&forge_ciphertext).unwrap();
     let mut changed = original.clone();
