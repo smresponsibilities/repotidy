@@ -3177,7 +3177,11 @@ mod tests {
         for (field, value) in [("ref", "other".to_owned()), ("sha", "c".repeat(40))] {
             let mut changed = initial.clone();
             changed["base"][field] = value.into();
-            let m = mock(vec![pr_actor(), deep_json(initial.clone()), deep_json(changed)]);
+            let m = mock(vec![
+                pr_actor(),
+                deep_json(initial.clone()),
+                deep_json(changed),
+            ]);
             let client = Github::connect_at("fixture-only", m.base).unwrap();
             let pr = client
                 .pull_detail("fixture/repo", 1, &client.scope().actor)
