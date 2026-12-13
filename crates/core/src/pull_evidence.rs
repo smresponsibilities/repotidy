@@ -492,7 +492,11 @@ impl Github {
                 PrState::ClosedUnmerged => action = "closed_unmerged",
                 PrState::Open if pr.draft => action = "draft",
                 PrState::Open => {
+                    let mut observed_wait = None;
                     let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
+                        if evidence.check.value == Check::Approval(Actor::Unknown) {
+                            observed_wait = Some(evidence.check.observed_at);
+                        }
                         self.required_head_evidence(pr)
                             .map(|policy| (evidence, policy))
                     });
@@ -536,7 +540,16 @@ impl Github {
                                 Err(failure) => warnings.push(failure),
                             }
                         }
-                        Err(failure) => warnings.push(failure),
+                        Err(failure) => {
+                            if failure == Failure::Forbidden {
+                                if let Some(at) = observed_wait {
+                                    action = "observed_head_deployment_waiting";
+                                    action_source = "check";
+                                    action_observed_at = at;
+                                }
+                            }
+                            warnings.push(failure);
+                        }
                     }
                 }
             }
