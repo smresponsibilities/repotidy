@@ -895,6 +895,35 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
         .find(|path| path.is_file())
         .unwrap();
     let git = fs::canonicalize(git).unwrap();
+    let wiki = Fixture::new();
+    wiki.commit("wiki", "fixture wiki content\n");
+    let wiki_source = fs::canonicalize(&wiki.repo).unwrap();
+    let lfs_asset = root.join("combined-lfs.bin");
+    fs::write(&lfs_asset, b"combined LFS fixture").unwrap();
+    let lfs_digest = repotidy_core::backup::hash_artifact(&lfs_asset, 1024).unwrap();
+    let oid = &lfs_digest.sha256;
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n",
+        lfs_digest.bytes
+    );
+    fixture.commit("LFS pointer", &pointer);
+    let objects = root.join("combined-lfs-objects");
+    let folder = objects.join(&oid[..2]).join(&oid[2..4]);
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(&lfs_asset, folder.join(oid)).unwrap();
+    let forge = root.join("combined-forge.json");
+    fs::write(
+        &forge,
+        serde_json::json!({
+            "repository_id":42,"full_name":"fixture/repo","has_wiki":true,
+            "releases":[],"issues_and_pulls":[],"observed_at":1,"complete_backup":false,
+            "omitted":["release asset bytes","wiki Git objects","issue comments",
+                "PR reviews and threads","permissions and settings","secrets",
+                "actions artifacts","original forge identities"]
+        })
+        .to_string(),
+    )
+    .unwrap();
     let ledger = root.join("combined-ledger.db");
     repotidy_core::ledger::Ledger::in_memory()
         .unwrap()
@@ -920,7 +949,10 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
         {"component":"working_tree","path":source,"format":"working_tree"},
         {"component":"git_local_state","path":source.join(".git"),"format":"git_directory"},
         {"component":"ledger","path":ledger,"format":"ledger_online"},
-        {"component":"release_assets","path":assets,"format":"release_set_v1"}
+        {"component":"release_assets","path":assets,"format":"release_set_v1"},
+        {"component":"lfs","path":objects,"format":"lfs_bound_objects"},
+        {"component":"forge_metadata","path":forge,"format":"forge_observation_v1"},
+        {"component":"wiki","path":wiki_source,"format":"git_bundle"}
     ]});
     let keys = RefCell::new(BTreeMap::new());
     let save = |id: &[u8; 32], key: &[u8; 32]| {
@@ -943,18 +975,33 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
         load,
     )
     .unwrap();
-    assert_eq!(report["declared_count"], 5);
+    assert_eq!(report["declared_count"], 8);
     assert_eq!(report["selected_release_asset_set_verified"], true);
+    assert_eq!(report["selected_git_lfs_pointer_set_verified"], true);
+    assert_eq!(report["selected_forge_metadata_structure_verified"], true);
+    assert_eq!(report["provider_provenance_verified"], false);
     assert_eq!(report["complete_backup"], false);
     assert_eq!(report["retention_authorized"], false);
     fs::rename(source, root.join("combined-offline-source")).unwrap();
     fs::remove_file(ledger).unwrap();
     fs::remove_dir_all(assets).unwrap();
+    fs::remove_dir_all(objects).unwrap();
+    fs::remove_file(lfs_asset).unwrap();
+    fs::remove_file(forge).unwrap();
+    fs::rename(wiki_source, wiki.root.join("offline-wiki")).unwrap();
     let restored = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
+    assert!(restored.missing(&snapshot).unwrap().is_empty());
     assert_eq!(
-        restored.missing(&snapshot).unwrap(),
-        vec![Component::Lfs, Component::ForgeMetadata, Component::Wiki]
+        restored.semantic_components,
+        vec![Component::ReleaseAssets, Component::ForgeMetadata, Component::Lfs]
     );
-    assert_eq!(restored.semantic_components, vec![Component::ReleaseAssets]);
     assert_eq!(report["manifest"], serde_json::to_value(restored).unwrap());
+    let forge_ciphertext = destination.join("forge-metadata.sealed");
+    let original = fs::read(&forge_ciphertext).unwrap();
+    let mut changed = original.clone();
+    changed[0] ^= 1;
+    fs::write(&forge_ciphertext, changed).unwrap();
+    assert!(rehearse_selected_with_git(snapshot, &destination, &root, &git, load).is_err());
+    fs::write(&forge_ciphertext, original).unwrap();
+    assert!(rehearse_selected_with_git(snapshot, &destination, &root, &git, load).is_ok());
 }
