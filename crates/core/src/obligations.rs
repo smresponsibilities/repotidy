@@ -1256,7 +1256,10 @@ mod tests {
             assert_eq!(store.record(&scope, &bytes), Err(ReleaseStoreError::Invalid));
             input.observation.observed_at = 95;
             let bytes = serde_json::to_vec(&input).unwrap();
-            assert_eq!(manual_report(&bytes).unwrap()["decision"]["state"], "verified");
+            assert_eq!(
+                manual_report(&bytes).unwrap()["decision"]["state"],
+                "verified"
+            );
             store.record(&scope, &bytes).unwrap();
         }
         assert!(store.queue(&scope, 99).unwrap()["rows"]
