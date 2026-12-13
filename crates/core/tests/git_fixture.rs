@@ -873,9 +873,10 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
 
 #[test]
 fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
-    use repotidy_core::backup_manifest::Component;
+    use repotidy_core::backup_manifest::{BackupManifest, Component};
     use repotidy_core::backup_stream::StreamError;
     use repotidy_core::backup_transaction::{capture_rehearsed_report, rehearse_selected_with_git};
+    use repotidy_core::recovery_export::{export_keys, RecoveredKeys};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use zeroize::Zeroizing;
@@ -982,6 +983,22 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     assert_eq!(report["provider_provenance_verified"], false);
     assert_eq!(report["complete_backup"], false);
     assert_eq!(report["retention_authorized"], false);
+    let manifest: BackupManifest = serde_json::from_value(report["manifest"].clone()).unwrap();
+    let package = export_keys(&manifest, load).unwrap();
+    keys.borrow_mut().clear();
+    assert!(load(&[1; 32]).is_err());
+    assert!(RecoveredKeys::bootstrap(
+        &[68; 32],
+        &package.ciphertext,
+        &package.recovery_key,
+    )
+    .is_err());
+    let mut wrong_key = Zeroizing::new(*package.recovery_key);
+    wrong_key[0] ^= 1;
+    assert!(RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &wrong_key).is_err());
+    let recovered =
+        RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &package.recovery_key).unwrap();
+    let load = |id: &[u8; 32]| recovered.load(id);
     fs::rename(source, root.join("combined-offline-source")).unwrap();
     fs::remove_file(ledger).unwrap();
     fs::remove_dir_all(assets).unwrap();
@@ -990,6 +1007,7 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     fs::remove_file(forge).unwrap();
     fs::rename(wiki_source, wiki.root.join("offline-wiki")).unwrap();
     let restored = rehearse_selected_with_git(snapshot, &destination, &root, &git, load).unwrap();
+    recovered.validate_manifest(&restored).unwrap();
     assert!(restored.missing(&snapshot).unwrap().is_empty());
     assert_eq!(
         restored.semantic_components,
