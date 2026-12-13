@@ -3174,9 +3174,16 @@ mod tests {
     fn required_head_policy_refuses_drift_from_discovered_base() {
         let mut initial: serde_json::Value = serde_json::from_str(&bound_policy_pr().2).unwrap();
         initial["head"]["ref"] = "feature".into();
-        for (field, value) in [("ref", "other".to_owned()), ("sha", "c".repeat(40))] {
+        initial["head"]["repo"] = serde_json::json!({"id":43});
+        for (section, field, value) in [
+            ("base", "ref", serde_json::json!("other")),
+            ("base", "sha", serde_json::json!("c".repeat(40))),
+            ("head", "ref", serde_json::json!("other")),
+            ("head", "repo", serde_json::json!({"id":44})),
+            ("head", "repo", serde_json::Value::Null),
+        ] {
             let mut changed = initial.clone();
-            changed["base"][field] = value.into();
+            changed[section][field] = value;
             let m = mock(vec![
                 pr_actor(),
                 deep_json(initial.clone()),
