@@ -38,7 +38,8 @@
       "backup_transaction::tests::acquired_worktree_and_ledger_rehearse_without_sources",
       "backup_transaction::tests::semantic_release_capture_rehearses_selected_files_after_source_loss",
       "backup_transaction::tests::selected_capture_report_checks_rehearsal_and_refuses_existing_destination",
-      "e2e_encrypted_repository_lifecycle"
+      "e2e_encrypted_repository_lifecycle",
+      "combined_selected_recovery_preserves_declared_scope_after_source_loss"
     ],
     "credentials": [
       "credentials::tests::credential_slots_are_stable_and_separate_accounts_and_selections",
@@ -142,7 +143,8 @@
       "obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission",
       "obligations::tests::manual_report_and_repeat_release_never_authorize",
       "obligations::tests::exact_release_followup_source_action_and_time_remain_non_authoritative",
-      "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness"
+      "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness",
+      "obligations::tests::false_current_manifest_never_accepts_wrong_artifact_or_channel"
     ],
     "pull_evidence": [
       "github::tests::green_checks_and_dismissed_review_are_not_readiness_proof",
@@ -154,7 +156,9 @@
       "github::tests::fixed_review_thread_query_preserves_partial_errors",
       "pull_evidence::thread_binding_tests::attention_thread_binding_rejects_old_head_and_other_pr",
       "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage",
-      "pull_evidence::historical_attention_tests::historical_attention_rejects_scope_and_authority_and_projects_only_known_fields"
+      "pull_evidence::historical_attention_tests::historical_attention_rejects_scope_and_authority_and_projects_only_known_fields",
+      "pull_evidence::deployment_wait_tests::waiting_deployment_never_guesses_approver_or_hides_failure",
+      "github::tests::attention_queue_preserves_deployment_wait_without_approver_or_merge_authority"
     ],
     "pulls": [
       "github::tests::authored_external_pr_survives_deleted_head_repository",
@@ -176,7 +180,8 @@
     "retention": [
       "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale",
       "retention::tests::manual_preview_never_issues_plan_even_for_all_passes",
-      "retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan"
+      "retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan",
+      "retention::tests::backup_and_restore_expiry_or_binding_change_invalidates_prior_plan"
     ],
     "semantic_backup": [
       "semantic_backup::tests::release_set_refuses_missing_tampered_and_unlisted_assets",
