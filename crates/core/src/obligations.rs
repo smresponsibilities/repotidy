@@ -1248,12 +1248,18 @@ mod tests {
             };
             let bytes = serde_json::to_vec(&input).unwrap();
             assert!(manual_report(&bytes).is_none());
-            assert_eq!(store.record(&scope, &bytes), Err(ReleaseStoreError::Invalid));
+            assert_eq!(
+                store.record(&scope, &bytes),
+                Err(ReleaseStoreError::Invalid)
+            );
             input.observation.install.as_mut().unwrap().observed_at = 98;
             input.observation.observed_at = 110;
             let bytes = serde_json::to_vec(&input).unwrap();
             assert!(manual_report(&bytes).is_none());
-            assert_eq!(store.record(&scope, &bytes), Err(ReleaseStoreError::Invalid));
+            assert_eq!(
+                store.record(&scope, &bytes),
+                Err(ReleaseStoreError::Invalid)
+            );
             input.observation.observed_at = 95;
             let bytes = serde_json::to_vec(&input).unwrap();
             assert_eq!(
