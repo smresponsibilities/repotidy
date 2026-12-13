@@ -187,14 +187,24 @@ impl Dashboard {
         if let Some(rows) = report["rows"].as_array() {
             for row in rows.iter().take(1000) {
                 let field = |name: &str| inert(row[name].as_str().unwrap_or("unknown"));
-                self.rows[5].push(format!(
+                let mut line = format!(
                     "Historical {} | {} | {} #{} | observed {}",
                     field("historical_actor"),
                     field("historical_action"),
                     field("path"),
                     historical_count(row, "number"),
                     historical_count(row, "observed_at_unix")
-                ));
+                );
+                if row.get("historical_action_source").is_some() {
+                    use std::fmt::Write;
+                    let _ = write!(
+                        line,
+                        " | {} @{}",
+                        field("historical_action_source"),
+                        historical_count(row, "historical_action_observed_at_unix")
+                    );
+                }
+                self.rows[5].push(line);
             }
             if rows.len() > 1000 {
                 self.rows[5].push("PARTIAL: attention list truncated".into());
