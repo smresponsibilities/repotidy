@@ -993,7 +993,11 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     assert!(restored.missing(&snapshot).unwrap().is_empty());
     assert_eq!(
         restored.semantic_components,
-        vec![Component::ReleaseAssets, Component::ForgeMetadata, Component::Lfs]
+        vec![
+            Component::ReleaseAssets,
+            Component::ForgeMetadata,
+            Component::Lfs
+        ]
     );
     assert_eq!(report["manifest"], serde_json::to_value(restored).unwrap());
     let forge_ciphertext = destination.join("forge-metadata.sealed");
