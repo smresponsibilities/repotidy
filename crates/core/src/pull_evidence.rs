@@ -618,10 +618,7 @@ impl Github {
 
 /// A later identity change invalidates the discovery-time graph as a whole:
 /// removing just one candidate could turn an ambiguous parent into an exact one.
-fn attention_stack_graph(
-    pulls: &[PrObservation],
-    drifted: &BTreeSet<u64>,
-) -> serde_json::Value {
+fn attention_stack_graph(pulls: &[PrObservation], drifted: &BTreeSet<u64>) -> serde_json::Value {
     let mut graph = crate::pulls::stack_graph(pulls);
     if !drifted.is_empty() {
         if let Some(rows) = graph["rows"].as_array_mut() {
@@ -1013,6 +1010,57 @@ impl Github {
 #[cfg(test)]
 mod thread_binding_tests {
     use super::*;
+
+    #[test]
+    fn attention_stack_drift_never_promotes_an_ambiguous_parent() {
+        let repo = crate::inventory::RepoId::new("github.com", 42).unwrap();
+        let parent = PrObservation {
+            upstream: repo.clone(),
+            upstream_path: "fixture/repo".into(),
+            number: 1,
+            provider_pr_id: 1,
+            author: crate::inventory::RepoId::new("github.com", 9).unwrap(),
+            head_sha: "a".repeat(40),
+            head_repository: Some(repo),
+            stack_binding: Some(crate::pulls::StackBinding {
+                base_ref: "main".into(),
+                base_sha: "b".repeat(40),
+                head_ref: "parent".into(),
+            }),
+            state: crate::pulls::PrState::Open,
+            draft: false,
+            mergeable: None,
+            observed_at: 10,
+        };
+        let mut child = parent.clone();
+        child.number = 2;
+        child.provider_pr_id = 2;
+        child.head_sha = "c".repeat(40);
+        child.stack_binding = Some(crate::pulls::StackBinding {
+            base_ref: "parent".into(),
+            base_sha: parent.head_sha.clone(),
+            head_ref: "child".into(),
+        });
+        let mut duplicate = parent.clone();
+        duplicate.number = 3;
+        duplicate.provider_pr_id = 3;
+        let pulls = [parent, child, duplicate];
+        let graph = attention_stack_graph(&pulls, &BTreeSet::new());
+        assert_eq!(graph["rows"][1]["status"], "ambiguous_parent");
+        for id in [1, 2, 3] {
+            let graph = attention_stack_graph(&pulls, &BTreeSet::from([id]));
+            assert_eq!(graph["warning"], "evidence_changed");
+            assert_eq!(graph["drifted_pull_ids"], serde_json::json!([id]));
+            let rows = graph["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 3);
+            for row in rows {
+                assert_eq!(row["status"], "evidence_changed");
+                assert_eq!(row["candidate_parent_ids"], serde_json::json!([]));
+                assert_eq!(row["absence_proven"], false);
+                assert_eq!(row["merge_authorized"], false);
+            }
+        }
+    }
 
     #[test]
     fn saved_attention_view_never_discards_unknown_or_changes_coverage() {
