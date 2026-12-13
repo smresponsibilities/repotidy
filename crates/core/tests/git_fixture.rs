@@ -706,7 +706,7 @@ fn local_capture_refuses_external_config_and_integrity_overrides() {
     let refs = fixture.refs(&source);
     for (index, extra) in [
         "\n[include]\n path = missing-config\n",
-        "\n[includeIf \"gitdir:*\" ]\n path = missing-config\n",
+        "\n[includeIf \"gitdir:*\"]\n path = missing-config\n",
         "\n[core]\n alternateRefsCommand = fixture-not-executed\n",
         "\n[core]\n alternateRefsPrefixes = refs/heads\n",
         "\n[core]\n worktree = missing-worktree\n",
