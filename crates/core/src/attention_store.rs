@@ -52,12 +52,24 @@ fn validate_projection(scope: &Scope, value: &HistoricalAttentionReport) -> Resu
     if rows.len() > 20 {
         return Err(StoreError::Invalid);
     }
-    let source_rows: Vec<_> = rows.iter().map(|row| serde_json::json!({
-        "pull":{"upstream_path":row["path"],"upstream":row["upstream"],
-                "author":scope.actor,"number":row["number"],"provider_pr_id":row["provider_pr_id"],
-                "head_sha":row["head"],"observed_at":row["observed_at_unix"]},
-        "actor":row["historical_actor"],"action":row["historical_action"],"merge_authorized":false
-    })).collect();
+    let source_rows: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let mut source = serde_json::json!({
+                "pull":{"upstream_path":row["path"],"upstream":row["upstream"],
+                        "author":scope.actor,"number":row["number"],"provider_pr_id":row["provider_pr_id"],
+                        "head_sha":row["head"],"observed_at":row["observed_at_unix"]},
+                "actor":row["historical_actor"],"action":row["historical_action"],"merge_authorized":false
+            });
+            if let Some(value) = row.get("historical_action_source") {
+                source["action_source"] = value.clone();
+            }
+            if let Some(value) = row.get("historical_action_observed_at_unix") {
+                source["action_observed_at_unix"] = value.clone();
+            }
+            source
+        })
+        .collect();
     let source = serde_json::json!({
         "schema_version":1,"scope":scope,"completeness":"partial","search_filter":"open_authored",
         "remote_mutation":false,"absence_proven":false,"rows":source_rows
