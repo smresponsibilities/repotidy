@@ -52,7 +52,8 @@ try:
         "project_license": "undecided", "advisory_database_checked": False
     }), encoding="utf-8")
     run("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
-    tests = run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--nocapture"])
+    # Group successful diagnostics by test without interleaving result lines.
+    tests = run("tests", ["cargo", "test", "--workspace", "--locked", "--", "--show-output"])
     require_coverage(tests, os.environ["EXPECTED_TARGET"], out)
     for attempt in range(3):
         run(f"git-fixture-stress-{attempt}", ["cargo", "test", "-p", "repotidy-core", "--test", "git_fixture", "--locked", "--", "--test-threads=8"])
