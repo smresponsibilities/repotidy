@@ -73,6 +73,20 @@ fn sha_valid(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+// GitHub documents waiting as a deployment protection rule, not a running job.
+// A timer or custom rule may be responsible; the approver is not inferred.
+fn observed_check_state(failed: bool, waiting: bool, running: bool, unknown: bool) -> Check {
+    if failed {
+        Check::Failed(Actor::Unknown)
+    } else if waiting {
+        Check::Approval(Actor::Unknown)
+    } else if running && !unknown {
+        Check::Running
+    } else {
+        Check::Unknown
+    }
+}
+
 impl Github {
     /// Uses only fixed GET endpoints and a single bounded page per evidence family.
     /// Any truncation, identity change or missing evidence is never a pass.
@@ -114,6 +128,7 @@ impl Github {
         let mut ids = BTreeSet::new();
         let mut failed = false;
         let mut running = false;
+        let mut waiting = false;
         let mut unknown = false;
         for check in &checks.check_runs {
             if check.id == 0
@@ -128,7 +143,8 @@ impl Github {
                     "completed",
                     Some("failure" | "timed_out" | "action_required" | "startup_failure"),
                 ) => failed = true,
-                ("queued" | "in_progress" | "waiting" | "pending" | "requested", None) => {
+                ("waiting", None) => waiting = true,
+                ("queued" | "in_progress" | "pending" | "requested", None) => {
                     running = true
                 }
                 _ => unknown = true,
@@ -152,13 +168,7 @@ impl Github {
             }
         }
         // Even all observed green checks do not prove required checks or merge readiness.
-        let check = if failed {
-            Check::Failed(Actor::Unknown)
-        } else if running && !unknown {
-            Check::Running
-        } else {
-            Check::Unknown
-        };
+        let check = observed_check_state(failed, waiting, running, unknown);
         let mut latest = BTreeMap::<u64, &ReviewRow>::new();
         ids.clear();
         for review in &reviews {
@@ -469,6 +479,8 @@ impl Github {
             let mut action = "insufficient_evidence";
             let mut actor = "unknown";
             let mut required = "unknown";
+            let mut action_source = "pull";
+            let mut action_observed_at = pr.observed_at;
             let mut warnings = Vec::new();
             let mut thread_report = serde_json::Value::Null;
             let mut threads_known = false;
@@ -494,11 +506,21 @@ impl Github {
                             if evidence.review.value == Review::ChangesRequested {
                                 action = "review_requested";
                                 actor = "contributor";
+                                action_source = "review";
+                                action_observed_at = evidence.review.observed_at;
                             } else if policy.required_head_checks == Evidence::Fail {
                                 action = "required_head_check_failed";
+                                action_source = "required_head_policy";
+                                action_observed_at = policy.observed_at;
+                            } else if evidence.check.value == Check::Approval(Actor::Unknown) {
+                                action = "observed_head_deployment_waiting";
+                                action_source = "check";
+                                action_observed_at = evidence.check.observed_at;
                             } else if evidence.check.value == Check::Running {
                                 action = "observed_head_check_running";
                                 actor = "automation";
+                                action_source = "check";
+                                action_observed_at = evidence.check.observed_at;
                             }
                             match self.review_threads_report(
                                 &pr.upstream_path,
@@ -523,6 +545,9 @@ impl Github {
                 "url": format!("https://github.com/{}/pull/{}", pr.upstream_path, pr.number),
                 "action": action,
                 "actor": actor,
+                "action_source": action_source,
+                "action_observed_at_unix": action_observed_at,
+                "deployment_approver_known": false,
                 "required_head_checks": required,
                 "stack_known": false,
                 "resolved_threads_known": threads_known,
@@ -634,6 +659,7 @@ pub fn historical_attention(
                         | "review_requested"
                         | "required_head_check_failed"
                         | "observed_head_check_running"
+                        | "observed_head_deployment_waiting"
                 )
             })
             .ok_or(Failure::Malformed)?;
@@ -985,5 +1011,34 @@ mod historical_attention_tests {
         report["rows"][0]["merge_authorized"] = false.into();
         report["scope"]["selection"] = (scope.selection + 1).into();
         assert_eq!(parse(&report), Err(Failure::Forbidden));
+    }
+}
+
+#[cfg(test)]
+mod deployment_wait_tests {
+    use super::*;
+
+    #[test]
+    fn waiting_deployment_never_guesses_approver_or_hides_failure() {
+        for running in [false, true] {
+            for unknown in [false, true] {
+                assert_eq!(
+                    observed_check_state(false, true, running, unknown),
+                    Check::Approval(Actor::Unknown)
+                );
+                assert_eq!(
+                    observed_check_state(true, true, running, unknown),
+                    Check::Failed(Actor::Unknown)
+                );
+            }
+        }
+        assert_eq!(
+            observed_check_state(false, false, true, false),
+            Check::Running
+        );
+        assert_eq!(
+            observed_check_state(false, false, true, true),
+            Check::Unknown
+        );
     }
 }
