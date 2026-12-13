@@ -56,7 +56,8 @@ jobs:
         if: success()
         run: |
           set -o pipefail
-          cargo test --workspace --locked -- --nocapture 2>&1 | tee evidence/tests.log
+          # Keep per-test diagnostics grouped without interleaving libtest result lines.
+          cargo test --workspace --locked -- --show-output 2>&1 | tee evidence/tests.log
       - name: Verify feature execution contract
         run: |
           PYTHONPATH=ci python -c 'from pathlib import Path; from installed_e2e import require_coverage; require_coverage(Path("evidence/tests.log").read_text(), "linux-candidate", Path("evidence"))'
