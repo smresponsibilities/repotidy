@@ -144,9 +144,7 @@ impl Github {
                     Some("failure" | "timed_out" | "action_required" | "startup_failure"),
                 ) => failed = true,
                 ("waiting", None) => waiting = true,
-                ("queued" | "in_progress" | "pending" | "requested", None) => {
-                    running = true
-                }
+                ("queued" | "in_progress" | "pending" | "requested", None) => running = true,
                 _ => unknown = true,
             }
         }
