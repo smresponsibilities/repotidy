@@ -3442,6 +3442,43 @@ mod tests {
     }
 
     #[test]
+    fn attention_queue_preserves_deployment_wait_without_approver_or_merge_authority() {
+        let mut open = pr_detail(7, 9);
+        let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        open.2 = body.to_string();
+        let waiting = deep_json(serde_json::json!({
+            "total_count":1,"check_runs":[{"id":1,"head_sha":"a".repeat(40),
+            "status":"waiting","conclusion":null}]
+        }));
+        let m = mock(vec![
+            pr_actor(),
+            search_page(1, false, vec![search_item(7)]),
+            open.clone(),
+            waiting,
+            evidence_status(),
+            evidence_reviews(vec![]),
+            open,
+            (403, String::new(), String::new()),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.attention_queue(10);
+        let row = &result["rows"][0];
+        assert_eq!(row["action"], "observed_head_deployment_waiting");
+        assert_eq!(row["actor"], "unknown");
+        assert_eq!(row["action_source"], "check");
+        assert!(row["action_observed_at_unix"].as_u64().unwrap() > 0);
+        assert_eq!(row["deployment_approver_known"], false);
+        assert_eq!(row["required_head_checks"], "unknown");
+        assert_eq!(row["merge_authorized"], false);
+        assert_eq!(row["warnings"][0], "forbidden");
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 8);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+    }
+
+    #[test]
     fn attention_queue_preserves_unknown_when_policy_unavailable() {
         let head = "a".repeat(40);
         let mut open = pr_detail(7, 9);
