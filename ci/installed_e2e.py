@@ -342,14 +342,14 @@ def installed_cli(binary, name, out):
         next_revision[next_revision.index("--revision")+1] = "2"
         rejected = run("attention_hostile_path_refused", next_revision, 4, json.dumps(invalid_attention))
         assert rejected == ""
-        for name, field, value in (
+        for label, field, value in (
             ("source", "action_source", hostile_ref),
             ("time", "action_observed_at_unix", 9),
             ("actor", "actor", "maintainer"),
         ):
             invalid_provenance = json.loads(json.dumps(attention))
             invalid_provenance["rows"][1][field] = value
-            assert run("attention_invalid_provenance_" + name, next_revision, 4,
+            assert run("attention_invalid_provenance_" + label, next_revision, 4,
                        json.dumps(invalid_provenance)) == ""
         assert hashlib.sha256(attention_db.read_bytes()).hexdigest() == attention_before
         attention_file.write_text(json.dumps(attention))
