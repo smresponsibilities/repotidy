@@ -238,6 +238,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registry_refuses_malformed_metadata_instead_of_reporting_missing_fields() {
+        let valid = json!({
+            "name":"fixture","tap":"homebrew/core","versions":{"stable":"2.0.0"},
+            "revision":0,"disabled":false,"deprecated":false,
+            "urls":{"stable":{"checksum":"a".repeat(64)}},
+            "bottle":{"stable":{"rebuild":0,"files":{}}}
+        });
+        for (field, value) in [
+            ("revision", json!(-1)),
+            ("revision", json!("0")),
+            ("disabled", json!("false")),
+            ("deprecated", json!(1)),
+            ("bottle", json!([])),
+            ("bottle", json!({"stable":false})),
+            ("bottle", json!({"stable":{"files":[]}})),
+            ("bottle", json!({"stable":{"rebuild":-1}})),
+            ("urls", json!({"stable":{"checksum":"no_check"}})),
+            ("urls", json!({"stable":{"checksum":"invalid"}})),
+            ("versions", json!({"stable":" 2.0.0 "})),
+            ("versions", json!({"stable":"   "})),
+        ] {
+            let mut malformed = valid.clone();
+            malformed[field] = value;
+            assert_eq!(
+                brew_summary(malformed.to_string().as_bytes(), "formula", "fixture"),
+                Err(Failure::Malformed),
+                "{field}"
+            );
+        }
+        let mut absent = valid.clone();
+        absent["bottle"] = Value::Null;
+        absent["revision"] = Value::Null;
+        let report = brew_summary(absent.to_string().as_bytes(), "formula", "fixture").unwrap();
+        assert_eq!(report["revision"], Value::Null);
+        assert_eq!(report["bottles"], json!([]));
+        assert_eq!(report["installation_verified"], false);
+        let cask = json!({
+            "token":"fixture","tap":"homebrew/cask","version":"latest","sha256":"no_check"
+        });
+        let report = brew_summary(cask.to_string().as_bytes(), "cask", "fixture").unwrap();
+        assert_eq!(report["declared_source_sha256"], Value::Null);
+        assert_eq!(report["artifact_bytes_verified"], false);
+    }
+
+    #[test]
     fn registry_exact_identity_yank_revision_and_checksum_metadata() {
         assert_eq!(index_path("A"), "1/a");
         assert_eq!(index_path("ab"), "2/ab");
