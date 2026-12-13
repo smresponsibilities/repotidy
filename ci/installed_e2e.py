@@ -351,6 +351,18 @@ def installed_cli(binary, name, out):
             invalid_provenance["rows"][1][field] = value
             assert run("attention_invalid_provenance_" + label, next_revision, 4,
                        json.dumps(invalid_provenance)) == ""
+        for label, fields in (
+            ("missing_source", ("action_source",)),
+            ("missing_time", ("action_observed_at_unix",)),
+            ("missing_pair", ("action_source", "action_observed_at_unix")),
+        ):
+            invalid_provenance = json.loads(json.dumps(attention))
+            for field in fields:
+                del invalid_provenance["rows"][1][field]
+            assert run("attention_invalid_provenance_" + label, next_revision, 4,
+                       json.dumps(invalid_provenance)) == ""
+            attention_file.write_text(json.dumps(invalid_provenance))
+            run("tui_attention_invalid_provenance_" + label, attention_args, 4)
         assert hashlib.sha256(attention_db.read_bytes()).hexdigest() == attention_before
         attention_file.write_text(json.dumps(attention))
         stored = json.loads(run("attention_history",["attention","history","--db",attention_db,"--actor","1","--selection","2","--json"],2))
