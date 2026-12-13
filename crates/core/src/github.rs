@@ -3523,13 +3523,9 @@ mod tests {
         assert_eq!(row["merge_authorized"], false);
         let trace = m.handle.join().unwrap();
         assert_eq!(trace.len(), 18);
-        assert_eq!(
-            trace.iter().filter(|line| line.starts_with("POST ")).count(),
-            1
-        );
-        assert!(trace.iter().all(|line| {
-            line.starts_with("GET ") || line == "POST /graphql HTTP/1.1"
-        }));
+        let posts: Vec<_> = trace.iter().filter(|line| !line.starts_with("GET ")).collect();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0], "POST /graphql HTTP/1.1");
     }
 
     #[test]
