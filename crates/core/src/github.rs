@@ -3172,8 +3172,7 @@ mod tests {
 
     #[test]
     fn required_head_policy_refuses_drift_from_discovered_base() {
-        let mut initial: serde_json::Value =
-            serde_json::from_str(&bound_policy_pr().2).unwrap();
+        let mut initial: serde_json::Value = serde_json::from_str(&bound_policy_pr().2).unwrap();
         initial["head"]["ref"] = "feature".into();
         for (field, value) in [("ref", "other".to_owned()), ("sha", "c".repeat(40))] {
             let mut changed = initial.clone();
