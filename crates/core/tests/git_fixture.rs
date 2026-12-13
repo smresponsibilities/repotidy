@@ -997,7 +997,9 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     let ledger = root.join("combined-ledger.db");
     let mut ledger_db = Ledger::in_memory().unwrap();
     let upstream = RepoId::new("github.com", 42).unwrap();
-    ledger_db.observe_upstream(&upstream, "fixture/repo").unwrap();
+    ledger_db
+        .observe_upstream(&upstream, "fixture/repo")
+        .unwrap();
     let expected_ledger = ledger_db.knowledge_index().unwrap();
     ledger_db.backup(&ledger).unwrap();
     drop(ledger_db);
@@ -1171,10 +1173,7 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     assert_eq!(forge["full_name"], "fixture/repo");
     assert_eq!(forge["complete_backup"], false);
 
-    for (label, expected) in [
-        ("git-objects", expected_refs),
-        ("wiki", expected_wiki_refs),
-    ] {
+    for (label, expected) in [("git-objects", expected_refs), ("wiki", expected_wiki_refs)] {
         let pair = rehearse_tree(
             &restore(label, Purpose::GitBundle),
             inspect.path(),
