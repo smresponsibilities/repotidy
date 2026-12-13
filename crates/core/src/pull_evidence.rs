@@ -1073,6 +1073,9 @@ mod thread_binding_tests {
         let view = AttentionView::parse(input.to_string().as_bytes()).unwrap();
         let mut report = serde_json::json!({
             "scope":scope,"search_failure":"rate_limited","absence_proven":false,
+            "stack_graph":{"complete":false,"absence_proven":false,"merge_authorized":false,
+                "rows":[{"pull_id":7,"status":"observed_exact_dependency","candidate_parent_ids":[8]},
+                    {"pull_id":8,"status":"parent_not_observed","candidate_parent_ids":[]}]},
             "rows":[
                 {"actor":"contributor","pull":{"upstream":upstream},"merge_authorized":false},
                 {"actor":"unknown","pull":{"upstream":upstream},"warnings":["forbidden"]},
@@ -1082,6 +1085,7 @@ mod thread_binding_tests {
         let original = report.clone();
         view.apply(&mut report).unwrap();
         assert_eq!(report["rows"], original["rows"]);
+        assert_eq!(report["stack_graph"], original["stack_graph"]);
         assert_eq!(report["search_failure"], original["search_failure"]);
         assert_eq!(report["absence_proven"], false);
         assert_eq!(
