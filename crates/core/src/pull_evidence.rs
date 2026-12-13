@@ -541,12 +541,12 @@ impl Github {
                             }
                         }
                         Err(failure) => {
-                            if failure == Failure::Forbidden {
-                                if let Some(at) = observed_wait {
-                                    action = "observed_head_deployment_waiting";
-                                    action_source = "check";
-                                    action_observed_at = at;
-                                }
+                            if let Some(at) =
+                                observed_wait.filter(|_| failure == Failure::Forbidden)
+                            {
+                                action = "observed_head_deployment_waiting";
+                                action_source = "check";
+                                action_observed_at = at;
                             }
                             warnings.push(failure);
                         }
