@@ -232,6 +232,13 @@ pub struct Decision {
     pub observed_at: u64,
 }
 
+fn valid_evidence_text(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && value.len() <= 256
+        && !value.chars().any(char::is_control)
+}
+
 fn fresh(at: u64, now: u64, age: u64) -> bool {
     at > 0 && at <= now && now - at <= age
 }
@@ -257,9 +264,9 @@ pub fn evaluate(
     };
     if mapping.product != release.product
         || mapping.channel != observed.channel
-        || mapping.package.is_empty()
+        || !valid_evidence_text(&mapping.package)
         || mapping.package != observed.package
-        || release.version.is_empty()
+        || !valid_evidence_text(&release.version)
     {
         return result(
             State::Blocked,
@@ -318,7 +325,7 @@ pub fn evaluate(
             );
         }
         Publication::Published { version, artifact } => {
-            if version.trim().is_empty() || version.chars().any(char::is_control) {
+            if !valid_evidence_text(version) {
                 return result(
                     State::Unknown,
                     Reason::PublicationUnknown,
@@ -489,14 +496,21 @@ fn parse_manual(bytes: &[u8]) -> Option<ManualInput> {
         return None;
     }
     let input: ManualInput = serde_json::from_slice(bytes).ok()?;
-    let valid_text =
-        |text: &str| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control);
+    // A historical row must not contain observations from after its own
+    // as-of time: otherwise a later queue evaluation can promote evidence
+    // that did not exist at the recorded snapshot.
     if input.schema_version != 1
         || input.observed_now == 0
         || !(1..=604800).contains(&input.max_age)
-        || !valid_text(&input.mapping.package)
-        || !valid_text(&input.release.version)
-        || !valid_text(&input.observation.package)
+        || !valid_evidence_text(&input.mapping.package)
+        || !valid_evidence_text(&input.release.version)
+        || !valid_evidence_text(&input.observation.package)
+        || input.observation.observed_at > input.observed_now
+        || input
+            .observation
+            .install
+            .as_ref()
+            .is_some_and(|install| install.observed_at > input.observed_now)
     {
         return None;
     }
