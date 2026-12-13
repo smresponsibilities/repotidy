@@ -285,7 +285,13 @@ def installed_cli(binary, name, out):
                      "rows":[{"pull":{"upstream_path":"fixture/repo","upstream":{"host":"github.com","provider_id":42},
                                       "author":payload["scope"]["actor"],"number":7,"provider_pr_id":71,
                                       "head_sha":"a"*40,"observed_at":10},
-                              "actor":"contributor","action":"review_requested","merge_authorized":False}]}
+                              "actor":"contributor","action":"review_requested","merge_authorized":False,
+                              "action_source":"review","action_observed_at_unix":11}]}
+        waiting = json.loads(json.dumps(attention["rows"][0]))
+        waiting["pull"].update({"number":8,"provider_pr_id":72})
+        waiting.update({"actor":"unknown","action":"observed_head_deployment_waiting",
+                        "action_source":"check","action_observed_at_unix":12})
+        attention["rows"].append(waiting)
         # Provider/user content is inert. Valid historical rows intentionally
         # discard arbitrary titles, refs, body and unknown fields.
         hostile_title = "fixture-title-\x1b]52;c;SYNTHETIC_CLIPBOARD\x07\u202e"
@@ -300,6 +306,8 @@ def installed_cli(binary, name, out):
         assert "UNVERIFIED IMPORT" in screen and "current actor UNKNOWN" in screen
         assert "Historical contributor | review_requested" in screen
         assert "fixture/repo #7" in screen
+        assert "review @11" in screen
+        assert "observed_head_deployment_waiting" in screen
         assert "\x1b" not in screen and "\u202e" not in screen
         assert "fixture-title-" not in screen and "fixture-branch-" not in screen
         attention_db = root / "attention.db"
@@ -312,8 +320,15 @@ def installed_cli(binary, name, out):
                       "number": 7, "provider_pr_id": 71, "head": "a"*40,
                       "observed_at_unix": 10, "historical_actor": "contributor",
                       "historical_action": "review_requested", "current_actor": "unknown",
+                      "historical_action_source": "review", "historical_action_observed_at_unix": 11,
+                      "merge_authorized": False},
+                     {"path": "fixture/repo", "upstream": {"host": "github.com", "provider_id": 42},
+                      "number": 8, "provider_pr_id": 72, "head": "a"*40,
+                      "observed_at_unix": 10, "historical_actor": "unknown",
+                      "historical_action": "observed_head_deployment_waiting", "current_actor": "unknown",
+                      "historical_action_source": "check", "historical_action_observed_at_unix": 12,
                       "merge_authorized": False}],
-            "observed_count": 1, "live_authority": False, "absence_proven": False,
+            "observed_count": 2, "live_authority": False, "absence_proven": False,
             "remote_mutation": False,
         }
         assert persisted == expected_attention
@@ -327,6 +342,15 @@ def installed_cli(binary, name, out):
         next_revision[next_revision.index("--revision")+1] = "2"
         rejected = run("attention_hostile_path_refused", next_revision, 4, json.dumps(invalid_attention))
         assert rejected == ""
+        for name, field, value in (
+            ("source", "action_source", hostile_ref),
+            ("time", "action_observed_at_unix", 9),
+            ("actor", "actor", "maintainer"),
+        ):
+            invalid_provenance = json.loads(json.dumps(attention))
+            invalid_provenance["rows"][1][field] = value
+            assert run("attention_invalid_provenance_" + name, next_revision, 4,
+                       json.dumps(invalid_provenance)) == ""
         assert hashlib.sha256(attention_db.read_bytes()).hexdigest() == attention_before
         attention_file.write_text(json.dumps(attention))
         stored = json.loads(run("attention_history",["attention","history","--db",attention_db,"--actor","1","--selection","2","--json"],2))
