@@ -1181,22 +1181,19 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
             TreeScope::GitCapturePair,
         )
         .unwrap();
-        let bundle = pair.path().join("repository.bundle");
-        let mirror = inspect.path().join(format!("{label}-mirror"));
+        let bundle = format!(
+            "{}/repository.bundle",
+            pair.path().file_name().unwrap().to_str().unwrap()
+        );
+        let mirror_name = format!("{label}-mirror");
+        let mirror = inspect.path().join(&mirror_name);
         fixture.git(
             inspect.path(),
-            &[
-                "clone",
-                "--mirror",
-                "--no-local",
-                bundle.to_str().unwrap(),
-                mirror.to_str().unwrap(),
-            ],
+            &["clone", "--mirror", "--no-local", &bundle, &mirror_name],
         );
         assert_eq!(fixture.refs(&mirror), expected);
         fixture.git(&mirror, &["fsck", "--full"]);
     }
-    drop(inspect);
     let forge_ciphertext = destination.join("forge-metadata.sealed");
     let original = fs::read(&forge_ciphertext).unwrap();
     let mut changed = original.clone();
