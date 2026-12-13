@@ -688,6 +688,68 @@ fn real_partial_clone_and_promisor_config_refuse_complete_capture() {
 }
 
 #[test]
+fn local_capture_refuses_external_config_and_integrity_overrides() {
+    use repotidy_core::git_capture::{capture_trusted_bundle, CaptureError};
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    fixture.commit("base", "fixture blob\n");
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let git = fs::canonicalize(git).unwrap();
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let source = fs::canonicalize(&fixture.repo).unwrap();
+    let config = source.join(".git/config");
+    let original = fs::read(&config).unwrap();
+    let refs = fixture.refs(&source);
+    for (index, extra) in [
+        "\n[include]\n path = missing-config\n",
+        "\n[includeIf \"gitdir:*\" ]\n path = missing-config\n",
+        "\n[core]\n alternateRefsCommand = fixture-not-executed\n",
+        "\n[core]\n alternateRefsPrefixes = refs/heads\n",
+        "\n[core]\n worktree = missing-worktree\n",
+        "\n[extensions]\n worktreeConfig = true\n",
+        "\n[uploadpack]\n packObjectsHook = fixture-not-executed\n",
+        "\n[fsck]\n skipList = missing-skip-list\n",
+        "\n[fetch \"fsck\"]\n missingEmail = ignore\n",
+        "\n[receive \"fsck\"]\n missingEmail = ignore\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut bytes = original.clone();
+        bytes.extend_from_slice(extra.as_bytes());
+        fs::write(&config, &bytes).unwrap();
+        let destination = root.join(format!("blocked-config-{index}"));
+        assert_eq!(
+            capture_trusted_bundle(
+                &git,
+                &source,
+                &destination,
+                64 * 1024 * 1024,
+                Duration::from_secs(60),
+            ),
+            Err(CaptureError::Incomplete)
+        );
+        assert_eq!(fs::read(&config).unwrap(), bytes);
+        assert!(!destination.join("repository.bundle").exists());
+        assert!(!destination.join("capture.json").exists());
+        fs::write(&config, &original).unwrap();
+    }
+    assert_eq!(fixture.refs(&source), refs);
+    assert!(capture_trusted_bundle(
+        &git,
+        &source,
+        &root.join("clean-config"),
+        64 * 1024 * 1024,
+        Duration::from_secs(60),
+    )
+    .is_ok());
+}
+
+#[test]
 fn unique_branch_and_tag_survive_capture_but_single_branch_is_local_only() {
     use repotidy_core::backup::{parse_refs, CaptureManifest};
     use repotidy_core::git_capture::capture_trusted_bundle;
