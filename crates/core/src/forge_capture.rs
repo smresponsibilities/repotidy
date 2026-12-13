@@ -1234,7 +1234,7 @@ impl Github {
         };
         let collision = || -> Result<Option<Identity>, Failure> {
             match self.get::<Identity>(self.endpoint(&format!("repos/{destination}"))?) {
-                Ok((row, _)) if row.id != 0 => Ok(Some(row)),
+                Ok((row, _)) if row.id != 0 && valid_path(&row.full_name) => Ok(Some(row)),
                 Ok(_) => Err(Failure::Malformed),
                 Err(Failure::NotFound) => Ok(None),
                 Err(e) => Err(e),
@@ -1255,10 +1255,18 @@ impl Github {
             "fork_transfer_blocked"
         } else if existing.is_some() {
             "destination_collision_or_redirect"
+        } else if before.archived {
+            "archived_source_review_required"
         } else if !before.permissions.as_ref().is_some_and(|p| p.admin) {
             "source_admin_permission_unknown_or_missing"
         } else {
             "destination_and_dependency_review_required"
+        };
+        let destination_observation = match existing.as_ref() {
+            None => "not_found_or_not_visible",
+            Some(row) if row.id == repo.provider_id() => "source_identity_at_destination",
+            Some(row) if row.full_name.eq_ignore_ascii_case(&destination) => "occupied",
+            Some(_) => "different_canonical_path",
         };
         Ok(serde_json::json!({
             "schema_version":1,
@@ -1271,6 +1279,7 @@ impl Github {
             "destination_path":destination,
             "destination_owner_id":target.id,
             "destination_owner_type":target.kind,
+            "destination_observation":destination_observation,
             "collision_repository_id":existing.as_ref().map(|row| row.id),
             "collision_repository_path":existing.as_ref().map(|row| &row.full_name),
             "state":state,
