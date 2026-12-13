@@ -682,11 +682,13 @@ pub fn historical_attention(
         // Older persisted reports omit action provenance. New reports must
         // carry a consistent pair of fields, never arbitrary source text.
         if row.get("action_source").is_some() || row.get("action_observed_at_unix").is_some() {
-            let expected_source = match action {
-                "review_requested" => "review",
-                "required_head_check_failed" => "required_head_policy",
-                "observed_head_check_running" | "observed_head_deployment_waiting" => "check",
-                _ => "pull",
+            let (expected_source, expected_actor) = match action {
+                "review_requested" => ("review", "contributor"),
+                "required_head_check_failed" => ("required_head_policy", "unknown"),
+                "observed_head_check_running" => ("check", "automation"),
+                "observed_head_deployment_waiting" => ("check", "unknown"),
+                "merged" => ("pull", "none"),
+                _ => ("pull", "unknown"),
             };
             let action_time = row["action_observed_at_unix"]
                 .as_u64()
@@ -694,7 +696,7 @@ pub fn historical_attention(
                 .ok_or(Failure::Malformed)?;
             if row["action_source"] != expected_source
                 || (expected_source == "pull" && action_time != observed)
-                || (action == "observed_head_deployment_waiting" && actor != "unknown")
+                || actor != expected_actor
             {
                 return Err(Failure::Malformed);
             }
@@ -1051,6 +1053,47 @@ mod historical_attention_tests {
 #[cfg(test)]
 mod deployment_wait_tests {
     use super::*;
+
+    #[test]
+    fn historical_action_provenance_rejects_inconsistent_actor_source_and_time() {
+        let scope = crate::report::demo().scope;
+        for (action, source, actor) in [
+            ("insufficient_evidence", "pull", "unknown"),
+            ("merged", "pull", "none"),
+            ("closed_unmerged", "pull", "unknown"),
+            ("draft", "pull", "unknown"),
+            ("review_requested", "review", "contributor"),
+            ("required_head_check_failed", "required_head_policy", "unknown"),
+            ("observed_head_check_running", "check", "automation"),
+            ("observed_head_deployment_waiting", "check", "unknown"),
+        ] {
+            let mut report = serde_json::json!({
+                "schema_version":1,"scope":scope,"completeness":"partial",
+                "search_filter":"open_authored","remote_mutation":false,"absence_proven":false,
+                "rows":[{"pull":{"upstream_path":"fixture/repo",
+                    "upstream":{"host":"github.com","provider_id":42},
+                    "author":scope.actor,"number":7,"provider_pr_id":71,
+                    "head_sha":"a".repeat(40),"observed_at":10},
+                    "actor":actor,"action":action,"merge_authorized":false,
+                    "action_source":source,"action_observed_at_unix":10}]
+            });
+            let parse = |value: &serde_json::Value| {
+                historical_attention(&scope, value.to_string().as_bytes())
+            };
+            let projected = parse(&report).unwrap();
+            assert_eq!(projected["rows"][0]["historical_action_source"], source);
+            assert_eq!(projected["rows"][0]["current_actor"], "unknown");
+            assert_eq!(projected["live_authority"], false);
+            report["rows"][0]["actor"] = "maintainer".into();
+            assert_eq!(parse(&report), Err(Failure::Malformed));
+            report["rows"][0]["actor"] = actor.into();
+            report["rows"][0]["action_source"] = "forged".into();
+            assert_eq!(parse(&report), Err(Failure::Malformed));
+            report["rows"][0]["action_source"] = source.into();
+            report["rows"][0]["action_observed_at_unix"] = 9.into();
+            assert_eq!(parse(&report), Err(Failure::Malformed));
+        }
+    }
 
     #[test]
     fn waiting_deployment_never_guesses_approver_or_hides_failure() {
