@@ -282,6 +282,13 @@ struct BindingRepo {
 #[derive(Debug, Deserialize, Eq, PartialEq)]
 struct BindingHead {
     sha: String,
+    #[serde(rename = "ref")]
+    branch: Option<String>,
+    repo: Option<BindingHeadRepo>,
+}
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+struct BindingHeadRepo {
+    id: u64,
 }
 
 impl Github {
@@ -298,11 +305,15 @@ impl Github {
                 .full_name
                 .eq_ignore_ascii_case(&pr.upstream_path)
             || binding.head.sha != pr.head_sha
+            || binding.head.repo.as_ref().map(|repo| repo.id)
+                != pr.head_repository.as_ref().map(|repo| repo.provider_id())
             || binding.state != "open"
             || binding.draft != pr.draft
             || !sha_valid(&binding.base.sha)
             || pr.stack_binding.as_ref().is_some_and(|observed| {
-                binding.base.branch != observed.base_ref || binding.base.sha != observed.base_sha
+                binding.base.branch != observed.base_ref
+                    || binding.base.sha != observed.base_sha
+                    || binding.head.branch.as_deref() != Some(observed.head_ref.as_str())
             })
         {
             return Err(Failure::EvidenceChanged);
