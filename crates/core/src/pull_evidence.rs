@@ -216,6 +216,7 @@ impl Github {
             || after.state != pr.state
             || after.draft != pr.draft
             || after.stack_binding != pr.stack_binding
+            || after.head_repository != pr.head_repository
         {
             return Err(Failure::EvidenceChanged);
         }
@@ -817,6 +818,9 @@ fn thread_matches_pull(report: &serde_json::Value, pull: &PrObservation) -> bool
         && report["pull"]["upstream"]["provider_id"].as_u64() == Some(pull.upstream.provider_id())
         && report["pull"]["upstream"]["host"].as_str() == Some(pull.upstream.host())
         && report["pull"]["draft"].as_bool() == Some(pull.draft)
+        && report["pull"]["state"] == serde_json::json!(pull.state)
+        && report["pull"]["head_repository"] == serde_json::json!(pull.head_repository)
+        && report["pull"]["stack_binding"] == serde_json::json!(pull.stack_binding)
 }
 
 impl Github {
@@ -950,6 +954,8 @@ impl Github {
             || after.head_sha != pr.head_sha
             || after.state != pr.state
             || after.draft != pr.draft
+            || after.stack_binding != pr.stack_binding
+            || after.head_repository != pr.head_repository
         {
             return Err(Failure::EvidenceChanged);
         }
