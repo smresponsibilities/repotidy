@@ -1063,7 +1063,11 @@ mod deployment_wait_tests {
             ("closed_unmerged", "pull", "unknown"),
             ("draft", "pull", "unknown"),
             ("review_requested", "review", "contributor"),
-            ("required_head_check_failed", "required_head_policy", "unknown"),
+            (
+                "required_head_check_failed",
+                "required_head_policy",
+                "unknown",
+            ),
             ("observed_head_check_running", "check", "automation"),
             ("observed_head_deployment_waiting", "check", "unknown"),
         ] {
