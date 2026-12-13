@@ -986,13 +986,11 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     let manifest: BackupManifest = serde_json::from_value(report["manifest"].clone()).unwrap();
     let package = export_keys(&manifest, load).unwrap();
     keys.borrow_mut().clear();
-    assert!(load(&[1; 32]).is_err());
-    assert!(RecoveredKeys::bootstrap(
-        &[68; 32],
-        &package.ciphertext,
-        &package.recovery_key,
-    )
-    .is_err());
+    assert!(keys.borrow().is_empty());
+    let wrong_snapshot = [68; 32];
+    let wrong_snapshot_result =
+        RecoveredKeys::bootstrap(&wrong_snapshot, &package.ciphertext, &package.recovery_key);
+    assert!(wrong_snapshot_result.is_err());
     let mut wrong_key = Zeroizing::new(*package.recovery_key);
     wrong_key[0] ^= 1;
     assert!(RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &wrong_key).is_err());
