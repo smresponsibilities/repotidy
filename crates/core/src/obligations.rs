@@ -973,6 +973,65 @@ mod tests {
     }
 
     #[test]
+    fn false_current_manifest_never_accepts_wrong_artifact_or_channel() {
+        for channel in [
+            Channel::Scoop,
+            Channel::Homebrew,
+            Channel::WinGet,
+            Channel::CratesIo,
+        ] {
+            let (mut map, release, mut observation) = fixture();
+            map.channel = channel;
+            observation.channel = channel;
+            map.automatic = true;
+            observation.auto_wait_until = Some(120);
+            observation.install = Some(Installation {
+                version: release.version.clone(),
+                artifact: release.artifact.clone(),
+                observed_at: 98,
+                succeeded: true,
+            });
+            observation.publication = Publication::Published {
+                version: release.version.clone(),
+                artifact: Some(Artifact {
+                    arch: release.artifact.arch,
+                    sha256: "b".repeat(64),
+                }),
+            };
+            assert_eq!(
+                evaluate(&map, &release, &observation, 100, 20).reason,
+                Reason::ChecksumMismatch
+            );
+            observation.publication = Publication::Published {
+                version: release.version.clone(),
+                artifact: None,
+            };
+            assert_eq!(
+                evaluate(&map, &release, &observation, 100, 20).reason,
+                Reason::ArtifactUnknown
+            );
+            observation.publication = Publication::Unknown;
+            assert_eq!(
+                evaluate(&map, &release, &observation, 100, 20).reason,
+                Reason::PublicationUnknown
+            );
+            observation.publication = Publication::Published {
+                version: "older".into(),
+                artifact: Some(release.artifact.clone()),
+            };
+            assert_eq!(
+                evaluate(&map, &release, &observation, 100, 20).state,
+                State::AwaitingAutomation
+            );
+            observation.package = "other/tap/package".into();
+            assert_eq!(
+                evaluate(&map, &release, &observation, 100, 20).reason,
+                Reason::IdentityMismatch
+            );
+        }
+    }
+
+    #[test]
     fn stale_missing_prerelease_and_automatic_updates() {
         let (mut map, mut release, mut observation) = fixture();
         release.prerelease = true;
