@@ -1191,9 +1191,14 @@ fn combined_selected_recovery_preserves_declared_scope_after_source_loss() {
     assert_eq!(forge["full_name"], "fixture/repo");
     assert_eq!(forge["complete_backup"], false);
 
-    for (label, expected) in [("git-objects", expected_refs), ("wiki", expected_wiki_refs)] {
+    // Wiki uses the original LocalState envelope domain, even when its
+    // authenticated payload is a semantic Git capture pair.
+    for (label, purpose, expected) in [
+        ("git-objects", Purpose::GitBundle, expected_refs),
+        ("wiki", Purpose::LocalState, expected_wiki_refs),
+    ] {
         let pair = rehearse_tree(
-            &restore(label, Purpose::GitBundle),
+            &restore(label, purpose),
             inspect.path(),
             TreeScope::GitCapturePair,
         )
