@@ -539,6 +539,31 @@ mod tests {
     }
 
     #[test]
+    fn backup_and_restore_expiry_or_binding_change_invalidates_prior_plan() {
+        let original = fixture();
+        let prior = evaluate(&original, 20);
+        assert!(still_matches(&prior, &original, 21));
+        for gate in [Gate::BackupManifest, Gate::RestoreVerified] {
+            let mut current = original.clone();
+            let row = current.evidence.iter_mut().find(|row| row.gate == gate).unwrap();
+            row.expires_at = 21;
+            let decision = evaluate(&current, 21);
+            assert!(decision.reasons.contains(&Reason::Stale(gate)));
+            assert!(decision.plan_sha256.is_none());
+            assert!(!still_matches(&prior, &current, 21));
+            let mut current = original.clone();
+            let row = current.evidence.iter_mut().find(|row| row.gate == gate).unwrap();
+            row.head = "b".repeat(40);
+            assert!(evaluate(&current, 21).reasons.contains(&Reason::WrongBinding(gate)));
+            assert!(!still_matches(&prior, &current, 21));
+            let mut current = original.clone();
+            let row = current.evidence.iter_mut().find(|row| row.gate == gate).unwrap();
+            row.id = "replacement-backup-evidence".into();
+            assert!(!still_matches(&prior, &current, 21));
+        }
+    }
+
+    #[test]
     fn manual_preview_never_issues_plan_even_for_all_passes() {
         let mut input = fixture();
         let report = |input: &Input, now| {
