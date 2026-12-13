@@ -3587,6 +3587,49 @@ mod tests {
     }
 
     #[test]
+    fn review_threads_refuse_changed_stack_or_head_repository() {
+        let mut initial: serde_json::Value = serde_json::from_str(&bound_policy_pr().2).unwrap();
+        initial["head"]["ref"] = "feature".into();
+        initial["head"]["repo"] = serde_json::json!({"id":43});
+        let page = deep_json(serde_json::json!({"data":{"repository":{
+            "fullDatabaseId":"42","nameWithOwner":"fixture/repo","pullRequest":{
+                "fullDatabaseId":"501","number":1,"headRefOid":"a".repeat(40),
+                "state":"OPEN","isDraft":false,"reviewThreads":{
+                    "totalCount":0,"nodes":[],
+                    "pageInfo":{"hasNextPage":false,"endCursor":null}
+                }
+            }
+        }}}));
+        for (section, field, value) in [
+            ("base", "ref", serde_json::json!("other")),
+            ("base", "sha", serde_json::json!("c".repeat(40))),
+            ("head", "ref", serde_json::json!("other")),
+            ("head", "repo", serde_json::json!({"id":44})),
+            ("head", "repo", serde_json::Value::Null),
+        ] {
+            let mut changed = initial.clone();
+            changed[section][field] = value;
+            let m = mock(vec![
+                pr_actor(),
+                deep_json(initial.clone()),
+                page.clone(),
+                deep_json(changed),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            assert!(matches!(
+                client.review_threads_report("fixture/repo", 42, 1, 2),
+                Err(Failure::EvidenceChanged)
+            ));
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert_eq!(trace[2], "POST /graphql HTTP/1.1");
+            assert!(trace[0].starts_with("GET "));
+            assert!(trace[1].starts_with("GET "));
+            assert!(trace[3].starts_with("GET "));
+        }
+    }
+
+    #[test]
     fn fixed_review_thread_query_preserves_partial_errors() {
         let mut open = pr_detail(7, 9);
         let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
