@@ -488,6 +488,7 @@ impl Github {
         use crate::pulls::PrState;
         let discovery = self.authored_open_pulls(detail_budget.min(20));
         let mut rows = Vec::new();
+        let mut drifted = BTreeSet::new();
         for pr in &discovery.pulls {
             let mut action = "insufficient_evidence";
             let mut actor = "unknown";
@@ -573,6 +574,7 @@ impl Github {
             // Later observations can invalidate earlier exact-head evidence.
             // Do not present a stale recommendation alongside a drift warning.
             if warnings.contains(&Failure::EvidenceChanged) {
+                drifted.insert(pr.provider_pr_id);
                 action = "insufficient_evidence";
                 actor = "unknown";
                 required = "unknown";
@@ -607,11 +609,31 @@ impl Github {
             "detail_requests": discovery.detail_requests,
             "search_failure": discovery.failure,
             "rows": rows,
-            "stack_graph": crate::pulls::stack_graph(&discovery.pulls),
+            "stack_graph": attention_stack_graph(&discovery.pulls, &drifted),
             "absence_proven": false,
             "remote_mutation": false
         })
     }
+}
+
+/// A later identity change invalidates the discovery-time graph as a whole:
+/// removing just one candidate could turn an ambiguous parent into an exact one.
+fn attention_stack_graph(
+    pulls: &[PrObservation],
+    drifted: &BTreeSet<u64>,
+) -> serde_json::Value {
+    let mut graph = crate::pulls::stack_graph(pulls);
+    if !drifted.is_empty() {
+        if let Some(rows) = graph["rows"].as_array_mut() {
+            for row in rows {
+                row["status"] = "evidence_changed".into();
+                row["candidate_parent_ids"] = serde_json::json!([]);
+            }
+        }
+        graph["warning"] = "evidence_changed".into();
+        graph["drifted_pull_ids"] = serde_json::json!(drifted);
+    }
+    graph
 }
 
 pub type HistoricalAttentionReport = serde_json::Value;
