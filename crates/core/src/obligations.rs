@@ -1212,6 +1212,70 @@ mod tests {
     }
 
     #[test]
+    fn historical_release_evidence_cannot_mature_after_its_recorded_time() {
+        let root = tempfile::tempdir().unwrap();
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let mut store = ReleaseStore::open(&root.path().join("releases.db")).unwrap();
+        for channel in [
+            Channel::Scoop,
+            Channel::Homebrew,
+            Channel::WinGet,
+            Channel::CratesIo,
+        ] {
+            let (mut mapping, release, mut observation) = fixture();
+            mapping.channel = channel;
+            observation.channel = channel;
+            observation.publication = Publication::Published {
+                version: release.version.clone(),
+                artifact: Some(release.artifact.clone()),
+            };
+            observation.install = Some(Installation {
+                version: release.version.clone(),
+                artifact: release.artifact.clone(),
+                observed_at: 110,
+                succeeded: true,
+            });
+            let mut input = ManualInput {
+                schema_version: 1,
+                observed_now: 100,
+                max_age: 20,
+                mapping,
+                release,
+                observation,
+            };
+            let bytes = serde_json::to_vec(&input).unwrap();
+            assert!(manual_report(&bytes).is_none());
+            assert_eq!(store.record(&scope, &bytes), Err(ReleaseStoreError::Invalid));
+            input.observation.install.as_mut().unwrap().observed_at = 98;
+            input.observation.observed_at = 110;
+            let bytes = serde_json::to_vec(&input).unwrap();
+            assert!(manual_report(&bytes).is_none());
+            assert_eq!(store.record(&scope, &bytes), Err(ReleaseStoreError::Invalid));
+            input.observation.observed_at = 95;
+            let bytes = serde_json::to_vec(&input).unwrap();
+            assert_eq!(manual_report(&bytes).unwrap()["decision"]["state"], "verified");
+            store.record(&scope, &bytes).unwrap();
+        }
+        assert!(store.queue(&scope, 99).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let report = store.queue(&scope, 110).unwrap();
+        let rows = report["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for row in rows {
+            assert_eq!(row["decision"]["state"], "verified");
+            assert_eq!(row["decision"]["observed_at"], 98);
+            assert_eq!(row["input_as_of"], 100);
+            assert_eq!(row["installation_verified"], false);
+            assert_eq!(row["submission_authorized"], false);
+        }
+    }
+
+    #[test]
     fn release_history_is_scope_bound_idempotent_and_rechecks_freshness() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("releases.db");
