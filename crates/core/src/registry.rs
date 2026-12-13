@@ -145,10 +145,7 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
     let version = version
         .as_str()
         .filter(|v| {
-            !v.is_empty()
-                && v.trim() == *v
-                && v.len() <= 128
-                && !v.chars().any(char::is_control)
+            !v.is_empty() && v.trim() == *v && v.len() <= 128 && !v.chars().any(char::is_control)
         })
         .ok_or(Failure::Malformed)?;
     // Missing metadata remains unknown; a supplied malformed value is not
