@@ -458,7 +458,7 @@ pub fn evaluate(
                 Actor::Automation,
                 Source::AutomationWindow,
             ),
-            None => result(
+            None | Some(0) => result(
                 State::Unknown,
                 Reason::PublicationUnknown,
                 Actor::Unknown,
