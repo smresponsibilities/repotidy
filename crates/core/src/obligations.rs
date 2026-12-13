@@ -1101,6 +1101,97 @@ mod tests {
     }
 
     #[test]
+    fn automatic_deadline_and_exception_precedence_is_channel_independent() {
+        for channel in [
+            Channel::Scoop,
+            Channel::Homebrew,
+            Channel::WinGet,
+            Channel::CratesIo,
+        ] {
+            let (mut mapping, release, mut observation) = fixture();
+            mapping.channel = channel;
+            mapping.automatic = true;
+            observation.channel = channel;
+            for (deadline, state, reason, actor, action) in [
+                (
+                    None,
+                    State::Unknown,
+                    Reason::PublicationUnknown,
+                    Actor::Unknown,
+                    NextAction::VerifyPublication,
+                ),
+                (
+                    Some(0),
+                    State::Unknown,
+                    Reason::PublicationUnknown,
+                    Actor::Unknown,
+                    NextAction::VerifyPublication,
+                ),
+                (
+                    Some(101),
+                    State::AwaitingAutomation,
+                    Reason::AutomaticUpdateWindow,
+                    Actor::Automation,
+                    NextAction::WaitForAutomation,
+                ),
+                (
+                    Some(100),
+                    State::Drift,
+                    Reason::ManualUpdateNeeded,
+                    Actor::Contributor,
+                    NextAction::PrepareManualUpdate,
+                ),
+                (
+                    Some(99),
+                    State::Drift,
+                    Reason::ManualUpdateNeeded,
+                    Actor::Contributor,
+                    NextAction::PrepareManualUpdate,
+                ),
+            ] {
+                observation.auto_wait_until = deadline;
+                assert_eq!(
+                    evaluate(&mapping, &release, &observation, 100, 20),
+                    Decision {
+                        state,
+                        reason,
+                        actor,
+                        source: EvidenceSource::AutomationWindow,
+                        next_action: action,
+                        observed_at: 95,
+                    }
+                );
+                observation.manual_exception = true;
+                assert_eq!(
+                    evaluate(&mapping, &release, &observation, 100, 20),
+                    Decision {
+                        state: State::Blocked,
+                        reason: Reason::ManualException,
+                        actor: Actor::Unknown,
+                        source: EvidenceSource::Observation,
+                        next_action: NextAction::ReviewManualException,
+                        observed_at: 95,
+                    }
+                );
+                observation.manual_exception = false;
+                observation.observed_at = 79;
+                assert_eq!(
+                    evaluate(&mapping, &release, &observation, 100, 20),
+                    Decision {
+                        state: State::Unknown,
+                        reason: Reason::StaleObservation,
+                        actor: Actor::Unknown,
+                        source: EvidenceSource::Observation,
+                        next_action: NextAction::RefreshEvidence,
+                        observed_at: 79,
+                    }
+                );
+                observation.observed_at = 95;
+            }
+        }
+    }
+
+    #[test]
     fn exact_release_followup_source_action_and_time_remain_non_authoritative() {
         let (mut mapping, mut release, mut observation) = fixture();
         let decision = |mapping: &Mapping, release: &Release, observation: &Observation| {
