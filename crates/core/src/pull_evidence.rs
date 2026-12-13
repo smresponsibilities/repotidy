@@ -694,9 +694,12 @@ pub fn historical_attention(
             "observed_at_unix":observed,"historical_actor":actor,
             "historical_action":action,"current_actor":"unknown","merge_authorized":false
         });
-        // Older persisted reports omit action provenance. New reports must
-        // carry a consistent pair of fields, never arbitrary source text.
-        if row.get("action_source").is_some() || row.get("action_observed_at_unix").is_some() {
+        // Legacy actions may lack provenance. Deployment waiting was
+        // introduced with provenance, so it has no legacy exception.
+        if action == "observed_head_deployment_waiting"
+            || row.get("action_source").is_some()
+            || row.get("action_observed_at_unix").is_some()
+        {
             let (expected_source, expected_actor) = match action {
                 "review_requested" => ("review", "contributor"),
                 "required_head_check_failed" => ("required_head_policy", "unknown"),
@@ -1111,6 +1114,36 @@ mod deployment_wait_tests {
             report["rows"][0]["action_source"] = source.into();
             report["rows"][0]["action_observed_at_unix"] = 9.into();
             assert_eq!(parse(&report), Err(Failure::Malformed));
+            report["rows"][0]["action_observed_at_unix"] = 11.into();
+            if source == "pull" {
+                assert_eq!(parse(&report), Err(Failure::Malformed));
+            } else {
+                assert!(parse(&report).is_ok());
+            }
+            report["rows"][0]["action_observed_at_unix"] = 10.into();
+            let mut missing_source = report.clone();
+            missing_source["rows"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("action_source");
+            assert_eq!(parse(&missing_source), Err(Failure::Malformed));
+            let mut missing_time = report.clone();
+            missing_time["rows"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("action_observed_at_unix");
+            assert_eq!(parse(&missing_time), Err(Failure::Malformed));
+            missing_source["rows"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("action_observed_at_unix");
+            if action == "observed_head_deployment_waiting" {
+                assert_eq!(parse(&missing_source), Err(Failure::Malformed));
+            } else {
+                let legacy = parse(&missing_source).unwrap();
+                assert!(legacy["rows"][0].get("historical_action_source").is_none());
+                assert_eq!(legacy["rows"][0]["current_actor"], "unknown");
+            }
         }
     }
 
