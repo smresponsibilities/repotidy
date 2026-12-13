@@ -158,6 +158,7 @@
       "pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage",
       "pull_evidence::historical_attention_tests::historical_attention_rejects_scope_and_authority_and_projects_only_known_fields",
       "pull_evidence::deployment_wait_tests::waiting_deployment_never_guesses_approver_or_hides_failure",
+      "pull_evidence::deployment_wait_tests::historical_action_provenance_rejects_inconsistent_actor_source_and_time",
       "github::tests::attention_queue_preserves_deployment_wait_without_approver_or_merge_authority"
     ],
     "pulls": [
