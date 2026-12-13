@@ -3171,6 +3171,30 @@ mod tests {
     }
 
     #[test]
+    fn required_head_policy_refuses_drift_from_discovered_base() {
+        let mut initial: serde_json::Value =
+            serde_json::from_str(&bound_policy_pr().2).unwrap();
+        initial["head"]["ref"] = "feature".into();
+        for (field, value) in [("ref", "other".to_owned()), ("sha", "c".repeat(40))] {
+            let mut changed = initial.clone();
+            changed["base"][field] = value.into();
+            let m = mock(vec![pr_actor(), deep_json(initial.clone()), deep_json(changed)]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let pr = client
+                .pull_detail("fixture/repo", 1, &client.scope().actor)
+                .unwrap();
+            assert!(pr.stack_binding.is_some());
+            assert!(matches!(
+                client.required_head_evidence(&pr),
+                Err(Failure::EvidenceChanged)
+            ));
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 3);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn required_head_report_is_partial_and_target_bound() {
         let m = mock(bound_policy_responses(7, false));
         let client = Github::connect_at("fixture-only", m.base).unwrap();
