@@ -145,6 +145,7 @@
       "obligations::tests::manual_report_and_repeat_release_never_authorize",
       "obligations::tests::exact_release_followup_source_action_and_time_remain_non_authoritative",
       "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness",
+      "obligations::tests::historical_release_evidence_cannot_mature_after_its_recorded_time",
       "obligations::tests::false_current_manifest_never_accepts_wrong_artifact_or_channel"
     ],
     "pull_evidence": [
