@@ -300,6 +300,9 @@ impl Github {
             || binding.state != "open"
             || binding.draft != pr.draft
             || !sha_valid(&binding.base.sha)
+            || pr.stack_binding.as_ref().is_some_and(|observed| {
+                binding.base.branch != observed.base_ref || binding.base.sha != observed.base_sha
+            })
         {
             return Err(Failure::EvidenceChanged);
         }
