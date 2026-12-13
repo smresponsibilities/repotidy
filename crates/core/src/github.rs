@@ -3479,6 +3479,60 @@ mod tests {
     }
 
     #[test]
+    fn attention_queue_invalidates_recommendations_on_late_thread_drift() {
+        let head = "a".repeat(40);
+        let mut item = search_item(1);
+        item["repository_url"] = "https://api.github.com/repos/fixture/repo".into();
+        let open = bound_policy_pr();
+        let mut changed: serde_json::Value = serde_json::from_str(&open.2).unwrap();
+        changed["head"]["sha"] = "c".repeat(40).into();
+        let mut responses = vec![
+            pr_actor(),
+            search_page(1, false, vec![item]),
+            open.clone(),
+            evidence_check(&head, "success"),
+            evidence_status(),
+            evidence_reviews(vec![evidence_review(1, "CHANGES_REQUESTED", &head)]),
+            open.clone(),
+        ];
+        responses.extend(bound_policy_responses(7, false).into_iter().skip(2));
+        responses.extend([
+            open.clone(),
+            deep_json(serde_json::json!({"data":{"repository":{
+                "fullDatabaseId":"42","nameWithOwner":"fixture/repo","pullRequest":{
+                    "fullDatabaseId":"501","number":1,"headRefOid":head,
+                    "state":"OPEN","isDraft":false,"reviewThreads":{
+                        "totalCount":0,"nodes":[],
+                        "pageInfo":{"hasNextPage":false,"endCursor":null}
+                    }
+                }
+            }}})),
+            deep_json(changed),
+        ]);
+        let m = mock(responses);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let result = client.attention_queue(10);
+        let row = &result["rows"][0];
+        assert_eq!(row["action"], "insufficient_evidence");
+        assert_eq!(row["actor"], "unknown");
+        assert_eq!(row["action_source"], "pull");
+        assert_eq!(row["required_head_checks"], "unknown");
+        assert_eq!(row["resolved_threads_known"], false);
+        assert_eq!(row["review_thread_evidence"], serde_json::Value::Null);
+        assert_eq!(row["warnings"][0], "evidence_changed");
+        assert_eq!(row["merge_authorized"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 18);
+        assert_eq!(
+            trace.iter().filter(|line| line.starts_with("POST ")).count(),
+            1
+        );
+        assert!(trace.iter().all(|line| {
+            line.starts_with("GET ") || line == "POST /graphql HTTP/1.1"
+        }));
+    }
+
+    #[test]
     fn attention_queue_preserves_unknown_when_policy_unavailable() {
         let head = "a".repeat(40);
         let mut open = pr_detail(7, 9);
