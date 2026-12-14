@@ -277,6 +277,7 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
             && (backup[0].id == restore[0].id || restore[0].observed_at < backup[0].observed_at)
         {
             reasons.insert(Reason::InvalidEvidence(Gate::RestoreVerified));
+            evidence_ids.remove(&Gate::RestoreVerified);
         }
     }
     let classification = if !input.protections.is_empty() {
@@ -561,7 +562,9 @@ mod tests {
             .unwrap();
         backup.observed_at = 15;
         let capture_id = backup.id.clone();
-        assert!(evaluate(&input, 20).plan_sha256.is_none());
+        let decision = evaluate(&input, 20);
+        assert!(decision.plan_sha256.is_none());
+        assert!(!decision.evidence_ids.contains_key(&Gate::RestoreVerified));
         let restore = input
             .evidence
             .iter_mut()
@@ -569,14 +572,29 @@ mod tests {
             .unwrap();
         restore.observed_at = 16;
         restore.id = capture_id;
-        assert!(evaluate(&input, 20).plan_sha256.is_none());
+        let decision = evaluate(&input, 20);
+        assert!(decision.plan_sha256.is_none());
+        assert!(!decision.evidence_ids.contains_key(&Gate::RestoreVerified));
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version":1,"policy_version":POLICY_VERSION,"input":&input
+        }))
+        .unwrap();
+        let report = manual_preview(&bytes, 20).unwrap();
+        let rows = report["gates"].as_array().unwrap();
+        let restore_row = rows
+            .iter()
+            .find(|row| row["gate"] == "RestoreVerified")
+            .unwrap();
+        assert_eq!(restore_row["claimed_pass_accepted_by_policy"], false);
         let restore = input
             .evidence
             .iter_mut()
             .find(|row| row.gate == Gate::RestoreVerified)
             .unwrap();
         restore.id = "separate-rehearsal".into();
-        assert!(evaluate(&input, 20).plan_sha256.is_some());
+        let decision = evaluate(&input, 20);
+        assert!(decision.plan_sha256.is_some());
+        assert!(decision.evidence_ids.contains_key(&Gate::RestoreVerified));
     }
 
     #[test]
