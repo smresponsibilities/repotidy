@@ -296,6 +296,21 @@ def installed_cli(binary, name, out):
         assert "fixture/historical-repo" in screen and "NOT LIVE AUTHORITY" in screen
         (out / f"terminal-{name}.txt").write_text(screen, encoding="utf-8")
         assert "Resize" in run("tui_small",["tui","--demo","--render","10","4"],2)
+        theme_file = root / "terminal-theme.txt"
+        theme_args = ["tui","--demo","--theme-file",theme_file.resolve(),"--render","100","18"]
+        for theme, label in (("dark", "dark"), ("light", "lite"), ("auto", "auto")):
+            theme_file.write_bytes((theme + "\n").encode())
+            original = theme_file.read_bytes()
+            for restart in range(2):
+                themed = run(f"tui_theme_{theme}_{restart}",theme_args,2)
+                assert f"theme: {label}" in themed and "NOT LIVE AUTHORITY" in themed
+                assert theme_file.read_bytes() == original
+        for i, invalid in enumerate((b"unknown", b"dark" * 10, b"\xff")):
+            theme_file.write_bytes(invalid)
+            run(f"tui_theme_invalid_{i}",theme_args,4)
+            assert theme_file.read_bytes() == invalid
+        run("tui_theme_relative_refused",["tui","--demo","--theme-file",
+            "terminal-theme.txt","--render","100","18"],4)
         run("tui_noninteractive_refusal",["tui","--demo"],4)
         run("tui_demo_focus_refusal",["tui","--demo","--live-refresh-on-focus","--render","100","18"],4)
         absent = root / "never-created-refresh.db"

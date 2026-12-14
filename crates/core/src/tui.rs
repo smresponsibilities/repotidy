@@ -263,6 +263,17 @@ impl Dashboard {
         self
     }
 
+    /// Explicit presentation preference; never grants evidence or mutation authority.
+    pub fn select_theme(&mut self, name: &str) -> bool {
+        self.contrast = match name {
+            "auto" => Contrast::Terminal,
+            "dark" => Contrast::Dark,
+            "lite" | "light" => Contrast::Light,
+            _ => return false,
+        };
+        true
+    }
+
     pub fn select_view(&mut self, name: &str) -> bool {
         let Some(tab) = TABS.iter().position(|tab| tab.eq_ignore_ascii_case(name)) else {
             return false;
@@ -942,6 +953,20 @@ mod tests {
             assert!(rendered.contains("UNKNOWN"));
             assert!(!rendered.contains("private-other-scope"));
         }
+    }
+
+    #[test]
+    fn explicit_theme_rejects_unknown_without_changing_state() {
+        let snapshot = crate::report::demo();
+        let mut dashboard = Dashboard::new(&snapshot, None, None, None);
+        assert!(dashboard.select_theme("dark"));
+        assert_eq!(dashboard.contrast, Contrast::Dark);
+        assert!(!dashboard.select_theme("invalid"));
+        assert_eq!(dashboard.contrast, Contrast::Dark);
+        assert!(dashboard.select_theme("light"));
+        assert_eq!(dashboard.contrast, Contrast::Light);
+        assert!(dashboard.select_theme("auto"));
+        assert_eq!(dashboard.contrast, Contrast::Terminal);
     }
 
     #[test]
