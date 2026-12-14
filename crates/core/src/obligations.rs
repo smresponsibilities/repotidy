@@ -1592,12 +1592,21 @@ impl ReleaseStore {
         scope: &crate::inventory::Scope,
         request: &CrateReleaseRequest,
     ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        Self::acquire_crate_with(path, scope, request, crate::registry::crate_report)
+    }
+
+    fn acquire_crate_with(
+        path: &std::path::Path,
+        scope: &crate::inventory::Scope,
+        request: &CrateReleaseRequest,
+        mut read: impl FnMut(&str, &str) -> Result<serde_json::Value, crate::inventory::Failure>,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
         use crate::inventory::Failure;
         if !path.is_absolute() || !request.valid() || !valid_scope(scope) {
             return Err(Failure::InvalidPath);
         }
-        let first = crate::registry::crate_report(&request.package, &request.version)?;
-        let second = crate::registry::crate_report(&request.package, &request.version)?;
+        let first = read(&request.package, &request.version)?;
+        let second = read(&request.package, &request.version)?;
         if first != second {
             return Err(Failure::EvidenceChanged);
         }
@@ -2709,6 +2718,116 @@ mod tests {
             store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
             "drift"
         );
+    }
+
+    #[test]
+    fn crate_acquisition_rejects_partial_reads_and_drift_before_storage() {
+        use crate::inventory::{Failure, Scope};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("crate.db");
+        let scope = Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let request = CrateReleaseRequest {
+            product: RepoId::new("github.com", 42).unwrap(),
+            package: "fixture".into(),
+            version: "1.0.0".into(),
+            expected_sha256: "a".repeat(64),
+        };
+        let good = serde_json::json!({
+            "source":"crates.io_sparse_index","version_record_observed":true,
+            "package":"fixture","version":"1.0.0","declared_archive_sha256":"a".repeat(64),
+            "yanked":false
+        });
+        let mut yanked = good.clone();
+        yanked["yanked"] = true.into();
+        let mut malformed = good.clone();
+        malformed["declared_archive_sha256"] = "invalid".into();
+        let mut wrong = good.clone();
+        wrong["version"] = "2.0.0".into();
+        let scenarios = [
+            (
+                vec![Err(Failure::RateLimited)],
+                Failure::RateLimited,
+                1,
+            ),
+            (
+                vec![Ok(good.clone()), Err(Failure::Unavailable)],
+                Failure::Unavailable,
+                2,
+            ),
+            (
+                vec![Ok(good.clone()), Ok(yanked)],
+                Failure::EvidenceChanged,
+                2,
+            ),
+            (
+                vec![Ok(malformed.clone()), Ok(malformed)],
+                Failure::Malformed,
+                2,
+            ),
+            (
+                vec![Ok(wrong.clone()), Ok(wrong)],
+                Failure::EvidenceChanged,
+                2,
+            ),
+        ];
+        for (responses, failure, count) in scenarios {
+            let mut responses = responses.into_iter();
+            let mut calls = 0;
+            let result =
+                ReleaseStore::acquire_crate_with(&path, &scope, &request, |name, version| {
+                    calls += 1;
+                    assert_eq!(name, "fixture");
+                    assert_eq!(version, "1.0.0");
+                    responses.next().expect("unexpected extra registry read")
+                });
+            assert_eq!(result, Err(failure));
+            assert_eq!(calls, count);
+            assert!(!path.exists());
+        }
+        let mut invalid = request.clone();
+        invalid.package = "../bad".into();
+        assert_eq!(
+            ReleaseStore::acquire_crate_with(&path, &scope, &invalid, |_, _| {
+                panic!("invalid request must not reach registry")
+            }),
+            Err(Failure::InvalidPath)
+        );
+        let mut calls = 0;
+        let live = ReleaseStore::acquire_crate_with(&path, &scope, &request, |_, _| {
+            calls += 1;
+            Ok(good.clone())
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(live["scope"], "public_crate_index_observation");
+        assert_eq!(live["submission_authorized"], false);
+        let at = live["input_as_of"].as_u64().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut calls = 0;
+        let result = ReleaseStore::acquire_crate_with(&path, &scope, &request, |_, _| {
+            calls += 1;
+            if calls == 1 {
+                Ok(good.clone())
+            } else {
+                Err(Failure::RateLimited)
+            }
+        });
+        assert_eq!(result, Err(Failure::RateLimited));
+        assert_eq!(calls, 2);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let history = ReleaseStore::open_read_only(&path)
+            .unwrap()
+            .queue(&scope, at)
+            .unwrap();
+        assert_eq!(history["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            history["rows"][0]["scope"],
+            "historical_crate_unverified_storage"
+        );
+        assert_eq!(history["rows"][0]["declared_archive_sha256"], "a".repeat(64));
     }
 
     #[test]
