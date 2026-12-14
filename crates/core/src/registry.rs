@@ -299,6 +299,54 @@ mod tests {
     }
 
     #[test]
+    fn crate_index_refuses_ambiguous_build_metadata_and_unknown_schema() {
+        let first = json!({
+            "name":"fixture","vers":"1.0.7","cksum":"a".repeat(64),"yanked":false
+        });
+        let mut second = first.clone();
+        second["vers"] = "1.0.7+extra".into();
+        second["v"] = 2.into();
+        for rows in [format!("{first}\n{second}"), format!("{second}\n{first}")] {
+            for version in ["1.0.7", "1.0.7+extra", "2.0.0"] {
+                assert_eq!(
+                    crate_summary(rows.as_bytes(), "fixture", version),
+                    Err(Failure::DuplicateIdentity)
+                );
+            }
+        }
+        let report =
+            crate_summary(second.to_string().as_bytes(), "fixture", "1.0.7+extra").unwrap();
+        assert_eq!(report["version"], "1.0.7+extra");
+        assert_eq!(report["archive_bytes_verified"], false);
+        assert_eq!(
+            crate_summary(second.to_string().as_bytes(), "fixture", "1.0.7"),
+            Err(Failure::NotFound)
+        );
+        for schema in [0, 3, u32::MAX] {
+            let mut unknown = second.clone();
+            unknown["v"] = schema.into();
+            let rows = format!("{first}\n{unknown}");
+            assert_eq!(
+                crate_summary(rows.as_bytes(), "fixture", "1.0.7"),
+                Err(Failure::SearchIncomplete)
+            );
+        }
+        for schema in [Value::Null, json!("2"), json!(-1)] {
+            let mut malformed = second.clone();
+            malformed["v"] = schema;
+            assert_eq!(
+                crate_summary(malformed.to_string().as_bytes(), "fixture", "1.0.7+extra"),
+                Err(Failure::Malformed)
+            );
+        }
+        second["vers"] = "1.0.7-alpha".into();
+        let rows = format!("{first}\n{second}");
+        let report = crate_summary(rows.as_bytes(), "fixture", "1.0.7").unwrap();
+        assert_eq!(report["version"], "1.0.7");
+        assert_eq!(report["installation_verified"], false);
+    }
+
+    #[test]
     fn registry_exact_identity_yank_revision_and_checksum_metadata() {
         assert_eq!(index_path("A"), "1/a");
         assert_eq!(index_path("ab"), "2/ab");
