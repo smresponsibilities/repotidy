@@ -1630,10 +1630,7 @@ mod tests {
         );
         store
             .conn
-            .execute(
-                "UPDATE release_observation SET payload=?1",
-                [canonical],
-            )
+            .execute("UPDATE release_observation SET payload=?1", [canonical])
             .unwrap();
         store.record(&scope, &retry).unwrap();
         assert_eq!(
