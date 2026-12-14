@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Compare equivalent bounded GET/JSON tasks, not the entire GitHub adapters."""
 import hashlib
+import http.client
 import http.server
 import json
 import os
 from pathlib import Path
+import socket
 import statistics
 import subprocess
 import sys
@@ -18,8 +20,8 @@ edition = "2021"
 rust-version = "1.90"
 publish = false
 [dependencies]
-reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls"] }
-octocrab = "=0.44.0"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json"] }
+octocrab = { version = "=0.44.0", default-features = false, features = ["default-client", "rustls", "rustls-ring"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -95,6 +97,10 @@ def isolated(binary, report_path):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def setup(self):
+            super().setup()
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
         def log_message(self, *_):
             pass
 
@@ -103,10 +109,10 @@ def isolated(binary, report_path):
             scenario = self.path.split("/")[1]
             assert scenario in SCENARIOS
             assert self.headers.get("Authorization") is None
-            if self.path.endswith("page=1"):
+            if self.path == f"/{scenario}/user/repos?per_page=100&page=1":
                 status = 200
                 body = json.dumps([{"id": i} for i in range(1, 101)]).encode()
-            elif self.path.endswith("page=2"):
+            elif self.path == f"/{scenario}/user/repos?per_page=100&page=2":
                 status = 403 if scenario == "forbidden" else 200
                 body = {
                     "good": b'[{"id":101}]',
@@ -127,6 +133,30 @@ def isolated(binary, report_path):
         thread.start()
         rows = []
         try:
+            # Calibrate the mock independently with Python's HTTP client.
+            for scenario in SCENARIOS:
+                client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
+                    for page in (1, 2):
+                        client.request("GET", f"/{scenario}/user/repos?per_page=100&page={page}")
+                        response = client.getresponse()
+                        body = response.read()
+                        if page == 1:
+                            assert response.status == 200
+                            assert json.loads(body) == [{"id": i} for i in range(1, 101)]
+                        elif scenario == "forbidden":
+                            assert response.status == 403
+                        elif scenario == "malformed":
+                            assert response.status == 200 and body == b"not-json"
+                        else:
+                            assert response.status == 200
+                            assert json.loads(body) == [{"id": 101 if scenario == "good" else 1}]
+                finally:
+                    client.close()
+            assert len(trace) == 8
+            if binary is None:
+                print("HTTP oracle calibrated: eight independent requests")
+                return
             for scenario in SCENARIOS:
                 for library in ("reqwest", "octocrab"):
                     start = len(trace)
@@ -149,6 +179,9 @@ def isolated(binary, report_path):
 
 
 def main():
+    if sys.argv[1:] == ["--oracle-only"]:
+        isolated(None, None)
+        return
     if len(sys.argv) == 4 and sys.argv[1] == "--isolated":
         isolated(sys.argv[2], sys.argv[3])
         return
@@ -181,7 +214,8 @@ def main():
             "compiler": run(["rustc", "+1.90.0", "-vV"], root, build_env),
             "source_sha256": sha(SOURCE.encode()), "lock_sha256": sha(lock),
             "binary_sha256": sha(binary.read_bytes()), "rows": rows,
-            "network_namespace_required": True, "product_equivalence": False,
+            "network_namespace_required": True, "oracle_calibration_requests": 8,
+            "product_equivalence": False,
             "speed_superiority_claimed": False,
         }
         (destination / "http-library-comparison.json").write_text(
