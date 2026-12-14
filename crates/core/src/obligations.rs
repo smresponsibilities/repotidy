@@ -1923,6 +1923,83 @@ mod tests {
             evaluate(&map, &release, &observation, 100, 20).state,
             State::PublishedUnverified
         );
+
+        for channel in [
+            Channel::WinGet,
+            Channel::GitHubReleases,
+            Channel::Scoop,
+            Channel::Homebrew,
+            Channel::CratesIo,
+            Channel::Manual,
+        ] {
+            let (mut map, release, mut observation) = fixture();
+            map.channel = channel;
+            observation.channel = channel;
+            observation.publication = Publication::Published {
+                version: release.version.clone(),
+                artifact: Some(release.artifact.clone()),
+            };
+            for (at, succeeded, state, reason, actor, next_action) in [
+                (
+                    80,
+                    true,
+                    State::Verified,
+                    Reason::ExactInstallationVerified,
+                    Actor::None,
+                    NextAction::None,
+                ),
+                (
+                    100,
+                    false,
+                    State::InstallFailed,
+                    Reason::InstallationFailed,
+                    Actor::Unknown,
+                    NextAction::InvestigateInstallFailure,
+                ),
+                (
+                    79,
+                    true,
+                    State::PublishedUnverified,
+                    Reason::InstallationMissingOrStale,
+                    Actor::Contributor,
+                    NextAction::VerifyInstallation,
+                ),
+                (
+                    101,
+                    true,
+                    State::PublishedUnverified,
+                    Reason::InstallationMissingOrStale,
+                    Actor::Contributor,
+                    NextAction::VerifyInstallation,
+                ),
+                (
+                    0,
+                    false,
+                    State::PublishedUnverified,
+                    Reason::InstallationMissingOrStale,
+                    Actor::Contributor,
+                    NextAction::VerifyInstallation,
+                ),
+            ] {
+                observation.install = Some(Installation {
+                    version: release.version.clone(),
+                    artifact: release.artifact.clone(),
+                    observed_at: at,
+                    succeeded,
+                });
+                assert_eq!(
+                    evaluate(&map, &release, &observation, 100, 20),
+                    Decision {
+                        state,
+                        reason,
+                        actor,
+                        source: EvidenceSource::Installation,
+                        next_action,
+                        observed_at: if (80..=100).contains(&at) { at } else { 95 },
+                    }
+                );
+            }
+        }
     }
 
     #[test]
