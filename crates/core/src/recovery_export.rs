@@ -716,6 +716,60 @@ mod tests {
                 Err(StreamError::Invalid)
             ));
         }
+        // Every malformed fixture is correctly authenticated before parsing.
+        // A two-record fixture contains the manifest and one declared artifact.
+        assert_eq!(records[0], 2);
+        let refuse = |invalid: Zeroizing<Vec<u8>>| {
+            let sealed = crate::backup_crypto::seal_with_key(
+                invalid,
+                Purpose::RecoveryKeys,
+                &snapshot,
+                &package.recovery_key,
+            )
+            .unwrap();
+            assert!(matches!(
+                RecoveredKeys::bootstrap(&snapshot, &sealed, &package.recovery_key),
+                Err(StreamError::Invalid)
+            ));
+        };
+        for count in [0, 1, 3, 10, 255] {
+            let mut invalid = Zeroizing::new(records.to_vec());
+            invalid[0] = count;
+            refuse(invalid);
+        }
+        let mut invalid = Zeroizing::new(records.to_vec());
+        invalid.pop();
+        refuse(invalid);
+        let mut invalid = Zeroizing::new(records.to_vec());
+        invalid.push(0);
+        refuse(invalid);
+        let mut invalid = Zeroizing::new(records.to_vec());
+        invalid[65..97].copy_from_slice(&records[1..33]);
+        refuse(invalid);
+        let mut invalid = Zeroizing::new(records.to_vec());
+        invalid[1..65].copy_from_slice(&records[65..129]);
+        invalid[65..129].copy_from_slice(&records[1..65]);
+        refuse(invalid);
+        let mut invalid = Zeroizing::new(records.to_vec());
+        invalid[65..97].fill(0);
+        refuse(invalid);
+        // A structurally valid manifest-only package can bootstrap, but may
+        // not reconcile with a manifest declaring an additional component.
+        let mut incomplete = Zeroizing::new(records[..65].to_vec());
+        incomplete[0] = 1;
+        let sealed = crate::backup_crypto::seal_with_key(
+            incomplete,
+            Purpose::RecoveryKeys,
+            &snapshot,
+            &package.recovery_key,
+        )
+        .unwrap();
+        let recovered = RecoveredKeys::bootstrap(&snapshot, &sealed, &package.recovery_key)
+            .unwrap();
+        assert_eq!(
+            recovered.validate_manifest(&manifest),
+            Err(StreamError::Invalid)
+        );
         records.fill(0);
         std::fs::write(&package_path, &package.ciphertext).unwrap();
         std::fs::remove_file(source).unwrap();
