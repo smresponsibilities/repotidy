@@ -371,6 +371,68 @@ impl Github {
         Ok(report)
     }
 
+    /// Bounded read-only observation of separate inbox and done filters.
+    /// Sequential pages are not atomic; absence never proves completion.
+    pub fn notification_report(&self) -> serde_json::Value {
+        let mut rows = std::collections::BTreeMap::<u64, serde_json::Value>::new();
+        let mut observations = Vec::new();
+        for (done, state) in [(false, "inbox"), (true, "done")] {
+            let result = (|| -> Result<_, Failure> {
+                let mut url = self.endpoint("notifications")?;
+                url.query_pairs_mut()
+                    .append_pair("all", "true")
+                    .append_pair("is_done", if done { "true" } else { "false" })
+                    .append_pair("per_page", "100")
+                    .append_pair("page", "1");
+                let (data, _): (Vec<serde_json::Value>, _) = self.get(url)?;
+                if data.len() > 100 {
+                    return Err(Failure::Malformed);
+                }
+                let mut page = std::collections::BTreeMap::new();
+                for row in data {
+                    let id = row["id"].as_str().ok_or(Failure::Malformed)?;
+                    let number = id.parse::<u64>().map_err(|_| Failure::Malformed)?;
+                    if number == 0 || number.to_string() != id {
+                        return Err(Failure::Malformed);
+                    }
+                    let unread = row["unread"].as_bool().ok_or(Failure::Malformed)?;
+                    if page.insert(number, unread).is_some() {
+                        return Err(Failure::DuplicateIdentity);
+                    }
+                }
+                Ok(page)
+            })();
+            match result {
+                Ok(page) => {
+                    observations.push(serde_json::json!({
+                        "filter":state,"observed_count":page.len(),"failure":null
+                    }));
+                    for (id, unread) in page {
+                        if let Some(previous) = rows.get_mut(&id) {
+                            previous["remote_state"] = "unknown_conflict".into();
+                            previous["unread"] = serde_json::Value::Null;
+                        } else {
+                            rows.insert(id, serde_json::json!({
+                                "thread_id":id.to_string(),"remote_state":state,
+                                "unread":unread,"local_dismissed":null
+                            }));
+                        }
+                    }
+                }
+                Err(failure) => observations.push(serde_json::json!({
+                    "filter":state,"observed_count":0,"failure":failure
+                })),
+            }
+        }
+        serde_json::json!({
+            "schema_version":1,"scope":self.scope(),"completeness":"partial",
+            "coverage":"first_page_per_filter","atomic_snapshot":false,
+            "absence_proven":false,"local_dismissal_tracked":false,
+            "remote_mutation":false,"observations":observations,
+            "rows":rows.into_values().collect::<Vec<_>>()
+        })
+    }
+
     pub fn scope(&self) -> Scope {
         self.scope.clone()
     }
@@ -2434,6 +2496,44 @@ mod tests {
         assert!(trace[1].contains("page=1"));
         assert!(trace[2].contains("page=2"));
         println!("sanitized HTTP trace: {trace:?}");
+    }
+
+    #[test]
+    fn notification_done_filter_never_equates_read_absent_or_local_dismissal() {
+        let inbox = serde_json::json!([
+            {"id":"1","unread":false,"subject":{"title":"private title"}},
+            {"id":"2","unread":true}
+        ]);
+        let done = serde_json::json!([{"id":"3","unread":false},{"id":"2","unread":false}]);
+        let m = mock(vec![actor(), deep_json(inbox.clone()), deep_json(done)]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = provider.notification_report();
+        assert_eq!(report["rows"][0]["remote_state"], "inbox");
+        assert_eq!(report["rows"][0]["unread"], false);
+        assert_eq!(report["rows"][1]["remote_state"], "unknown_conflict");
+        assert!(report["rows"][1]["unread"].is_null());
+        assert_eq!(report["rows"][2]["remote_state"], "done");
+        assert!(report["rows"][2]["local_dismissed"].is_null());
+        assert_eq!(report["absence_proven"], false);
+        assert_eq!(report["remote_mutation"], false);
+        assert!(!report.to_string().contains("private title"));
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 3);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        assert!(trace[1].contains("all=true&is_done=false"));
+        assert!(trace[2].contains("all=true&is_done=true"));
+
+        let m = mock(vec![
+            actor(),
+            deep_json(inbox),
+            (403, String::new(), String::new()),
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = provider.notification_report();
+        assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(report["observations"][1]["failure"], "forbidden");
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
     #[test]

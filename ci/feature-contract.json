@@ -126,7 +126,8 @@
       "github::tests::organization_memberships_and_nested_repository_pages_preserve_partial_scope",
       "github::tests::successful_last_quota_response_is_preserved_and_stops_further_requests",
       "github::tests::omitted_or_invalid_archived_field_fails_closed",
-      "github::tests::authenticated_first_page_failure_is_not_empty_success"
+      "github::tests::authenticated_first_page_failure_is_not_empty_success",
+      "github::tests::notification_done_filter_never_equates_read_absent_or_local_dismissal"
     ],
     "inventory": [
       "inventory_sizes_and_exact_cursor_trace",
