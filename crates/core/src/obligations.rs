@@ -1605,6 +1605,9 @@ mod tests {
         }
         // The byte bound must also apply to retries, multibyte text and non-text blobs.
         let retry = serde_json::to_vec(&input).unwrap();
+        // Value serializes maps in a different order than the typed wire record.
+        // Restore the exact canonical bytes, not just a semantically equal object.
+        let canonical = wire_key(&input).unwrap();
         for oversized in ["x".repeat(1024 * 1024 + 1), "é".repeat(524_289)] {
             store
                 .conn
@@ -1629,7 +1632,7 @@ mod tests {
             .conn
             .execute(
                 "UPDATE release_observation SET payload=?1",
-                [original.to_string()],
+                [canonical],
             )
             .unwrap();
         store.record(&scope, &retry).unwrap();
