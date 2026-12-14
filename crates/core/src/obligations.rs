@@ -832,7 +832,8 @@ impl ReleaseStore {
         if !path.is_absolute() || !request.valid() || !valid_scope(&provider.scope()) {
             return Err(Failure::InvalidPath);
         }
-        let report = provider.release_report(&request.product, &request.path, request.release_id)?;
+        let report =
+            provider.release_report(&request.product, &request.path, request.release_id)?;
         if report["release"]["tag_name"].as_str() != Some(request.tag.as_str()) {
             return Err(Failure::EvidenceChanged);
         }
@@ -862,7 +863,8 @@ impl ReleaseStore {
                 asset["state"] == "uploaded" && asset["size"].as_u64().is_some_and(|size| size > 0)
             });
         let digest = if published_asset {
-            asset.and_then(|asset| asset["digest"].as_str())
+            asset
+                .and_then(|asset| asset["digest"].as_str())
                 .and_then(|digest| digest.strip_prefix("sha256:"))
                 .filter(|digest| {
                     digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
