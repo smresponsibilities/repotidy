@@ -1,6 +1,6 @@
 # Original RT-C / RT-U regression evidence matrix
 
-All 54 cases are reconciled against the source research, not invented new requirements. Exact evidence revision `a3cfd8345c53e30b640cb6f2c454901202ccc51d`; [candidate 48940863633/job/150525232611](https://github.com/smresponsibilities/repotidy/actions/runs/48940863633/job/150525232611), 284 ordinary tests. Every named executable below was observed as `test … ok` in that job. PASS refers ONLY to the indicated synthetic/offline case, not a compound acceptance gate. NOT RUN may have related tests, but no direct equivalent. Source: [competitor deep dive](COMPETITOR_DEEP_DIVE.md), [usage evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md).
+All 54 cases are reconciled against the source research, not invented new requirements. Exact evidence revision `a3cfd8345c53e30b640cb6f2c454901202ccc51d`; [candidate 48940863633/job/150525232611](https://github.com/smresponsibilities/repotidy/actions/runs/48940863633/job/150525232611), 284 ordinary tests. The original named executables were observed as `test … ok` in that job; four canonical rows now additionally cite direct tests observed in [CI #555](https://github.com/smresponsibilities/repotidy/actions/runs/49370327843/job/151941079448). PASS refers ONLY to the indicated synthetic/offline case, not a compound acceptance gate. NOT RUN may have related tests, but no direct equivalent. Source: [competitor deep dive](COMPETITOR_DEEP_DIVE.md), [usage evidence](COMPETITOR_USAGE_AND_USER_EVIDENCE.md).
 
 | ID | Original case | Actual executable evidence | Case status | Limitation |
 |---|---|---|---|---|
@@ -39,12 +39,12 @@ All 54 cases are reconciled against the source research, not invented new requir
 | RT-U12 | Hostile branch shell input | `unsafe_path_is_rejected_as_data`; `winget::tests::path_mapping_and_injection_refusal` | PARTIAL | No custom shell bindings; exact hostile branch/title fixture remains. |
 | RT-U13 | Unsupported architectures | `version_and_help` | PARTIAL | Explicit native matrix, i686 unsupported. |
 | RT-U14 | Stacked PR dependency | `pulls::stack_tests::observed_stack_reports_exact_edges_drift_ambiguity_and_cycles` | PASS | Synthetic edges. |
-| RT-U15 | Single-branch clone missing default | `real_partial_clone_and_promisor_config_refuse_complete_capture` | NOT RUN | Not equivalent to complete single-branch clone missing remote default. |
+| RT-U15 | Single-branch clone missing default | `real_partial_clone_and_promisor_config_refuse_complete_capture`; `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` | PARTIAL | Actual single-branch clone, omitted remote default/tag, local-only capture verified in #555; remote completeness not proved. |
 | RT-U16 | Hidden prune failure | `backup_transaction::tests::recovery_faults_preserve_prior_snapshot_and_never_mark_failed_verified` | NOT RUN | No pruning operation exists. |
 | RT-U17 | Git failure nonzero | `tests::exit_codes_are_stable`; `portable_import_and_backup_cli_reject_missing_or_malformed_input` | PARTIAL | Actual child Git failure CLI exit matrix incomplete. |
 | RT-U18 | Squash merge detection | `squash_ancestry_tree_and_later_commit`; `patch_id_whitespace_is_not_tree_equivalence` | PASS | Real Git fixtures. |
-| RT-U19 | Separate push and fetch remotes | `github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id` | NOT RUN | No exact dummy push URL fixture yet. |
-| RT-U20 | Signed log parsing | `git_evidence::tests::opaque_paths_and_rename_source_are_preserved` | NOT RUN | No real signed-commit log fixture yet. |
+| RT-U19 | Separate push and fetch remotes | `github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id`; `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` | PARTIAL | Distinct fetch/push URLs preserved in actual Git fixture #555; remote identity and permissions not independently established. |
+| RT-U20 | Signed log parsing | `git_evidence::tests::opaque_paths_and_rename_source_are_preserved`; `signed_commit_bundle_preserves_signature_and_exact_ref` | PARTIAL | Actual SSH-signed commit and exact-ref preservation verified in #555; signed-log UI parsing and cross-platform signing not certified. |
 | RT-U21 | Outside-repo diagnostics | `discovery::tests::opt_in_marker_discovery_never_reads_git_file`; `discovery::tests::protected_and_budget_are_partial` | PARTIAL | Explicit marker discovery; exact CLI outside repo journey open. |
 | RT-U22 | Omitted archived field | `github::tests::malformed_data_and_scope_mismatch` | NOT RUN | GitHub only; GitLab not supported. |
 | RT-U23 | Auth succeeds but endpoint fails | `github::tests::status_mapping_preserves_first_page`; `github::tests::policy_get_only_preserves_app_binding_and_permission_failure` | PARTIAL | Mock effective endpoint failures. |
@@ -52,16 +52,16 @@ All 54 cases are reconciled against the source research, not invented new requir
 | RT-U25 | Native desktop demand | None | BLOCKED | No consented pilot; GUI not promised. |
 | RT-U26 | Contributor follow-up demand | `attention::tests::review_threads_and_waiting`; `ledger::tests::integrated_two_product_repeat_release_and_attention_fixture` | PARTIAL | Synthetic feature evidence, not independent demand. |
 | RT-U27 | Preserve selection and focus | `tui::tests::resize_preserves_historical_selection_filter_and_focus`; `tui::tests::refresh_rejects_old_wrong_scope_and_partial_observations` | PARTIAL | Buffer tests; native matrix pending. |
-| RT-U28 | Contrast/theme | `tui::tests::terminal_buffer_navigation_search_and_unknowns` | NOT RUN | No measured contrast audit. |
+| RT-U28 | Contrast/theme | `tui::tests::terminal_buffer_navigation_search_and_unknowns`; `tui::tests::contrast_palettes_preserve_content_selection_and_unknowns` | PARTIAL | Actual terminal-buffer contrast and selection checks passed in #555; physical rendering, persisted preferences and human usability remain unverified. |
 | RT-U29 | Rename leaves old package identity | `github::tests::package_target_preserves_overlapping_rename_and_pinned_base`; `github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search` | PARTIAL | Mock pinned identities; no real submission. |
 | RT-U30 | Major release approval | `obligations::tests::manual_report_and_repeat_release_never_authorize` | PASS | No publishing path. |
 | RT-U31 | Exact tag artifact provenance | `winget::tests::verified_preview_binding_rejects_release_and_asset_drift` | PARTIAL | Historical provenance exists, exact final signed release blocked. |
 | RT-U32 | SQLite migration compatibility | `ledger::tests::migration_preserves_committed_wal_and_old_schema_backup`; `ledger::tests::migration_interrupt_after_ddl_rolls_back_exact_legacy_schema`; `ledger::tests::future_and_foreign_schema_are_refused` | PASS | Actual SQLite migration fixtures. |
 | RT-U33 | Retention property checks | `retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale`; `retention::tests::digest_is_order_independent_and_changes_with_bound_observations` | PASS | 27 independent gates; no destructive authority. |
 
-Case-level totals: PASS 18; PARTIAL 25; NOT RUN 10; BLOCKED 1. The 58 compound criteria remain separately tracked. No live mutation, pilot or full release certification implied.
+Case-level totals: PASS 18; PARTIAL 29; NOT RUN 6; BLOCKED 1. The 58 compound criteria remain separately tracked. No live mutation, pilot or full release certification implied.
 
-### New fixture candidates
+### Historical fixture candidates (superseded by verified checkpoints below)
 
 RT-C07 / RT-U03 / RT-U15 / RT-U19: actual local Git bundle/ref experiment passed with distinct fetch/push URLs and omitted remote default ref/tag. Production Rust fixture `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` is authored and mandatory, not executed yet. It tests local capture, not remote identity resolution. The new unavailable protection path test is a proxy for an unavailable registered machine; no networked machine enumeration implemented. RT-U20 remains NOT RUN (local signing tool missing).
 
@@ -100,3 +100,8 @@ Session-local `h` cycles terminal default, explicit white-on-black, explicit bla
 - RT-U29: package target overlap/rename, WinGet pinned file history and Homebrew recipe overlap passed. No real submission.
 
 No compound acceptance promotion. New tests and current exact-head certification pending.
+
+
+## Canonical matrix reconciliation — CI #555
+
+Confirmed actual `test … ok` log entries in [candidate #555](https://github.com/smresponsibilities/repotidy/actions/runs/49370327843/job/151941079448) for the single-branch/distinct-remotes fixture, SSH-signed commit preservation (ordinary and targeted invocation), and contrast palette buffer test. RT-U15, RT-U19, RT-U20 and RT-U28 canonical rows now agree with the previously recorded PARTIAL overlays. The machine-readable matrix has 18 PASS, 29 PARTIAL, 6 NOT RUN and 1 BLOCKED; the separate 58-criterion acceptance remains 35 PASS / 17 PARTIAL / 6 BLOCKED. No new runtime or broader coverage claim.
