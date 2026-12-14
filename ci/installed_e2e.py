@@ -585,6 +585,31 @@ def installed_cli(binary, name, out):
         markers = json.loads(run("discover", ["discover",clone.resolve(),"3","50","--json"],2))
         assert markers["identity_verified"] is False and markers["retention_authorized"] is False
         assert len(markers["candidates"]) == 1
+        # RT-U21: an explicit non-repository root must not be mistaken for
+        # an invalid root or authenticated repository, or inherit cwd state.
+        ordinary = root / "ordinary-directory"
+        ordinary.mkdir()
+        note = ordinary / "README.txt"
+        note.write_bytes(b"not a repository")
+        before = note.read_bytes()
+        outside = json.loads(run("discover_outside_repo",
+                                 ["discover",ordinary.resolve(),"3","50","--json"],2))
+        assert outside["candidates"] == [] and outside["warnings"] == []
+        assert outside["marker_traversal_complete"] is True
+        assert outside["identity_verified"] is False
+        assert outside["retention_authorized"] is False
+        assert outside["remote_mutation"] is False
+        missing_root = root / "missing-discovery-root"
+        missing = json.loads(run("discover_missing_root",
+                                 ["discover",missing_root,"3","50","--json"],2))
+        assert missing["candidates"] == [] and "RootInvalid" in missing["warnings"]
+        assert missing["marker_traversal_complete"] is False
+        assert missing["identity_verified"] is False
+        assert missing["retention_authorized"] is False
+        assert missing["remote_mutation"] is False
+        run("discover_relative_root",["discover","ordinary-directory","3","50","--json"],4)
+        assert not missing_root.exists()
+        assert list(ordinary.iterdir()) == [note] and note.read_bytes() == before
         releases = json.loads(run("repeat_release", ["release","demo","--json"],2))
         assert len(releases["rows"]) == 4 and releases["installation_verified"] is False
         assert [row["decision"]["state"] for row in releases["rows"]] == ["verified","awaiting_maintainer"]*2
