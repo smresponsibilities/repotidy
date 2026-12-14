@@ -950,12 +950,122 @@ impl WingetReleaseEvidence {
     }
 }
 
+/// Homebrew tap definition identity, distinct from the built bottle or cask.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrewReleaseRequest {
+    pub product: RepoId,
+    pub path: String,
+    pub tap: RepoId,
+    pub tap_path: String,
+    pub branch: String,
+    pub file: String,
+    pub version: String,
+    pub expected: Artifact,
+}
+
+impl BrewReleaseRequest {
+    pub fn valid(&self) -> bool {
+        self.product.host() == "github.com"
+            && self.tap.host() == "github.com"
+            && crate::inventory::valid_path(&self.path)
+            && crate::inventory::valid_path(&self.tap_path)
+            && crate::forge_capture::valid_package_target(&self.branch, &self.file)
+            && self.file.ends_with(".rb")
+            && valid_evidence_text(&self.version)
+            && self.expected.valid()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct BrewReleaseEvidence {
+    scope: crate::inventory::Scope,
+    request: BrewReleaseRequest,
+    observed_at: u64,
+    base_commit: String,
+    git_blob_sha: String,
+    recipe_sha256: String,
+    overlapping: Vec<u64>,
+}
+
+impl BrewReleaseEvidence {
+    fn valid(&self) -> bool {
+        let sha = |value: &str, len| {
+            value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        valid_scope(&self.scope)
+            && self.request.valid()
+            && self.observed_at > 0
+            && sha(&self.base_commit, 40)
+            && sha(&self.git_blob_sha, 40)
+            && sha(&self.recipe_sha256, 64)
+            && self.overlapping.len() <= 100
+            && self.overlapping.iter().all(|number| *number > 0)
+            && self.overlapping.windows(2).all(|pair| pair[0] < pair[1])
+    }
+
+    fn report(&self, now: u64, live: bool) -> serde_json::Value {
+        let request = &self.request;
+        let package = format!("{}/{}", request.tap_path, request.file);
+        let mapping = Mapping {
+            product: request.product.clone(),
+            channel: Channel::Homebrew,
+            package: package.clone(),
+            arch: request.expected.arch,
+            stable_only: false,
+            automatic: false,
+        };
+        let release = Release {
+            product: request.product.clone(),
+            version: request.version.clone(),
+            prerelease: false,
+            artifact: request.expected.clone(),
+        };
+        let observation = Observation {
+            channel: Channel::Homebrew,
+            package,
+            observed_at: self.observed_at,
+            publication: Publication::Unknown,
+            submission: Submission::Unknown,
+            install: None,
+            auto_wait_until: None,
+            manual_exception: false,
+        };
+        let assessment = if !fresh(self.observed_at, now, 86400) {
+            "stale"
+        } else if self.overlapping.is_empty() {
+            "pinned_recipe_observed"
+        } else {
+            "overlap_review_required"
+        };
+        serde_json::json!({
+            "schema_version":1,
+            "scope":if live {"github_authenticated_brew_recipe"} else {"historical_brew_unverified_storage"},
+            "account_scope":self.scope,"product":request.product,"channel":Channel::Homebrew,
+            "package":mapping.package,"repository_path":request.path,
+            "tap":request.tap,"tap_path":request.tap_path,"branch":request.branch,"file":request.file,
+            "version":request.version,"architecture":request.expected.arch,
+            "as_of":now,"input_as_of":self.observed_at,
+            "decision":evaluate(&mapping,&release,&observation,now,86400),
+            "recipe_assessment":assessment,"base_commit":self.base_commit,
+            "git_blob_sha":self.git_blob_sha,"recipe_sha256":self.recipe_sha256,
+            "expected_sha256":request.expected.sha256,"overlapping_open_pulls":self.overlapping,
+            "duplicate_absence_proven":false,"definition_executed":false,
+            "recipe_version_verified":false,"publication_verified":false,"product_mapping_verified":false,
+            "artifact_bytes_verified":false,"live_authority":false,"installation_verified":false,
+            "submission_authorized":false,"remote_mutation":false,"completeness":"partial"
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum StoredGithubEvidence {
     Release(GithubReleaseEvidence),
     Scoop(ScoopReleaseEvidence),
     Winget(WingetReleaseEvidence),
+    Brew(BrewReleaseEvidence),
 }
 
 impl StoredGithubEvidence {
@@ -970,6 +1080,7 @@ impl StoredGithubEvidence {
             Self::Release(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
             Self::Scoop(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
             Self::Winget(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
+            Self::Brew(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
         };
         if !valid
             || actual_scope != scope
@@ -982,6 +1093,7 @@ impl StoredGithubEvidence {
             Self::Release(e) => e.report(now, false),
             Self::Scoop(e) => e.report(now, false),
             Self::Winget(e) => e.report(now, false),
+            Self::Brew(e) => e.report(now, false),
         })
     }
 }
@@ -1264,6 +1376,65 @@ impl ReleaseStore {
                 .ok_or(Failure::Malformed)?
                 .into(),
             files,
+        };
+        if !evidence.valid() {
+            return Err(Failure::Malformed);
+        }
+        let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
+        store
+            .record_provider(
+                &evidence.scope,
+                &evidence.request,
+                evidence.observed_at,
+                &evidence,
+            )
+            .map_err(|_| Failure::EvidenceChanged)?;
+        Ok(evidence.report(evidence.observed_at, true))
+    }
+
+    /// Authenticate the product and exact tap recipe; never execute Ruby.
+    pub fn acquire_brew(
+        path: &std::path::Path,
+        provider: &crate::github::Github,
+        request: &BrewReleaseRequest,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        if !path.is_absolute() || !request.valid() || !valid_scope(&provider.scope()) {
+            return Err(Failure::InvalidPath);
+        }
+        let identity = provider.git_identity(&request.product, &request.path)?;
+        let report = provider.package_target_report(
+            &request.tap,
+            &request.tap_path,
+            &request.branch,
+            &request.file,
+        )?;
+        if identity != provider.git_identity(&request.product, &request.path)? {
+            return Err(Failure::EvidenceChanged);
+        }
+        let text = |field: &str| {
+            report[field]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(Failure::Malformed)
+        };
+        let mut overlapping = report["overlapping_open_pull_numbers"]
+            .as_array()
+            .ok_or(Failure::Malformed)?
+            .iter()
+            .map(|value| value.as_u64().ok_or(Failure::Malformed))
+            .collect::<Result<Vec<_>, _>>()?;
+        overlapping.sort_unstable();
+        let evidence = BrewReleaseEvidence {
+            scope: provider.scope(),
+            request: request.clone(),
+            observed_at: report["observed_at_unix"]
+                .as_u64()
+                .ok_or(Failure::Malformed)?,
+            base_commit: text("base_commit")?,
+            git_blob_sha: text("git_blob_sha")?,
+            recipe_sha256: text("file_sha256")?,
+            overlapping,
         };
         if !evidence.valid() {
             return Err(Failure::Malformed);
@@ -2299,6 +2470,63 @@ mod tests {
             store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
             "drift"
         );
+    }
+
+    #[test]
+    fn brew_history_distinguishes_recipe_overlap_from_submission_or_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("brew.db");
+        let mut store = ReleaseStore::open(&path).unwrap();
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let mut evidence = BrewReleaseEvidence {
+            scope: scope.clone(),
+            request: BrewReleaseRequest {
+                product: RepoId::new("github.com", 42).unwrap(),
+                path: "fixture/repo".into(),
+                tap: RepoId::new("github.com", 43).unwrap(),
+                tap_path: "fixture/tap".into(),
+                branch: "main".into(),
+                file: "Formula/fixture.rb".into(),
+                version: "1.0.0".into(),
+                expected: Artifact {
+                    arch: Arch::Arm64,
+                    sha256: "a".repeat(64),
+                },
+            },
+            observed_at: 100,
+            base_commit: "b".repeat(40),
+            git_blob_sha: "c".repeat(40),
+            recipe_sha256: "d".repeat(64),
+            overlapping: vec![7],
+        };
+        assert!(evidence.valid());
+        store
+            .record_provider(&scope, &evidence.request, 100, &evidence)
+            .unwrap();
+        let history = store.queue(&scope, 100).unwrap();
+        let row = &history["rows"][0];
+        assert_eq!(row["scope"], "historical_brew_unverified_storage");
+        assert_eq!(row["recipe_assessment"], "overlap_review_required");
+        assert_eq!(row["decision"]["reason"], "publication_unknown");
+        assert_eq!(row["duplicate_absence_proven"], false);
+        assert_eq!(row["definition_executed"], false);
+        assert_eq!(row["installation_verified"], false);
+        evidence.overlapping.clear();
+        evidence.observed_at = 101;
+        store
+            .record_provider(&scope, &evidence.request, 101, &evidence)
+            .unwrap();
+        let history = store.queue(&scope, 101).unwrap();
+        assert_eq!(
+            history["rows"][0]["recipe_assessment"],
+            "pinned_recipe_observed"
+        );
+        assert_eq!(history["rows"][0]["duplicate_absence_proven"], false);
+        evidence.overlapping = vec![7, 7];
+        assert!(!evidence.valid());
     }
 
     #[test]

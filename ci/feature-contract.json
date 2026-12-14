@@ -163,6 +163,7 @@
       "obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness",
       "obligations::tests::github_release_schema_migrates_v1_and_preserves_unverified_evidence",
       "obligations::tests::winget_history_preserves_pinned_blobs_without_publication_authority",
+      "obligations::tests::brew_history_distinguishes_recipe_overlap_from_submission_or_installation",
       "obligations::tests::historical_release_queue_refuses_payload_binding_tampering",
       "obligations::tests::historical_release_evidence_cannot_mature_after_its_recorded_time",
       "obligations::tests::false_current_manifest_never_accepts_wrong_artifact_or_channel"
