@@ -455,3 +455,8 @@ All six external gates remain unchanged. No merge, signing, publication or real 
 ### Crates.io release history — implementation continuation (10.3)
 
 `894b19e` introduces a public sparse-index acquisition path into the existing scoped release queue, with two matching reads, exact version/checksum binding, immutable same-time retries, yank and stale-state preservation, and explicit unknown architecture and ownership. A caller-selected repository mapping is not authenticated. No archive download, installation, publication authority or external mutation. Mandatory core and CLI regressions authored; native installed guard extended. Exact Rust runtime pending; 10.3 remains PARTIAL and totals remain 34/18/6.
+
+
+### Same-artifact release comparator (10.5)
+
+Expanded the pinned GoReleaser/manual two-version fixture to feed the four independently measured generated archive SHA-256 values into the actual RepoTidy CLI in the existing isolated network namespace. Local scope, manual synthetic publication/submission assumptions, immutable retries, conflicting checksum refusal, corrected retry and two-version history are separately checked and timed. Packaging times and obligation-task times remain distinct; no full product equivalence or human task savings claimed. Exact CI execution pending; 10.5 remains PARTIAL.

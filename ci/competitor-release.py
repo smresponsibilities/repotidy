@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 import subprocess
 import tarfile
@@ -16,6 +17,84 @@ ASSET = "goreleaser_Linux_x86_64.tar.gz"
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def observe_repotidy(root, offline_command, method, version, package, report):
+    """Separate obligation workflow, using the actual generated archive digest."""
+    binary = Path(__file__).resolve().parent.parent / "target/debug/repotidy"
+    assert binary.is_file()
+    db = root / (method + "-release-history.db")
+    product = {"host": "github.com", "provider_id": 42}
+    digest = sha(package)
+    now = int(time.time())
+    payload = {
+        "schema_version": 1, "observed_now": now, "max_age": 3600,
+        "mapping": {"product": product, "channel": "manual", "package": "fixture",
+                    "arch": "x64", "stable_only": True, "automatic": False},
+        "release": {"product": product, "version": version, "prerelease": False,
+                    "artifact": {"arch": "x64", "sha256": digest}},
+        "observation": {"channel": "manual", "package": "fixture", "observed_at": now,
+                        "publication": "absent", "submission": "none_confirmed",
+                        "install": None, "auto_wait_until": None, "manual_exception": False},
+    }
+    # Publication/submission values are synthetic assumptions, not provider facts.
+    common = ["--db", str(db), "--actor", "9", "--selection", "1"]
+    record = ["release", "record", *common, "--stdin", "--json"]
+    queue = ["release", "queue", *common, "--json"]
+    timings = {}
+
+    def call(label, args, value=None, expected=2):
+        start = time.monotonic()
+        result = subprocess.run(
+            offline_command([str(binary), *args], {"GITHUB_ACTIONS": "true"}),
+            cwd=root, input=json.dumps(value) if value is not None else "",
+            capture_output=True, text=True, timeout=30)
+        timings[label] = time.monotonic() - start
+        assert result.returncode == expected, (label, result.returncode, result.stderr)
+        if expected == 2:
+            data = json.loads(result.stdout)
+            for flag in ("submission_authorized", "live_authority",
+                         "installation_verified", "remote_mutation"):
+                assert data[flag] is False
+            return data
+
+    decision = call("record", record, payload)["decision"]
+    assert (decision["state"], decision["reason"], decision["next_action"]) == (
+        "drift", "manual_update_needed", "prepare_manual_update")
+    before = call("queue", queue)
+    call("idempotent_retry", record, payload)
+    conflicting = json.loads(json.dumps(payload))
+    conflicting["release"]["artifact"]["sha256"] = (
+        ("b" if digest[0] != "b" else "c") + digest[1:])
+    call("conflicting_retry", record, conflicting, expected=5)
+    call("corrected_retry", record, payload)
+    after = call("reconciled_queue", queue)
+    def stable_rows(data):
+        return [{k: v for k, v in row.items() if k != "as_of"} for row in data["rows"]]
+    assert stable_rows(before) == stable_rows(after)
+    expected = {"1.0.0"} if version == "1.0.0" else {"1.0.0", "1.0.1"}
+    assert len(after["rows"]) == len(expected)
+    assert {row["version"] for row in after["rows"]} == expected
+    conn = sqlite3.connect(db)
+    try:
+        rows = conn.execute("SELECT version,payload FROM release_observation").fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == len(expected)
+    stored = {v: json.loads(data)["release"]["artifact"]["sha256"] for v, data in rows}
+    assert stored[version] == digest
+    for prior in report["repotidy_obligation_tasks"]:
+        if prior["method"] == method:
+            assert stored[prior["version"]] == prior["archive_sha256"]
+    assert sha(package) == digest
+    report["repotidy_obligation_tasks"].append({
+        "method": method, "version": version, "archive_sha256": digest,
+        "stored_archive_sha256": stored[version], "history_versions": sorted(stored),
+        "decision": decision, "idempotent_retry": True, "conflict_refused": True,
+        "corrected_retry": True, "archive_unchanged": True, "network_isolated": True,
+        "process_invocations": len(timings), "seconds_by_operation": timings,
+        "human_task_seconds": None, "product_equivalence": False,
+    })
+
 
 def compare(report):
     assert os.environ.get("GITHUB_ACTIONS") == "true"
@@ -96,6 +175,7 @@ checksum:
   name_template: checksums.txt
 """
         report["failure_recovery"] = []
+        report["repotidy_obligation_tasks"] = []
         for method in ("manual", "goreleaser"):
             project = root / method
             project.mkdir()
@@ -192,6 +272,7 @@ checksum:
                     probe.write_bytes(archive.extractfile(binaries[0]).read())
                     probe.chmod(0o700)
                 assert run(str(probe)).strip() == version
+                observe_repotidy(root, offline_command, method, version, package, report)
                 rows.append({"method": method, "version": version, "seconds": elapsed,
                              "packaging_operations": operations, "archive_bytes": package.stat().st_size,
                              "checksum_verified": True, "binary_version_verified": True,
@@ -215,6 +296,7 @@ checksum:
                         "prior_checksum_after_retry_verified": True,
                     })
         assert len(rows) == 4
+        assert len(report["repotidy_obligation_tasks"]) == 4
         assert len(report["failure_recovery"]) == 2
         assert all(row["retry_verified"] and row["configuration_reused"]
                    for row in report["failure_recovery"])
@@ -224,7 +306,7 @@ def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     evidence = Path("evidence")
     evidence.mkdir(exist_ok=True)
-    report = {"scope": "synthetic Go packaging and compiler-failure recovery in isolated execution; public pinned tool acquisition precedes isolation; no registry, signing, RepoTidy timing or human time comparison",
+    report = {"scope": "synthetic Go packaging and compiler-failure recovery in isolated execution; public pinned tool acquisition precedes isolation; separate RepoTidy local obligation timing using actual archive hashes; no registry, signing, equivalent product or human time comparison",
               "rows": []}
     try:
         compare(report)
