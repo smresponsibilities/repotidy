@@ -510,7 +510,8 @@ impl Github {
                     let mut observed_review = None;
                     let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
                         observed_check = Some((evidence.check.value, evidence.check.observed_at));
-                        observed_review = Some((evidence.review.value, evidence.review.observed_at));
+                        observed_review =
+                            Some((evidence.review.value, evidence.review.observed_at));
                         self.required_head_evidence(pr)
                             .map(|policy| (evidence, policy))
                     });
