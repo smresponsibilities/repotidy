@@ -507,8 +507,10 @@ impl Github {
                 PrState::Open if pr.draft => action = "draft",
                 PrState::Open => {
                     let mut observed_check = None;
+                    let mut observed_review = None;
                     let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
                         observed_check = Some((evidence.check.value, evidence.check.observed_at));
+                        observed_review = Some((evidence.review.value, evidence.review.observed_at));
                         self.required_head_evidence(pr)
                             .map(|policy| (evidence, policy))
                     });
@@ -561,10 +563,17 @@ impl Github {
                             }
                         }
                         Err(failure) => {
-                            // Missing branch-policy permission does not negate a
-                            // revalidated positive observation; never infer that
-                            // the failed check is required or assign an actor.
-                            if let Some((check, at)) =
+                            // Missing branch-policy permission does not negate
+                            // revalidated positive evidence. Required status
+                            // and review addressee still remain unknown.
+                            if let Some((Review::ChangesRequested, at)) =
+                                observed_review.filter(|_| failure == Failure::Forbidden)
+                            {
+                                action = "review_requested";
+                                actor = "contributor";
+                                action_source = "review";
+                                action_observed_at = at;
+                            } else if let Some((check, at)) =
                                 observed_check.filter(|_| failure == Failure::Forbidden)
                             {
                                 match check {
