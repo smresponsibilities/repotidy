@@ -633,6 +633,115 @@ CREATE TABLE release_observation (
 PRAGMA application_id=1381256277;
 PRAGMA user_version=1;";
 
+const GITHUB_RELEASE_MIGRATION: &str = "
+CREATE TABLE github_release_observation (
+    scope TEXT NOT NULL, binding TEXT NOT NULL,
+    as_of INTEGER NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(scope,binding,as_of)
+);
+PRAGMA user_version=2;";
+
+/// Explicit expected artifact identity, not inferred architecture or release ordering.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubReleaseRequest {
+    pub product: RepoId,
+    pub path: String,
+    pub release_id: u64,
+    pub asset_id: u64,
+    pub asset_name: String,
+    pub tag: String,
+    pub expected: Artifact,
+}
+
+impl GithubReleaseRequest {
+    pub fn valid(&self) -> bool {
+        self.product.host() == "github.com"
+            && crate::inventory::valid_path(&self.path)
+            && self.release_id != 0
+            && self.asset_id != 0
+            && crate::forge_capture::valid_release_asset_name(&self.asset_name)
+            && valid_evidence_text(&self.tag)
+            && self.expected.valid()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GithubReleaseEvidence {
+    scope: crate::inventory::Scope,
+    request: GithubReleaseRequest,
+    observed_at: u64,
+    prerelease: bool,
+    published_asset: bool,
+    digest: Option<String>,
+}
+
+impl GithubReleaseEvidence {
+    fn valid(&self) -> bool {
+        valid_scope(&self.scope)
+            && self.request.valid()
+            && self.observed_at > 0
+            && (self.published_asset || self.digest.is_none())
+            && self.digest.as_ref().is_none_or(|digest| {
+                digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+    }
+
+    fn report(&self, now: u64, live: bool) -> serde_json::Value {
+        let request = &self.request;
+        let mapping = Mapping {
+            product: request.product.clone(),
+            channel: Channel::GitHubReleases,
+            package: request.asset_name.clone(),
+            arch: request.expected.arch,
+            stable_only: true,
+            automatic: false,
+        };
+        let release = Release {
+            product: request.product.clone(),
+            version: request.tag.clone(),
+            prerelease: self.prerelease,
+            artifact: request.expected.clone(),
+        };
+        let publication = if self.published_asset {
+            Publication::Published {
+                version: request.tag.clone(),
+                artifact: self.digest.as_ref().map(|digest| Artifact {
+                    arch: request.expected.arch,
+                    sha256: digest.clone(),
+                }),
+            }
+        } else {
+            Publication::Unknown
+        };
+        let observation = Observation {
+            channel: mapping.channel,
+            package: mapping.package.clone(),
+            observed_at: self.observed_at,
+            publication,
+            submission: Submission::Unknown,
+            install: None,
+            auto_wait_until: None,
+            manual_exception: false,
+        };
+        let decision = evaluate(&mapping, &release, &observation, now, 86400);
+        serde_json::json!({
+            "schema_version":1,
+            "scope":if live {"github_authenticated_release_metadata"} else {"historical_github_unverified_storage"},
+            "account_scope":self.scope,
+            "product":request.product,"channel":mapping.channel,"package":mapping.package,
+            "version":request.tag,"architecture":request.expected.arch,
+            "repository_path":request.path,"release_id":request.release_id,"asset_id":request.asset_id,
+            "as_of":now,"input_as_of":self.observed_at,"decision":decision,
+            "expected_sha256":request.expected.sha256,"declared_sha256":self.digest,
+            "architecture_provider_verified":false,"artifact_bytes_verified":false,
+            "live_authority":false,"installation_verified":false,"submission_authorized":false,
+            "remote_mutation":false,"completeness":"partial"
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReleaseStoreError {
     Invalid,
@@ -650,18 +759,21 @@ pub struct ReleaseStore {
     conn: rusqlite::Connection,
 }
 
-fn validate_release_schema(conn: &rusqlite::Connection) -> Result<(), ReleaseStoreError> {
+fn validate_release_schema(conn: &rusqlite::Connection) -> Result<i64, ReleaseStoreError> {
     let canonical = rusqlite::Connection::open_in_memory()?;
     canonical.execute_batch(RELEASE_SCHEMA)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let app: i64 = conn.query_row("PRAGMA application_id", [], |row| row.get(0))?;
-    if version != 1
+    if version == 2 {
+        canonical.execute_batch(GITHUB_RELEASE_MIGRATION)?;
+    }
+    if !matches!(version, 1 | 2)
         || app != 1381256277
         || crate::db_guard::schema_objects(conn)? != crate::db_guard::schema_objects(&canonical)?
     {
         return Err(ReleaseStoreError::Invalid);
     }
-    Ok(())
+    Ok(version)
 }
 
 fn wire_key<T: Serialize>(value: &T) -> Result<String, ReleaseStoreError> {
@@ -693,7 +805,10 @@ impl ReleaseStore {
         if version == 0 && app == 0 && crate::db_guard::schema_objects(&tx)?.is_empty() {
             tx.execute_batch(RELEASE_SCHEMA)?;
         }
-        validate_release_schema(&tx)?;
+        if validate_release_schema(&tx)? == 1 {
+            tx.execute_batch(GITHUB_RELEASE_MIGRATION)?;
+            validate_release_schema(&tx)?;
+        }
         tx.commit()?;
         Ok(Self { conn })
     }
@@ -704,6 +819,146 @@ impl ReleaseStore {
         conn.busy_timeout(std::time::Duration::from_secs(3))?;
         validate_release_schema(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// Acquire from the authenticated read-only transport before opening storage.
+    /// Imported manual evidence cannot enter this path.
+    pub fn acquire_github(
+        path: &std::path::Path,
+        provider: &crate::github::Github,
+        request: &GithubReleaseRequest,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        if !path.is_absolute() || !request.valid() || !valid_scope(&provider.scope()) {
+            return Err(Failure::InvalidPath);
+        }
+        let report = provider.release_report(&request.product, &request.path, request.release_id)?;
+        if report["release"]["tag_name"].as_str() != Some(request.tag.as_str()) {
+            return Err(Failure::EvidenceChanged);
+        }
+        let assets = report["assets"].as_array().ok_or(Failure::Malformed)?;
+        let asset = assets
+            .iter()
+            .find(|asset| asset["id"].as_u64() == Some(request.asset_id));
+        if asset.is_some_and(|asset| asset["name"].as_str() != Some(request.asset_name.as_str()))
+            || assets.iter().any(|asset| {
+                asset["id"].as_u64() != Some(request.asset_id)
+                    && asset["name"].as_str() == Some(request.asset_name.as_str())
+            })
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let draft = report["release"]["draft"].as_bool().ok_or(Failure::Malformed)?;
+        let prerelease = report["release"]["prerelease"]
+            .as_bool()
+            .ok_or(Failure::Malformed)?;
+        let published_asset = !draft
+            && report["release"]["published_at"]
+                .as_str()
+                .is_some_and(|at| !at.is_empty())
+            && asset.is_some_and(|asset| {
+                asset["state"] == "uploaded" && asset["size"].as_u64().is_some_and(|size| size > 0)
+            });
+        let digest = if published_asset {
+            asset.and_then(|asset| asset["digest"].as_str())
+                .and_then(|digest| digest.strip_prefix("sha256:"))
+                .filter(|digest| {
+                    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .map(str::to_ascii_lowercase)
+        } else {
+            None
+        };
+        let evidence = GithubReleaseEvidence {
+            scope: provider.scope(),
+            request: request.clone(),
+            observed_at: report["observed_at_unix"].as_u64().ok_or(Failure::Malformed)?,
+            prerelease,
+            published_asset,
+            digest,
+        };
+        if !evidence.valid() {
+            return Err(Failure::Malformed);
+        }
+        let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
+        store.record_github(&evidence).map_err(|_| Failure::EvidenceChanged)?;
+        Ok(evidence.report(evidence.observed_at, true))
+    }
+
+    fn record_github(&mut self, evidence: &GithubReleaseEvidence) -> Result<(), ReleaseStoreError> {
+        use rusqlite::{params, OptionalExtension};
+        if !evidence.valid() {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let scope = wire_key(&evidence.scope)?;
+        let binding = wire_key(&evidence.request)?;
+        let payload = wire_key(evidence)?;
+        let at = i64::try_from(evidence.observed_at).map_err(|_| ReleaseStoreError::Invalid)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if validate_release_schema(&tx)? != 2 {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        let prior: Option<bool> = tx
+            .query_row(
+                "SELECT typeof(payload)='text' AND CAST(payload AS BLOB)=CAST(?4 AS BLOB)
+                 FROM github_release_observation WHERE scope=?1 AND binding=?2 AND as_of=?3",
+                params![scope, binding, at, payload],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match prior {
+            Some(true) => {}
+            Some(false) => return Err(ReleaseStoreError::Conflict),
+            None => {
+                tx.execute(
+                    "INSERT INTO github_release_observation VALUES (?1,?2,?3,?4)",
+                    params![scope, binding, at, payload],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn github_queue(
+        &self,
+        scope: &crate::inventory::Scope,
+        now: u64,
+    ) -> Result<Vec<serde_json::Value>, ReleaseStoreError> {
+        if validate_release_schema(&self.conn)? == 1 {
+            return Ok(Vec::new());
+        }
+        let now_sql = i64::try_from(now).map_err(|_| ReleaseStoreError::Invalid)?;
+        let mut stmt = self.conn.prepare(
+            "SELECT CASE WHEN typeof(binding)='text' AND length(CAST(binding AS BLOB))<=4096
+                         THEN binding ELSE NULL END,as_of,
+                    CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB))<=8192
+                         THEN payload ELSE NULL END
+             FROM (SELECT *,row_number() OVER (PARTITION BY binding ORDER BY as_of DESC) AS ordinal
+                   FROM github_release_observation WHERE scope=?1 AND as_of<=?2)
+             WHERE ordinal=1 ORDER BY as_of DESC,binding LIMIT 101",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![wire_key(scope)?, now_sql])?;
+        let mut reports = Vec::new();
+        while let Some(row) = rows.next()? {
+            let binding: Option<String> = row.get(0)?;
+            let at: i64 = row.get(1)?;
+            let payload: Option<String> = row.get(2)?;
+            let payload = payload.ok_or(ReleaseStoreError::Invalid)?;
+            let evidence: GithubReleaseEvidence =
+                serde_json::from_str(&payload).map_err(|_| ReleaseStoreError::Invalid)?;
+            if !evidence.valid()
+                || &evidence.scope != scope
+                || binding.as_deref() != Some(wire_key(&evidence.request)?.as_str())
+                || i64::try_from(evidence.observed_at).ok() != Some(at)
+            {
+                return Err(ReleaseStoreError::Invalid);
+            }
+            reports.push(evidence.report(now, false));
+        }
+        Ok(reports)
     }
 
     /// Exact observation identity, immutable history, idempotent retry.
@@ -824,6 +1079,10 @@ impl ReleaseStore {
             }
             reports.push(report_at(&input, now));
         }
+        let provider_rows = self.github_queue(scope, now)?;
+        let mixed = !provider_rows.is_empty();
+        reports.extend(provider_rows);
+        reports.sort_by_key(|row| std::cmp::Reverse(row["input_as_of"].as_u64().unwrap_or(0)));
         let truncated = reports.len() > 100;
         reports.truncate(100);
         Ok(serde_json::json!({
@@ -831,7 +1090,7 @@ impl ReleaseStore {
             "scope":scope,
             "as_of":now,
             "completeness":"partial",
-            "provenance":"historical_manual_unverified_input",
+            "provenance":if mixed {"historical_mixed_unverified_storage"} else {"historical_manual_unverified_input"},
             "rows":reports,
             "truncated":truncated,
             "latest_version_known":false,

@@ -119,8 +119,10 @@ def main():
             (["reconcile-repository", "fork", "42", "target/source", "--journal", journal, "bad", "1"] + token, 4),
             (["reconcile-repository", "transfer", "42", "target/source", "--journal", "relative.db", "1" * 64, "1"] + token, 4),
         ]
+        observe = ["release", "observe-github", "fixture/repo", "42", "7", "9", "fixture.zip", "v1", "x64", "a" * 64, "--db", journal]
+        extended += [(observe + token, 3), (observe[:-1] + ["relative.db"] + token, 4)]
         cases.extend(extended)
-        if baseline_count != 32 or len(extended) != 35 or len({tuple(c) for c, _ in cases}) != 67:
+        if baseline_count != 32 or len(extended) != 37 or len({tuple(c) for c, _ in cases}) != 69:
             raise RuntimeError("Unexpected synthetic audit case inventory")
         rows = []
         for command, expected in cases:

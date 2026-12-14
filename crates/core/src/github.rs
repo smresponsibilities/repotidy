@@ -3476,6 +3476,59 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_release_observation_reconciles_and_persists_without_authority() {
+        use crate::obligations::{Arch, Artifact, GithubReleaseRequest, ReleaseStore};
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("release.db");
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let release = deep_json(serde_json::json!({
+            "id":7,"tag_name":"v1","draft":false,"prerelease":false,
+            "published_at":"2026-12-01T00:00:00Z"
+        }));
+        let assets = deep_json(serde_json::json!([{
+            "id":9,"name":"fixture.zip","size":12,"state":"uploaded",
+            "digest":format!("sha256:{}", "a".repeat(64))
+        }]));
+        let m = mock(vec![
+            actor(), identity.clone(), release.clone(), assets.clone(),
+            release, assets, identity,
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let request = GithubReleaseRequest {
+            product: RepoId::new("github.com", 42).unwrap(),
+            path: "fixture/repo".into(),
+            release_id: 7,
+            asset_id: 9,
+            asset_name: "fixture.zip".into(),
+            tag: "v1".into(),
+            expected: Artifact { arch: Arch::X64, sha256: "a".repeat(64) },
+        };
+        let live = ReleaseStore::acquire_github(&db, &provider, &request).unwrap();
+        assert_eq!(live["decision"]["state"], "published_unverified");
+        assert_eq!(live["installation_verified"], false);
+        assert_eq!(live["scope"], "github_authenticated_release_metadata");
+        assert_eq!(m.handle.join().unwrap().len(), 7);
+        let at = live["input_as_of"].as_u64().unwrap();
+        let store = ReleaseStore::open_read_only(&db).unwrap();
+        let scope = provider.scope();
+        let history = store.queue(&scope, at).unwrap();
+        assert_eq!(history["rows"][0]["decision"], live["decision"]);
+        assert_eq!(history["rows"][0]["scope"], "historical_github_unverified_storage");
+        assert_eq!(history["rows"][0]["live_authority"], false);
+        assert_eq!(store.queue(&scope, at + 86401).unwrap()["rows"][0]["decision"]["state"], "unknown");
+        let mut other = scope.clone();
+        other.selection += 1;
+        assert!(store.queue(&other, at).unwrap()["rows"].as_array().unwrap().is_empty());
+        drop(store);
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute("UPDATE github_release_observation SET binding='{}'", []).unwrap();
+        drop(conn);
+        assert!(ReleaseStore::open_read_only(&db).unwrap().queue(&scope, at).is_err());
+    }
+
+    #[test]
     fn release_report_rechecks_asset_inventory() {
         let identity = (
             200,
