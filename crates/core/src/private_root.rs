@@ -146,7 +146,9 @@ fn run_script(path: &Path, script: &str) -> bool {
     else {
         return false;
     };
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // Cold Windows PowerShell startup can exceed 15 seconds on loaded CI
+    // runners. Keep the fail-closed deadline bounded without changing ACL rules.
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
