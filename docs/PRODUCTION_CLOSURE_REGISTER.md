@@ -36,7 +36,7 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 - Owner/external dependency: No owner needed for synthetic error/secret coverage.
 - Batch result: No new implementation or certification for this criterion in this batch.
 
-## 3.3 — PARTIAL
+## 3.3 — PASS (bounded tested scope; original entry below is historical)
 
 - Requirement: Explain classification and coverage per scope; stable JSON golden, account switching isolation, cold/warm request counts.
 - Implementation: `crates/core/tests/inventory.rs`; `crates/core/src/github.rs`
@@ -166,7 +166,7 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 - Owner/external dependency: No owner needed for public read-only comparisons; consent for human task.
 - Batch result: No new implementation or certification for this criterion in this batch.
 
-## 10.2 — PARTIAL
+## 10.2 — PASS (metadata behavior; original entry below is historical)
 
 - Requirement: Scoop autoupdate lag and false-current manifest, Homebrew tap vs core/cask and revision, crates yank, partial channel query and mismatched installer hash.
 - Implementation: `crates/core/src/registry.rs`; `crates/core/src/github.rs`; `crates/core/src/winget.rs`
@@ -350,3 +350,7 @@ New fixed adapter probe `c42cf9c`, independent bounded GET comparison `cbb9aaa`,
 - 12.3: `4756397` disallows reuse of the capture evidence ID as a restore observation, refuses restore observation predating capture, and tests positive separate-observation case. These are necessary synthetic preflight conditions, not independently authenticated recovery proof or authorization.
 - 13.3: `0a24f13`, `0766e45`, `fc446aa` enforce exact original 54 RT IDs, direct execution for original PASS rows, no promotion of related-only evidence, and reject diagnostic-only/failed test labels. Independent reconciliation of predecessor logs found 33/33 named PASS-case references present; not an execution of the new checker. `2b89953` makes three added safety regression names mandatory; 248 mappings, 247 distinct names. Seven new distinct names absent in the predecessor run as expected.
 - Prior [49303354156](https://github.com/smresponsibilities/repotidy/actions/runs/49303354156) stopped on E0277 recovery key reader array type; `6b0f6cc` passes a slice. [49301249788](https://github.com/smresponsibilities/repotidy/actions/runs/49301249788) 20 successful jobs, one macOS desktop credential job cancelled, aggregate refused certification. [49314566052](https://github.com/smresponsibilities/repotidy/actions/runs/49314566052) is the new candidate/aggregate run, not yet verified. Native independent 0.1.1 executable upgrade still needs actual execution. All 22 partial workstreams now have implementation or evidence increments across the recent batches, not closure. Score remains 30 PASS / 22 PARTIAL / 6 BLOCKED. Six external owner/security/pilot gates remain untouched; no merge, real mutation or publication.
+
+## Current closure — 32 PASS / 20 PARTIAL / 6 BLOCKED
+
+[49299446673](https://github.com/smresponsibilities/repotidy/actions/runs/49299446673) finished all 22 jobs successfully, including the public registry comparison. [49314566052](https://github.com/smresponsibilities/repotidy/actions/runs/49314566052) individually passed the cache selection and failed-refresh isolation, scope/classification, historical golden and provider-specific malformed/checksum/yank/lag tests; two unrelated ledger regressions failed. Portable reconstruction now replays contribution links before applying final workspace tombstones, and migration fixtures require a new active workspace for new links (`d525228`). [49315304545](https://github.com/smresponsibilities/repotidy/actions/runs/49315304545) is the successor runtime check. Maintainer scope/coverage table `69a4852` and canonical scorecard `b609d70` close 3.3 and 10.2 against the exact stated requirements. No whole-tree certification or live private account coverage is inferred from individual passing tests. Remaining 20 partial rows and six external gates remain open. No merge or publication.
