@@ -17,6 +17,10 @@ fn ids(manifest: &BackupManifest) -> Result<Vec<[u8; 32]>, StreamError> {
             ids.push(context(&manifest.snapshot, slot(row.component).0));
         }
     }
+    // A manifest-only declaration is not a recoverable capture.
+    if ids.len() == 1 {
+        return Err(StreamError::Invalid);
+    }
     Ok(ids)
 }
 
@@ -384,7 +388,10 @@ pub fn export_portable_report(
     let parent = std::fs::canonicalize(parent).map_err(|_| StreamError::Io)?;
     let capture_dir = std::fs::canonicalize(capture).map_err(|_| StreamError::Io)?;
     let scratch_dir = std::fs::canonicalize(scratch).map_err(|_| StreamError::Io)?;
-    if parent.starts_with(&capture_dir) || parent.starts_with(&scratch_dir) {
+    if parent.starts_with(&capture_dir)
+        || parent.starts_with(&scratch_dir)
+        || scratch_dir.starts_with(&capture_dir)
+    {
         return Err(StreamError::Invalid);
     }
     let destination = parent.join(name);
@@ -484,6 +491,26 @@ mod tests {
             package.as_path(),
         );
         let wrapping = [7u8; 32];
+        struct UnreadableKey;
+        impl std::io::Read for UnreadableKey {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                panic!("overlapping scratch must not read wrapping key")
+            }
+        }
+        let nested = capture.join("nested-scratch");
+        std::fs::create_dir(&nested).unwrap();
+        for invalid_scratch in [&capture, &nested] {
+            assert_eq!(
+                export_portable_report(
+                    snapshot,
+                    (&capture, invalid_scratch, &git, &package),
+                    UnreadableKey,
+                    |_| panic!("overlapping scratch must not load keys"),
+                ),
+                Err(StreamError::Invalid)
+            );
+        }
+        std::fs::remove_dir(nested).unwrap();
         assert!(export_portable_report(snapshot, paths, &[0u8; 32][..], load).is_err());
         assert!(export_portable_report(snapshot, paths, &wrapping[..31], load).is_err());
         assert!(!package.exists());
@@ -508,6 +535,11 @@ mod tests {
 
     #[test]
     fn recover_backup_without_original_key_store() {
+        let empty = BackupManifest::new([9; 32]);
+        assert!(matches!(
+            export_keys(&empty, |_| panic!("empty capture must not load keys")),
+            Err(StreamError::Invalid)
+        ));
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("source");
         let destination = root.path().join("capture");
