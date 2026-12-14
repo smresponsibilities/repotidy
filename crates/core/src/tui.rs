@@ -582,6 +582,7 @@ struct WindowsModes {
     output: crossterm_winapi::ConsoleMode,
     input_mode: u32,
     output_mode: u32,
+    restored: bool,
 }
 
 #[cfg(windows)]
@@ -597,28 +598,51 @@ impl WindowsModes {
             output,
             input_mode,
             output_mode,
+            restored: false,
         })
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        let input = self.input.set_mode(self.input_mode);
+        let output = self.output.set_mode(self.output_mode);
+        input.and(output)?;
+        if self.input.mode()? != self.input_mode || self.output.mode()? != self.output_mode {
+            return Err(io::Error::other("console mode restoration mismatch"));
+        }
+        self.restored = true;
+        Ok(())
     }
 }
 
 #[cfg(windows)]
 impl Drop for WindowsModes {
     fn drop(&mut self) {
-        let _ = self.input.set_mode(self.input_mode);
-        let _ = self.output.set_mode(self.output_mode);
+        if !self.restored {
+            let _ = self.restore();
+        }
     }
 }
 
-struct Restore;
+struct Restore(bool);
+
+impl Restore {
+    fn restore(&mut self) -> io::Result<()> {
+        // Attempt every cleanup step even if an earlier one fails.
+        let raw = terminal::disable_raw_mode();
+        let focus = crossterm::execute!(io::stdout(), event::DisableFocusChange);
+        let screen = crossterm::execute!(io::stdout(), LeaveAlternateScreen);
+        let cursor = crossterm::execute!(io::stdout(), crossterm::cursor::Show);
+        raw.and(focus).and(screen).and(cursor)?;
+        self.0 = true;
+        Ok(())
+    }
+}
+
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = terminal::disable_raw_mode();
-        let _ = crossterm::execute!(
-            io::stdout(),
-            event::DisableFocusChange,
-            LeaveAlternateScreen,
-            crossterm::cursor::Show
-        );
+        if !self.0 {
+            let _ = self.restore();
+        }
     }
 }
 
@@ -729,9 +753,9 @@ fn run_inner(
         });
     }
     #[cfg(windows)]
-    let _windows_modes = WindowsModes::capture()?;
+    let mut windows_modes = WindowsModes::capture()?;
     terminal::enable_raw_mode()?;
-    let _restore = Restore;
+    let mut restore = Restore(false);
     let mut stdout = io::stdout();
     crossterm::execute!(
         stdout,
@@ -799,7 +823,15 @@ fn run_inner(
                     }
                 }
                 if dashboard.handle_event(event) {
-                    return Ok(());
+                    drop(job);
+                    drop(terminal);
+                    let cleanup = restore.restore();
+                    // Drop retries failed screen cleanup before restoring
+                    // the exact original Windows console modes.
+                    drop(restore);
+                    #[cfg(windows)]
+                    let cleanup = cleanup.and(windows_modes.restore());
+                    return cleanup;
                 }
                 break;
             }
