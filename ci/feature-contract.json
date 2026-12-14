@@ -129,7 +129,8 @@
       "github::tests::authenticated_first_page_failure_is_not_empty_success",
       "github::tests::notification_done_filter_never_equates_read_absent_or_local_dismissal",
       "github::tests::authored_pull_commit_count_is_observed_context_not_review_effort",
-      "github::tests::saved_description_expansion_is_opt_in_scoped_and_head_bound"
+      "github::tests::saved_description_expansion_is_opt_in_scoped_and_head_bound",
+      "github::tests::author_suggestions_paginate_and_preserve_partial_results"
     ],
     "inventory": [
       "inventory_sizes_and_exact_cursor_trace",

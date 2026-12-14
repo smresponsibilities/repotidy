@@ -16,6 +16,15 @@ use std::time::{Duration, Instant};
 const LIMIT: u64 = 4 * 1024 * 1024;
 const PAGE_SIZE: usize = 100;
 const API_VERSION: &str = "2026-03-10";
+
+pub fn valid_author_prefix(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 39
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
 const HOST: &str = "github.com";
 
 #[derive(Deserialize)]
@@ -431,6 +440,121 @@ impl Github {
             "remote_mutation":false,"observations":observations,
             "rows":rows.into_values().collect::<Vec<_>>()
         })
+    }
+
+    /// Bounded provider search suggestions, never proof of author absence.
+    pub fn author_suggestions(
+        &self,
+        prefix: &str,
+        page_budget: usize,
+    ) -> Result<serde_json::Value, Failure> {
+        if !valid_author_prefix(prefix) || !(1..=10).contains(&page_budget) {
+            return Err(Failure::InvalidPath);
+        }
+        let query = format!("{prefix} in:login type:user");
+        let normalized = prefix.to_ascii_lowercase();
+        let mut ids = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
+        let mut rows = Vec::new();
+        let mut pages = 0;
+        let mut total = None;
+        let mut failure = None;
+        for page in 1..=page_budget {
+            let result = (|| -> Result<serde_json::Value, Failure> {
+                let mut url = self.endpoint("search/users")?;
+                url.query_pairs_mut()
+                    .append_pair("q", &query)
+                    .append_pair("per_page", "100")
+                    .append_pair("page", &page.to_string());
+                self.get(url).map(|(body, _)| body)
+            })();
+            let data = match result {
+                Ok(data) => data,
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            };
+            let Some(count) = data["total_count"].as_u64() else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            let Some(incomplete) = data["incomplete_results"].as_bool() else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            let Some(items) = data["items"].as_array().filter(|items| items.len() <= 100) else {
+                failure = Some(Failure::Malformed);
+                break;
+            };
+            if total.is_some_and(|previous| previous != count) {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            total = Some(count);
+            let mut batch = Vec::new();
+            let mut page_ids = std::collections::BTreeSet::new();
+            let mut page_names = std::collections::BTreeSet::new();
+            let mut invalid = None;
+            for item in items {
+                let Some(id) = item["id"].as_u64().filter(|id| *id > 0) else {
+                    invalid = Some(Failure::Malformed);
+                    break;
+                };
+                let Some(login) = item["login"]
+                    .as_str()
+                    .filter(|login| valid_author_prefix(login) && !login.ends_with('-'))
+                else {
+                    invalid = Some(Failure::Malformed);
+                    break;
+                };
+                let lower = login.to_ascii_lowercase();
+                if ids.contains(&id)
+                    || names.contains(&lower)
+                    || !page_ids.insert(id)
+                    || !page_names.insert(lower.clone())
+                {
+                    invalid = Some(Failure::DuplicateIdentity);
+                    break;
+                }
+                if lower.starts_with(&normalized) {
+                    batch.push(serde_json::json!({"id":id,"login":login}));
+                }
+            }
+            if let Some(error) = invalid {
+                failure = Some(error);
+                break;
+            }
+            if ids.len() + page_ids.len() > 1000
+                || (ids.len() + page_ids.len()) as u64 > count
+            {
+                failure = Some(Failure::EvidenceChanged);
+                break;
+            }
+            ids.extend(page_ids);
+            names.extend(page_names);
+            rows.extend(batch);
+            pages += 1;
+            if incomplete || count > 1000 {
+                failure.get_or_insert(Failure::SearchIncomplete);
+            }
+            if items.len() < 100 || ids.len() as u64 == count {
+                if ids.len() as u64 != count {
+                    failure.get_or_insert(Failure::SearchIncomplete);
+                }
+                break;
+            }
+            if page == page_budget {
+                failure.get_or_insert(Failure::PageBudget);
+            }
+        }
+        Ok(serde_json::json!({
+            "schema_version":1,"scope":self.scope(),
+            "completeness":if failure.is_none() { "complete_search_window" } else { "partial" },
+            "reported_total":total,"pages":pages,"observed_count":ids.len(),
+            "failure":failure,"suggestions":rows,"absence_proven":false,
+            "atomic_snapshot":false,"remote_mutation":false
+        }))
     }
 
     pub fn scope(&self) -> Scope {
@@ -1718,6 +1842,58 @@ mod tests {
         assert_eq!(trace.len(), 3);
         assert!(trace[1].contains("author%3Afixture-user"));
         assert_eq!(trace[2], "GET /repos/upstream/project/pulls/7 HTTP/1.1");
+    }
+
+    #[test]
+    fn author_suggestions_paginate_and_preserve_partial_results() {
+        let first: Vec<_> = (1..=100)
+            .map(|id| serde_json::json!({"id":id,"login":format!("fixture-{id}")}))
+            .collect();
+        let second = vec![serde_json::json!({"id":101,"login":"fixture-101"})];
+        for mode in ["complete", "forbidden", "duplicate", "budget", "cap"] {
+            let count = if mode == "cap" { 1001 } else { 101 };
+            let mut responses = vec![actor(), search_page(count, false, first.clone())];
+            match mode {
+                "complete" => responses.push(search_page(count, false, second.clone())),
+                "forbidden" => responses.push((403, String::new(), String::new())),
+                "duplicate" => responses.push(search_page(count, false, vec![first[0].clone()])),
+                _ => {}
+            }
+            let m = mock(responses);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let budget = if matches!(mode, "budget" | "cap") {
+                1
+            } else {
+                2
+            };
+            let report = provider.author_suggestions("fixture", budget).unwrap();
+            let expected = match mode {
+                "complete" => serde_json::Value::Null,
+                "forbidden" => serde_json::json!("forbidden"),
+                "duplicate" => serde_json::json!("duplicate_identity"),
+                "budget" => serde_json::json!("page_budget"),
+                _ => serde_json::json!("search_incomplete"),
+            };
+            assert_eq!(report["failure"], expected);
+            let complete = mode == "complete";
+            assert_eq!(
+                report["suggestions"].as_array().unwrap().len(),
+                if complete { 101 } else { 100 }
+            );
+            assert_eq!(report["absence_proven"], false);
+            assert_eq!(report["remote_mutation"], false);
+            assert_eq!(
+                provider.author_suggestions("x repo:private", 1),
+                Err(Failure::InvalidPath)
+            );
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), budget + 1);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            assert!(trace[1].contains("q=fixture+in%3Alogin+type%3Auser"));
+            if budget == 2 {
+                assert!(trace[2].contains("page=2"));
+            }
+        }
     }
 
     #[test]
