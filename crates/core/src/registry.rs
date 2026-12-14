@@ -19,12 +19,8 @@ pub fn valid_crate(name: &str, version: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        && !version.is_empty()
         && version.len() <= 128
-        && version.as_bytes()[0].is_ascii_digit()
-        && version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        && semver::Version::parse(version).is_ok()
 }
 
 fn index_path(name: &str) -> String {
@@ -401,6 +397,46 @@ mod tests {
             assert_eq!(
                 brew_summary(malformed.to_string().as_bytes(), "cask", "fixture"),
                 Err(Failure::Malformed)
+            );
+        }
+    }
+
+    #[test]
+    fn crate_index_requires_valid_semver_for_requested_and_observed_versions() {
+        for version in ["0.0.0", "1.2.3", "1.2.3-alpha.1", "1.2.3+build.007"] {
+            assert!(valid_crate("fixture", version), "{version}");
+            let row = json!({
+                "name":"fixture","vers":version,"cksum":"a".repeat(64),"yanked":false
+            });
+            let report = crate_summary(row.to_string().as_bytes(), "fixture", version).unwrap();
+            assert_eq!(report["version"], version);
+            assert_eq!(report["archive_bytes_verified"], false);
+        }
+        for version in [
+            "",
+            "1",
+            "1.2",
+            "01.2.3",
+            "1.02.3",
+            "1.2.03",
+            "1.2.3-01",
+            "1.2.3-",
+            "1.2.3+",
+            "1.2.3-alpha..1",
+            "1.2.3+foo..bar",
+            "1.2.3.4",
+            "1.2.3 ",
+            "v1.2.3",
+            "18446744073709551616.0.0",
+        ] {
+            assert!(!valid_crate("fixture", version), "{version}");
+            let row = json!({
+                "name":"fixture","vers":version,"cksum":"a".repeat(64),"yanked":false
+            });
+            assert_eq!(
+                crate_summary(row.to_string().as_bytes(), "fixture", "1.2.3"),
+                Err(Failure::Malformed),
+                "{version}"
             );
         }
     }
