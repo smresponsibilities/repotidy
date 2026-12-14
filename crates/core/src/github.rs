@@ -2497,6 +2497,33 @@ mod tests {
     }
 
     #[test]
+    fn omitted_or_invalid_archived_field_fails_closed() {
+        for archived in [
+            None,
+            Some(serde_json::Value::Null),
+            Some(serde_json::json!("false")),
+        ] {
+            let mut row = serde_json::json!({
+                "id": 1, "full_name": "fixture/r1", "fork": false
+            });
+            if let Some(value) = archived {
+                row["archived"] = value;
+            }
+            let m = mock(vec![
+                actor(),
+                (200, String::new(), serde_json::json!([row]).to_string()),
+            ]);
+            let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let scope = provider.scope();
+            let result = scan(&mut provider, scope, 10);
+            assert_eq!(result.failure, Some(Failure::Malformed));
+            assert!(result.repositories.is_empty());
+            assert!(!result.complete());
+            assert_eq!(m.handle.join().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
     fn real_http_inventory_sizes() {
         for count in [0, 1, 100, 1000] {
             let mut responses = vec![actor()];
