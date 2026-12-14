@@ -162,7 +162,25 @@ def repeat_release_workflow(run, root, out, name):
         finally:
             conn.close()
         assert count == len(expected)
+        # An interrupted or conflicting re-import must not overwrite history.
+        conflict = json.loads(json.dumps(inputs[0]))
+        conflict["observation"]["manual_exception"] = True
+        start = time.perf_counter()
+        run(f"repeat_workflow_{index}_conflicting_retry", record, 5, json.dumps(conflict))
+        conflict_seconds = time.perf_counter() - start
+        start = time.perf_counter()
+        run(f"repeat_workflow_{index}_corrected_retry", record, 2, json.dumps(inputs[0]))
+        corrected_retry_seconds = time.perf_counter() - start
+        after = json.loads(run(f"repeat_workflow_{index}_reconciled_queue", queue_args, 2))
+        assert len(after["rows"]) == len(expected)
+        assert {(row["product"]["provider_id"], row["channel"], row["version"]):
+                tuple(row["decision"][field] for field in fields)
+                for row in after["rows"]} == expected
+        assert after["submission_authorized"] is False and after["live_authority"] is False
         report["phases"].append({
+            "conflicting_retry_refused": True, "conflict_seconds": conflict_seconds,
+            "corrected_retry_seconds": corrected_retry_seconds,
+            "retained_history_after_conflict": len(after["rows"]),
             "version": version, "explicit_checklist_assignments": len(inputs),
             "checklist_construction_seconds": checklist_seconds,
             "repotidy_record_processes": len(inputs), "repotidy_record_seconds": record_seconds,
