@@ -1197,6 +1197,77 @@ pub fn valid_transfer_target(owner: &str, name: &str) -> bool {
 }
 
 impl Github {
+    /// Read-only reconciliation of an externally attempted asynchronous operation.
+    /// A missing or inaccessible destination never establishes failure or retry
+    /// safety. A visible result is an observation, not proof of who created it.
+    pub fn reconcile_repository_operation(
+        &self,
+        source: &RepoId,
+        destination: &str,
+        fork: bool,
+    ) -> Result<serde_json::Value, Failure> {
+        #[derive(Deserialize, Eq, PartialEq)]
+        struct Observed {
+            id: u64,
+            full_name: String,
+            fork: bool,
+            parent: Option<Parent>,
+        }
+        #[derive(Deserialize, Eq, PartialEq)]
+        struct Parent {
+            id: u64,
+        }
+        if source.host() != "github.com" || !valid_path(destination) {
+            return Err(Failure::InvalidPath);
+        }
+        let observe = || -> Result<Option<Observed>, Failure> {
+            match self.get::<Observed>(self.endpoint(&format!("repos/{destination}"))?) {
+                Ok((row, _)) if row.id != 0 && valid_path(&row.full_name) => Ok(Some(row)),
+                Ok(_) => Err(Failure::Malformed),
+                Err(Failure::NotFound | Failure::Forbidden | Failure::Unauthorized) => Ok(None),
+                Err(failure) => Err(failure),
+            }
+        };
+        let first = observe()?;
+        let second = observe()?;
+        if first != second {
+            return Err(Failure::EvidenceChanged);
+        }
+        let state = match first.as_ref() {
+            None => "unknown_pending_or_not_visible",
+            Some(row) if !row.full_name.eq_ignore_ascii_case(destination) => {
+                "canonical_path_mismatch"
+            }
+            Some(row)
+                if fork
+                    && row.fork
+                    && row.id != source.provider_id()
+                    && row.parent.as_ref().is_some_and(|p| p.id == source.provider_id()) =>
+            {
+                "expected_fork_identity_observed"
+            }
+            Some(row) if !fork && row.id == source.provider_id() => {
+                "expected_transfer_identity_observed"
+            }
+            Some(_) => "destination_identity_mismatch",
+        };
+        Ok(serde_json::json!({
+            "schema_version":1,
+            "scope":self.scope(),
+            "completeness":"partial",
+            "operation":if fork {"fork"} else {"transfer"},
+            "source":source,
+            "destination":destination,
+            "destination_repository_id":first.as_ref().map(|row| row.id),
+            "state":state,
+            "observed_at_unix":std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).map_err(|_| Failure::Unavailable)?.as_secs(),
+            "operation_success_proven":false,
+            "retry_authorized":false,
+            "remote_mutation":false
+        }))
+    }
+
     /// Read-only transfer reconnaissance; a 404 is ambiguous and never proves
     /// the destination is available. Forks are blocked pending dependency tests.
     pub fn transfer_preflight(
