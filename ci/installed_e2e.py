@@ -363,6 +363,30 @@ def installed_cli(binary, name, out):
                        json.dumps(invalid_provenance)) == ""
             attention_file.write_text(json.dumps(invalid_provenance))
             run("tui_attention_invalid_provenance_" + label, attention_args, 4)
+        for label, field, value in (
+            ("duplicate_location", ("number",), 7),
+            ("conflicting_repo_path", ("upstream_path",), "fixture/renamed"),
+            ("conflicting_repo_id", ("upstream", "provider_id"), 43),
+        ):
+            invalid_identity = json.loads(json.dumps(attention))
+            pull = invalid_identity["rows"][1]["pull"]
+            if len(field) == 1:
+                pull[field[0]] = value
+            else:
+                pull[field[0]][field[1]] = value
+            assert run("attention_invalid_identity_" + label, next_revision, 4,
+                       json.dumps(invalid_identity)) == ""
+            attention_file.write_text(json.dumps(invalid_identity))
+            run("tui_attention_invalid_identity_" + label, attention_args, 4)
+        invalid_legacy = json.loads(json.dumps(attention))
+        legacy_row = invalid_legacy["rows"][0]
+        del legacy_row["action_source"]
+        del legacy_row["action_observed_at_unix"]
+        legacy_row["actor"] = "maintainer"
+        assert run("attention_invalid_legacy_actor", next_revision, 4,
+                   json.dumps(invalid_legacy)) == ""
+        attention_file.write_text(json.dumps(invalid_legacy))
+        run("tui_attention_invalid_legacy_actor", attention_args, 4)
         assert hashlib.sha256(attention_db.read_bytes()).hexdigest() == attention_before
         attention_file.write_text(json.dumps(attention))
         stored = json.loads(run("attention_history",["attention","history","--db",attention_db,"--actor","1","--selection","2","--json"],2))
