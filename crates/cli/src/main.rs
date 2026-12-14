@@ -1264,7 +1264,10 @@ fn observe_crate_release(args: [&str; 6], db: &str) -> Outcome {
     use repotidy_core::obligations::{CrateReleaseRequest, ReleaseStore};
     let [repo, package, version, sha, actor, selection] = args;
     let id = |value: &str| {
-        value.parse::<u64>().ok().and_then(|id| RepoId::new("github.com", id))
+        value
+            .parse::<u64>()
+            .ok()
+            .and_then(|id| RepoId::new("github.com", id))
     };
     let (Some(product), Some(actor), Ok(selection)) =
         (id(repo), id(actor), selection.parse::<u64>())

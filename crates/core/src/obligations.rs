@@ -1132,7 +1132,9 @@ impl CrateReleaseEvidence {
     fn report(&self, now: u64, live: bool) -> serde_json::Value {
         let request = &self.request;
         let current = fresh(self.observed_at, now, 86400);
-        let matches = self.declared_sha256.eq_ignore_ascii_case(&request.expected_sha256);
+        let matches = self
+            .declared_sha256
+            .eq_ignore_ascii_case(&request.expected_sha256);
         let assessment = if !current {
             "stale"
         } else if self.yanked {
@@ -2853,7 +2855,9 @@ mod tests {
         let mut evidence =
             CrateReleaseEvidence::from_report(&scope, &request, 100, &report).unwrap();
         for _ in 0..2 {
-            store.record_provider(&scope, &request, 100, &evidence).unwrap();
+            store
+                .record_provider(&scope, &request, 100, &evidence)
+                .unwrap();
         }
         let history = store.queue(&scope, 100).unwrap();
         assert_eq!(history["rows"].as_array().unwrap().len(), 1);
@@ -2865,11 +2869,18 @@ mod tests {
         assert_eq!(row["account_scope_authenticated"], false);
         let mut other = scope.clone();
         other.selection = 2;
-        assert!(store.queue(&other, 100).unwrap()["rows"].as_array().unwrap().is_empty());
+        assert!(store.queue(&other, 100).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         evidence.yanked = true;
-        assert!(store.record_provider(&scope, &request, 100, &evidence).is_err());
+        assert!(store
+            .record_provider(&scope, &request, 100, &evidence)
+            .is_err());
         evidence.observed_at = 101;
-        store.record_provider(&scope, &request, 101, &evidence).unwrap();
+        store
+            .record_provider(&scope, &request, 101, &evidence)
+            .unwrap();
         let yanked = store.queue(&scope, 101).unwrap();
         let row = &yanked["rows"][0];
         assert_eq!(row["registry_assessment"], "yanked");
@@ -2886,13 +2897,24 @@ mod tests {
         evidence.yanked = false;
         evidence.declared_sha256 = "b".repeat(64);
         evidence.observed_at = 102;
-        store.record_provider(&scope, &request, 102, &evidence).unwrap();
+        store
+            .record_provider(&scope, &request, 102, &evidence)
+            .unwrap();
         drop(store);
         let store = ReleaseStore::open_read_only(&path).unwrap();
         let history = store.queue(&scope, 102).unwrap();
-        assert_eq!(history["rows"][0]["decision"]["reason"], "checksum_mismatch");
-        assert_eq!(history["rows"][0]["registry_assessment"], "checksum_mismatch");
-        assert_eq!(store.queue(&scope, 86503).unwrap()["rows"][0]["registry_assessment"], "stale");
+        assert_eq!(
+            history["rows"][0]["decision"]["reason"],
+            "checksum_mismatch"
+        );
+        assert_eq!(
+            history["rows"][0]["registry_assessment"],
+            "checksum_mismatch"
+        );
+        assert_eq!(
+            store.queue(&scope, 86503).unwrap()["rows"][0]["registry_assessment"],
+            "stale"
+        );
         let mut invalid = report;
         invalid["version"] = "2.0.0".into();
         assert!(CrateReleaseEvidence::from_report(&scope, &request, 103, &invalid).is_err());
