@@ -69,7 +69,7 @@ impl RecoveredKeys {
         package: &[u8],
         wrapping_key: &[u8; 32],
     ) -> Result<Self, StreamError> {
-        if *snapshot == [0; 32] || package.len() > 1024 {
+        if *snapshot == [0; 32] || *wrapping_key == [0; 32] || package.len() > 1024 {
             return Err(StreamError::Invalid);
         }
         let records = open(package, wrapping_key, Purpose::RecoveryKeys, snapshot)
@@ -482,6 +482,23 @@ mod tests {
         extra.push(0);
         assert!(run(&extra).is_err());
         let report = run(&*package.recovery_key).unwrap();
+        assert!(portable_rehearsal_report(
+            [8; 32],
+            &capture,
+            &scratch,
+            &git,
+            &package_path,
+            &*package.recovery_key,
+        )
+        .is_err());
+        let mut tampered = package.ciphertext.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        std::fs::write(&package_path, &tampered).unwrap();
+        assert!(run(&*package.recovery_key).is_err());
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+        std::fs::write(&package_path, &package.ciphertext).unwrap();
+        assert_eq!(run(&*package.recovery_key).unwrap(), report);
         assert_eq!(report["key_package_reconciled"], true);
         assert_eq!(report["missing_components"].as_array().unwrap().len(), 7);
         assert_eq!(report["complete_backup"], false);
