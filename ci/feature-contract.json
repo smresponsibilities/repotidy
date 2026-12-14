@@ -55,7 +55,8 @@
     ],
     "discovery": [
       "discovery::tests::opt_in_marker_discovery_never_reads_git_file",
-      "discovery::tests::unavailable_registered_protection_root_never_claims_coverage"
+      "discovery::tests::unavailable_registered_protection_root_never_claims_coverage",
+      "discovery::tests::relative_or_linked_registered_protection_refuses_all_traversal"
     ],
     "forge_capture": [
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
@@ -118,6 +119,7 @@
     ],
     "ledger": [
       "ledger::tests::retirement_recreation_and_reopen_preserve_recipe",
+      "ledger::tests::retired_workspace_preserves_idempotent_history_but_refuses_new_links",
       "ledger::tests::migration_preserves_committed_wal_and_old_schema_backup",
       "ledger::tests::migration_interrupt_after_ddl_rolls_back_exact_legacy_schema",
       "ledger::tests::online_backup_isolates_uncommitted_writes_and_restarts_after_commit",
