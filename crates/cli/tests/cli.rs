@@ -495,6 +495,31 @@ fn portable_rehearsal_rejects_invalid_snapshot_before_reading_key() {
 }
 
 #[test]
+fn portable_rehearsal_rejects_invalid_expected_binding() {
+    let snapshot = "09".repeat(32);
+    let zero = "00".repeat(32);
+    let uppercase = "AB".repeat(32);
+    for binding in ["bad", zero.as_str(), uppercase.as_str()] {
+        let output = invoke(&[
+            "backup",
+            "rehearse-portable",
+            &snapshot,
+            "capture",
+            "scratch",
+            "git",
+            "package",
+            "--expect-binding",
+            binding,
+            "--key-stdin",
+            "--trusted",
+            "--json",
+        ]);
+        assert_eq!(output.status.code(), Some(4));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
 fn retention_preview_rejects_missing_input() {
     let output = invoke(&["retention", "preview", "--stdin", "--json"]);
     assert_eq!(output.status.code(), Some(4));
