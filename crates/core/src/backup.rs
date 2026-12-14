@@ -27,6 +27,39 @@ pub struct ArtifactDigest {
     pub sha256: String,
 }
 
+// Check the opened handle against the original observation. This does not
+// pin ancestors or guarantee that a concurrently written file is stable.
+fn check_artifact_handle(file: &File, expected: &std::fs::Metadata) -> Result<(), BackupError> {
+    let actual = file.metadata().map_err(|_| BackupError::Io)?;
+    if !expected.is_file() || !actual.is_file() || actual.len() != expected.len() {
+        return Err(BackupError::DigestMismatch);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if actual.dev() != expected.dev()
+            || actual.ino() != expected.ino()
+            || actual.mtime() != expected.mtime()
+            || actual.mtime_nsec() != expected.mtime_nsec()
+            || actual.ctime() != expected.ctime()
+            || actual.ctime_nsec() != expected.ctime_nsec()
+        {
+            return Err(BackupError::DigestMismatch);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if actual.file_attributes() & 0x400 != 0
+            || expected.file_attributes() & 0x400 != 0
+            || actual.last_write_time() != expected.last_write_time()
+        {
+            return Err(BackupError::DigestMismatch);
+        }
+    }
+    Ok(())
+}
+
 /// Hash a regular file via streaming reads with an explicit size budget.
 /// Caller must choose a private staging directory; concurrent replacement is
 /// not prevented by this function.
@@ -39,6 +72,7 @@ pub fn hash_artifact(path: &Path, max_bytes: u64) -> Result<ArtifactDigest, Back
         return Err(BackupError::Oversized);
     }
     let mut file = File::open(path).map_err(|_| BackupError::Io)?;
+    check_artifact_handle(&file, &meta)?;
     let mut ctx = Context::new(&SHA256);
     let mut buffer = [0u8; 64 * 1024];
     let mut bytes = 0u64;
@@ -53,6 +87,7 @@ pub fn hash_artifact(path: &Path, max_bytes: u64) -> Result<ArtifactDigest, Back
         }
         ctx.update(&buffer[..n]);
     }
+    check_artifact_handle(&file, &meta)?;
     if bytes != meta.len() {
         return Err(BackupError::DigestMismatch);
     }
@@ -329,13 +364,18 @@ impl CaptureManifest {
             return Err(BackupError::Oversized);
         }
         let mut bytes = Vec::new();
-        File::open(path)
-            .map_err(|_| BackupError::Io)?
+        let mut file = File::open(path).map_err(|_| BackupError::Io)?;
+        check_artifact_handle(&file, &meta)?;
+        file.by_ref()
             .take(32 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| BackupError::Io)?;
         if bytes.len() > 32 * 1024 * 1024 {
             return Err(BackupError::Oversized);
+        }
+        check_artifact_handle(&file, &meta)?;
+        if bytes.len() as u64 != meta.len() {
+            return Err(BackupError::DigestMismatch);
         }
         let manifest: Self = serde_json::from_slice(&bytes).map_err(|_| BackupError::Incomplete)?;
         manifest.validate()?;
@@ -363,6 +403,29 @@ mod tests {
             Err(BackupError::DigestMismatch)
         );
     }
+    #[test]
+    fn artifact_handle_refuses_size_and_unix_identity_drift() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let other = root.path().join("other");
+        std::fs::write(&source, b"abc").unwrap();
+        std::fs::write(&other, b"def").unwrap();
+        let meta = std::fs::symlink_metadata(&source).unwrap();
+        let file = File::open(&source).unwrap();
+        assert_eq!(check_artifact_handle(&file, &meta), Ok(()));
+        #[cfg(unix)]
+        assert_eq!(
+            check_artifact_handle(&File::open(&other).unwrap(), &meta),
+            Err(BackupError::DigestMismatch)
+        );
+        std::fs::write(&source, b"longer").unwrap();
+        assert_eq!(
+            check_artifact_handle(&file, &meta),
+            Err(BackupError::DigestMismatch)
+        );
+        assert_eq!(hash_artifact(&source, 6).unwrap().bytes, 6);
+    }
+
     #[test]
     fn ref_parser_refuses_duplicates_and_truncation() {
         let row = format!("refs/heads/main {}\n", "a".repeat(40));
