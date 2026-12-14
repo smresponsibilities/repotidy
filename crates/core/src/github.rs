@@ -4155,7 +4155,10 @@ mod tests {
         let store = ReleaseStore::open_read_only(&db).unwrap();
         let scope = provider.scope();
         let history = store.queue(&scope, at).unwrap();
-        assert_eq!(history["rows"][0]["manifest_assessment"], "version_mismatch");
+        assert_eq!(
+            history["rows"][0]["manifest_assessment"],
+            "version_mismatch"
+        );
         assert_eq!(
             history["rows"][0]["scope"],
             "historical_scoop_unverified_storage"
