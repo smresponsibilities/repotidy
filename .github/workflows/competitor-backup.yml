@@ -62,6 +62,22 @@ jobs:
       - run: cargo build --locked -p repotidy-core --example ci_public_registry
       - name: Compare public GET metadata with independently fetched observations
         run: python ci/public-registry-comparison.py
+      - name: Verify captured registry responses before artifact upload
+        run: |
+          set -euo pipefail
+          archive="$(mktemp --suffix=.zip)"
+          trap 'rm -f "$archive"' EXIT
+          python - "$archive" <<'PY'
+          import pathlib, sys, zipfile
+          root = pathlib.Path("evidence")
+          files = [root / "public-registry-comparison.json",
+                   *sorted(root.glob("public-registry-response-*.bin"))]
+          with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as archive:
+              for path in files:
+                  archive.write(path, path.name)
+          PY
+          digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          python ci/verify-public-registry-evidence.py "$archive" "$digest"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
