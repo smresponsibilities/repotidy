@@ -3856,8 +3856,7 @@ mod tests {
             (None, Some(false), "insufficient_evidence"),
             (Some(false), Some(true), "insufficient_evidence"),
         ] {
-            let mut initial: serde_json::Value =
-                serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+            let mut initial: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
             initial["state"] = "open".into();
             initial["merged"] = false.into();
             initial["mergeable"] = serde_json::json!(before);
@@ -4505,7 +4504,10 @@ mod tests {
             Err(Failure::EvidenceChanged)
         );
         attempt.scope.selection += 1;
-        assert_eq!(journal.observe(&client, &attempt), Err(Failure::InvalidPath));
+        assert_eq!(
+            journal.observe(&client, &attempt),
+            Err(Failure::InvalidPath)
+        );
         assert_eq!(m.handle.join().unwrap().len(), 1);
     }
 
@@ -4555,11 +4557,7 @@ mod tests {
             assert_eq!(trace.len(), 3);
             assert!(trace.iter().all(|line| line.starts_with("GET ")));
         }
-        let m = mock(vec![
-            actor(),
-            missing,
-            row(43, "target/source", true, 42),
-        ]);
+        let m = mock(vec![actor(), missing, row(43, "target/source", true, 42)]);
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         assert_eq!(
             client.reconcile_repository_operation(&source, "target/source", true),

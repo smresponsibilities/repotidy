@@ -609,7 +609,9 @@ impl Github {
                         }
                     }
                     if action == "insufficient_evidence"
-                        && !warnings.iter().any(|failure| *failure != Failure::Forbidden)
+                        && !warnings
+                            .iter()
+                            .any(|failure| *failure != Failure::Forbidden)
                     {
                         if let Some((false, at)) = observed_mergeability {
                             action = "automatic_merge_unavailable";
@@ -1330,8 +1332,8 @@ mod deployment_wait_tests {
             if matches!(
                 action,
                 "observed_head_deployment_waiting"
-                | "observed_head_check_failed"
-                | "automatic_merge_unavailable"
+                    | "observed_head_check_failed"
+                    | "automatic_merge_unavailable"
             ) {
                 assert_eq!(parse(&missing_source), Err(Failure::Malformed));
             } else {

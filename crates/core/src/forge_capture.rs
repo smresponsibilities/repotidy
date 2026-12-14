@@ -1242,7 +1242,10 @@ impl Github {
                 if fork
                     && row.fork
                     && row.id != source.provider_id()
-                    && row.parent.as_ref().is_some_and(|p| p.id == source.provider_id()) =>
+                    && row
+                        .parent
+                        .as_ref()
+                        .is_some_and(|p| p.id == source.provider_id()) =>
             {
                 "expected_fork_identity_observed"
             }
