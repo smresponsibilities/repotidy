@@ -90,6 +90,12 @@ struct IndexRow {
     vers: String,
     cksum: String,
     yanked: bool,
+    #[serde(default = "index_schema_v1")]
+    v: u32,
+}
+
+fn index_schema_v1() -> u32 {
+    1
 }
 
 fn crate_summary(bytes: &[u8], name: &str, version: &str) -> Result<Value, Failure> {
@@ -101,7 +107,13 @@ fn crate_summary(bytes: &[u8], name: &str, version: &str) -> Result<Value, Failu
         if row.name != name || !valid_crate(&row.name, &row.vers) || !sha256(&row.cksum) {
             return Err(Failure::Malformed);
         }
-        if !versions.insert(row.vers.clone()) {
+        // Cargo index uniqueness ignores SemVer build metadata, but
+        // selection still requires the exact published version string.
+        if !matches!(row.v, 1 | 2) {
+            return Err(Failure::SearchIncomplete);
+        }
+        let identity = row.vers.split('+').next().ok_or(Failure::Malformed)?;
+        if !versions.insert(identity.to_owned()) {
             return Err(Failure::DuplicateIdentity);
         }
         if row.vers == version {
