@@ -3,7 +3,9 @@
 //! Symlinks, reparse points, special files, ambiguous names and external
 //! Git metadata dependencies are refused. ACLs, ownership, timestamps and
 //! non-executable permission bits are not preserved.
-use crate::backup::{hash_artifact, ArtifactDigest};
+use crate::backup::ArtifactDigest;
+#[cfg(test)]
+use crate::backup::hash_artifact;
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -109,6 +111,61 @@ fn executable(meta: &Metadata) -> bool {
     }
 }
 
+// Compare the opened handle with the metadata observed before opening.
+// This does not pin ancestor directories or prevent concurrent replacement.
+fn check_opened_regular(file: &File, expected: &Metadata) -> Result<(), TreeError> {
+    let actual = file.metadata().map_err(|_| TreeError::Io)?;
+    if !ordinary(expected)
+        || !expected.is_file()
+        || !ordinary(&actual)
+        || !actual.is_file()
+        || actual.len() != expected.len()
+        || executable(&actual) != executable(expected)
+    {
+        return Err(TreeError::Changed);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
+            return Err(TreeError::Changed);
+        }
+    }
+    Ok(())
+}
+
+fn open_regular(path: &Path, expected: &Metadata) -> Result<File, TreeError> {
+    let file = File::open(path).map_err(|_| TreeError::Io)?;
+    check_opened_regular(&file, expected)?;
+    Ok(file)
+}
+
+fn digest_regular(path: &Path, expected: &Metadata) -> Result<ArtifactDigest, TreeError> {
+    let mut file = open_regular(path, expected)?;
+    let mut ctx = Context::new(&SHA256);
+    let mut remaining = expected.len();
+    let mut buf = zeroize::Zeroizing::new(vec![0; 64 * 1024]);
+    while remaining != 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..n]).map_err(|_| TreeError::Io)?;
+        ctx.update(&buf[..n]);
+        remaining -= n as u64;
+    }
+    if file.read(&mut [0]).map_err(|_| TreeError::Io)? != 0 {
+        return Err(TreeError::Changed);
+    }
+    check_opened_regular(&file, expected)?;
+    Ok(ArtifactDigest {
+        bytes: expected.len(),
+        sha256: ctx
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    })
+}
+
 fn inspect(root: &Path, scope: TreeScope) -> Result<Manifest, TreeError> {
     let mut entries = Vec::new();
     let mut total = 0u64;
@@ -144,7 +201,7 @@ fn inspect(root: &Path, scope: TreeScope) -> Result<Manifest, TreeError> {
                 if total > MAX_ARCHIVE - MAX_MANIFEST as u64 - 12 {
                     return Err(TreeError::Limit);
                 }
-                Some(hash_artifact(&path, MAX_ARCHIVE).map_err(|_| TreeError::Io)?)
+                Some(digest_regular(&path, &meta)?)
             } else {
                 pending.push((relative.clone(), path));
                 None
@@ -343,11 +400,12 @@ pub fn pack_tree(
             if !ordinary(&meta) || !meta.is_file() || meta.len() != artifact.bytes {
                 return Err(TreeError::Changed);
             }
-            let mut input = File::open(path).map_err(|_| TreeError::Io)?;
+            let mut input = open_regular(&path, &meta)?;
             copy_exact(&mut input, &mut output, artifact)?;
             if input.read(&mut [0]).map_err(|_| TreeError::Io)? != 0 {
                 return Err(TreeError::Changed);
             }
+            check_opened_regular(&input, &meta)?;
         }
     }
     if inspect(&root, scope)? != manifest {
@@ -369,7 +427,7 @@ pub fn rehearse_tree(
     if !ordinary(&meta) || !meta.is_file() || meta.len() > MAX_ARCHIVE {
         return Err(TreeError::Invalid);
     }
-    let mut input = File::open(archive).map_err(|_| TreeError::Io)?;
+    let mut input = open_regular(archive, &meta)?;
     let mut magic = [0; 8];
     input.read_exact(&mut magic).map_err(|_| TreeError::Io)?;
     if &magic != MAGIC {
@@ -424,6 +482,7 @@ pub fn rehearse_tree(
     if input.read(&mut [0]).map_err(|_| TreeError::Io)? != 0 {
         return Err(TreeError::Invalid);
     }
+    check_opened_regular(&input, &meta)?;
     Ok(output)
 }
 
@@ -508,6 +567,26 @@ mod tests {
         fs::write(source.join("artifact"), b"fixture bytes").unwrap();
         let packed = pack_tree(&source, root.path(), TreeScope::ReleaseAssets).unwrap();
         let valid = fs::read(packed.path()).unwrap();
+
+        // Use different paths to reproduce stale metadata without a timing race.
+        let observed = source.join("artifact");
+        let expected = fs::symlink_metadata(&observed).unwrap();
+        let replacement = root.path().join("replacement");
+        fs::write(&replacement, b"short").unwrap();
+        assert!(matches!(
+            open_regular(&replacement, &expected),
+            Err(TreeError::Changed)
+        ));
+        #[cfg(unix)]
+        {
+            fs::write(&replacement, b"fixture bytes").unwrap();
+            assert!(matches!(
+                open_regular(&replacement, &expected),
+                Err(TreeError::Changed)
+            ));
+        }
+        assert!(open_regular(&observed, &expected).is_ok());
+
         let archive = root.path().join("tree.bin");
         let mut extra = valid.clone();
         extra.push(0);
