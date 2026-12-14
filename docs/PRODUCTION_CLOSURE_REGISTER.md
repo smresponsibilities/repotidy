@@ -2,6 +2,10 @@
 
 Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 29 non-PASS rows without rewriting their requirements. Historical source/evidence SHA refers to the scorecard, not the new commit or current certification. No owner action is assumed completed. [Canonical scorecard](PRODUCTION_ACCEPTANCE_SCORECARD.md).
 
+## Canonical bookkeeping checkpoint
+
+At `4a6037225d26`, the canonical 58-row scorecard has 34 PASS, 18 PARTIAL, 6 BLOCKED, 0 FAIL and 0 NOT RUN. The baseline and individual entries below are historical, not current certification. New mandatory candidate validation checks canonical IDs, status counts, scoped closure flags and malformed rows; it does not authenticate evidence or authorize closure. Local Python fixture checks passed; exact CI execution remains pending.
+
 ## Current execution
 
 [CI #480](https://github.com/smresponsibilities/repotidy/actions/runs/49270840547): observed 19 successful jobs, ARM application credential job in progress at recheck; aggregate not yet certified. Linux candidate explicitly passed strict formatting/lint/locked tests, ext4 fault recovery, installed CLI, refusal audit, TUI lifecycle, offline Cargo install and MCP SDK. New competitor harnesses pending actual CI; local Go primitive is not GoReleaser execution. No production release, merge, real credentials in fixtures, or remote mutation.
