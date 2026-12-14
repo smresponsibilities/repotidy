@@ -3,9 +3,9 @@
 //! Symlinks, reparse points, special files, ambiguous names and external
 //! Git metadata dependencies are refused. ACLs, ownership, timestamps and
 //! non-executable permission bits are not preserved.
-use crate::backup::ArtifactDigest;
 #[cfg(test)]
 use crate::backup::hash_artifact;
+use crate::backup::ArtifactDigest;
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
