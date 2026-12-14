@@ -208,6 +208,30 @@ fn check_package_handle(
     Ok(())
 }
 
+/// Rehearse fresh bytes and compare against a separately retained receipt digest.
+/// Matching a caller-selected digest proves local binding only, never provider
+/// provenance, timestamp authenticity, key custody, or retention authority.
+pub fn portable_rehearsal_pinned(
+    snapshot: [u8; 32],
+    capture: &std::path::Path,
+    scratch: &std::path::Path,
+    git: &std::path::Path,
+    package: &std::path::Path,
+    expected_binding: &str,
+    key_reader: impl std::io::Read,
+) -> Result<serde_json::Value, StreamError> {
+    if snapshot_id(expected_binding).is_none() {
+        return Err(StreamError::Invalid);
+    }
+    let mut report =
+        portable_rehearsal_report(snapshot, capture, scratch, git, package, key_reader)?;
+    if report["recovery_receipt"]["binding_sha256"].as_str() != Some(expected_binding) {
+        return Err(StreamError::Authentication);
+    }
+    report["recovery_receipt"]["expected_binding_matched"] = serde_json::Value::Bool(true);
+    Ok(report)
+}
+
 /// Offline fresh-machine rehearsal using a portable encrypted key package.
 /// Exactly 32 raw key bytes are read into zeroizing storage; never printed.
 /// No original credential store, live destination, or key persistence.
@@ -553,6 +577,35 @@ mod tests {
             receipts.push(report["recovery_receipt"].clone());
             packages.push(sealed);
         }
+        let expected = receipts[0]["binding_sha256"].as_str().unwrap();
+        let other = receipts[1]["binding_sha256"].as_str().unwrap();
+        // The second capture and its own package are independently valid,
+        // but must not satisfy the first capture's externally retained pin.
+        assert_eq!(
+            portable_rehearsal_pinned(
+                snapshot,
+                &second,
+                &scratch,
+                &git,
+                &package,
+                expected,
+                &packages[1].recovery_key[..],
+            ),
+            Err(StreamError::Authentication)
+        );
+        let matched = portable_rehearsal_pinned(
+            snapshot,
+            &second,
+            &scratch,
+            &git,
+            &package,
+            other,
+            &packages[1].recovery_key[..],
+        )
+        .unwrap();
+        assert_eq!(matched["recovery_receipt"]["expected_binding_matched"], true);
+        assert_eq!(matched["retention_authorized"], false);
+        assert_eq!(matched["recovery_receipt"]["provider_scope_verified"], false);
         assert_ne!(receipts[0]["binding_sha256"], receipts[1]["binding_sha256"]);
         assert_ne!(
             receipts[0]["manifest_sha256"],
