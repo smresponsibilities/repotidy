@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tarfile
@@ -69,6 +70,7 @@ archives:
 checksum:
   name_template: checksums.txt
 """
+        report["failure_recovery"] = []
         for method in ("manual", "goreleaser"):
             project = root / method
             project.mkdir()
@@ -80,7 +82,50 @@ checksum:
             # Separate caches avoid giving the second method the first one's warm cache.
             method_env = {"GOCACHE": str(root / (method + "-cache")),
                           "GOOS": "linux", "GOARCH": "amd64"}
+            prior_package = None
+            prior_digest = None
             for version in ("1.0.0", "1.0.1"):
+                if prior_package is not None:
+                    # Commit a deliberately uncompilable intermediate source, without
+                    # tagging it as a release. Both methods encounter the same fault.
+                    (project / "main.go").write_text(
+                        "package main\nfunc main(){repotidyMissingSymbol()}\n"
+                    )
+                    run("git", "add", "main.go", cwd=project)
+                    run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qm", "injected compiler failure", cwd=project)
+                    dist = project / "dist"
+                    # Remove previous staging output, not the separately retained artifact.
+                    if dist.exists():
+                        shutil.rmtree(dist)
+                    dist.mkdir()
+                    failure_command = (
+                        ["go", "build", "-trimpath", "-o", str(dist / "fixture"), "."]
+                        if method == "manual"
+                        else [str(tool), "release", "--snapshot", "--clean", "--skip=publish"]
+                    )
+                    failure_started = time.monotonic()
+                    failed = subprocess.run(
+                        failure_command, cwd=project, env={**env, **method_env},
+                        capture_output=True, text=True, timeout=180,
+                    )
+                    failure_seconds = time.monotonic() - failure_started
+                    assert failed.returncode != 0, "broken source unexpectedly built"
+                    assert "repotidyMissingSymbol" in failed.stdout + failed.stderr, (
+                        failed.stdout + failed.stderr
+                    )[-8000:]
+                    assert not list(dist.rglob("*.tar.gz")), "failed build produced a release archive"
+                    assert sha(prior_package) == prior_digest
+                    report["failure_recovery"].append({
+                        "method": method, "attempted_version": version,
+                        "failure_seconds": failure_seconds, "failure_exit": failed.returncode,
+                        "compiler_fault_observed": True, "failed_archive_absent": True,
+                        "retained_prior_checksum_verified": True,
+                        "failed_invocations": 1, "retry_verified": False,
+                    })
+                    # Do not mistake files left by the failed attempt for new evidence.
+                    if dist.exists():
+                        shutil.rmtree(dist)
                 (project / "main.go").write_text('package main\nimport "fmt"\nfunc main(){fmt.Println("' + version + '")}\n')
                 run("git", "add", ".", cwd=project)
                 run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -126,14 +171,34 @@ checksum:
                              "packaging_operations": operations, "archive_bytes": package.stat().st_size,
                              "checksum_verified": True, "binary_version_verified": True,
                              "archive_name": package.name, "archive_contents": contents})
+                if prior_package is None:
+                    retained = root / (method + "-retained")
+                    retained.mkdir()
+                    prior_package = retained / package.name
+                    shutil.copyfile(package, prior_package)
+                    prior_digest = sha(package)
+                    assert sha(prior_package) == prior_digest
+                else:
+                    recovery = report["failure_recovery"][-1]
+                    assert recovery["method"] == method
+                    assert sha(prior_package) == prior_digest
+                    recovery.update({
+                        "retry_verified": True, "retry_seconds": elapsed,
+                        "retry_packaging_operations": operations,
+                        "configuration_reused": (project / ".goreleaser.yaml").read_text() == config,
+                        "prior_checksum_after_retry_verified": True,
+                    })
         assert len(rows) == 4
+        assert len(report["failure_recovery"]) == 2
+        assert all(row["retry_verified"] and row["configuration_reused"]
+                   for row in report["failure_recovery"])
 
 
 def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     evidence = Path("evidence")
     evidence.mkdir(exist_ok=True)
-    report = {"scope": "synthetic Go packaging only; no registry, signing, RepoTidy timing or human time comparison",
+    report = {"scope": "synthetic Go packaging and compiler-failure recovery only; no registry, signing, RepoTidy timing or human time comparison",
               "rows": []}
     try:
         compare(report)
