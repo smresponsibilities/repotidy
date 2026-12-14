@@ -296,3 +296,7 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 - Owner/external dependency: Explicit approval of exact release tag/tree/artifact digests, package targets and external distribution PRs; no implied approval.
 - Batch result: No new implementation or certification for this criterion in this batch.
 
+
+## Successor CI reconciliation
+
+[Run 49296683431](https://github.com/smresponsibilities/repotidy/actions/runs/49296683431) and [run 49296866179](https://github.com/smresponsibilities/repotidy/actions/runs/49296866179) stopped before compilation at strict formatting. Exact logged diff in `crates/core/src/attention_store.rs:249` corrected by [a8cb309](https://github.com/smresponsibilities/repotidy/commit/a8cb309bbd80a5289cfae069c3e83d08bd94cb5a). No gate weakened. Comparator jobs skipped, not passed or failed on their own assertions. Successor validation required. No criterion promotion.
