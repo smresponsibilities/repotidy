@@ -198,7 +198,9 @@ impl Journal {
         Ok(self
             .conn
             .query_row(
-                "SELECT state FROM rehearsal WHERE nonce=?1 AND plan=?2 AND target=?3",
+                "SELECT CASE WHEN typeof(state)='text' AND state IN
+                    ('pending','uncertain','succeeded','failed') THEN state ELSE NULL END
+                 FROM rehearsal WHERE nonce=?1 AND plan=?2 AND target=?3",
                 params![plan.nonce, plan.digest(), target_key(plan)],
                 |row| row.get(0),
             )
@@ -638,6 +640,56 @@ mod tests {
         journal
             .reconcile_fixture(&plan, &input.target, Some(true))
             .unwrap();
+    }
+
+    #[test]
+    fn rehearsal_confirmation_cannot_cross_scope_or_recovery_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal.db");
+        let input = fixture();
+        let decision = evaluate(&input, 20);
+        let plan = Plan::prepare(&decision, Action::Archive, &"1".repeat(64), 20, 90).unwrap();
+        let mut journal = Journal::open(&path).unwrap();
+        for gate in [
+            crate::retention::Gate::BackupManifest,
+            crate::retention::Gate::RestoreVerified,
+        ] {
+            let mut replacement = input.clone();
+            replacement
+                .evidence
+                .iter_mut()
+                .find(|row| row.gate == gate)
+                .unwrap()
+                .id = "replacement-recovery-receipt".into();
+            let updated = evaluate(&replacement, 20);
+            let updated_plan =
+                Plan::prepare(&updated, Action::Archive, &"2".repeat(64), 20, 90).unwrap();
+            assert_ne!(updated_plan.digest(), plan.digest());
+            assert_eq!(
+                journal.begin(&plan, &decision, &replacement, &plan.confirmation(), 21),
+                Err(JournalError::Blocked)
+            );
+            assert_eq!(
+                journal.begin(&updated_plan, &updated, &replacement, &plan.confirmation(), 21),
+                Err(JournalError::Blocked)
+            );
+            assert_eq!(journal.state(&updated_plan).unwrap(), None);
+        }
+        let mut moved = input.clone();
+        moved.scope = "other-account-selection".into();
+        for row in &mut moved.evidence {
+            row.scope = moved.scope.clone();
+        }
+        let changed = evaluate(&moved, 20);
+        let changed_plan =
+            Plan::prepare(&changed, Action::Archive, &"3".repeat(64), 20, 90).unwrap();
+        assert_ne!(changed_plan.digest(), plan.digest());
+        assert_eq!(
+            journal.begin(&changed_plan, &changed, &moved, &plan.confirmation(), 21),
+            Err(JournalError::Blocked)
+        );
+        assert_eq!(journal.state(&plan).unwrap(), None);
+        assert_eq!(journal.state(&changed_plan).unwrap(), None);
     }
 
     #[test]

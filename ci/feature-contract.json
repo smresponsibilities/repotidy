@@ -204,6 +204,7 @@
     "recovery_export": [
       "recovery_export::tests::recover_backup_without_original_key_store",
       "recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys",
+      "recovery_export::tests::independent_recovery_receipt_refuses_same_snapshot_different_capture",
       "recovery_export::tests::portable_export_no_clobber_and_independent_recovery"
     ],
     "required_checks": [
@@ -277,6 +278,7 @@
     "mutation_rehearsal": [
       "mutation_rehearsal::tests::uncertain_rehearsal_refuses_persisted_target_drift",
       "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry",
+      "mutation_rehearsal::tests::rehearsal_confirmation_cannot_cross_scope_or_recovery_binding",
       "mutation_rehearsal::tests::concurrent_rehearsal_initialization_and_target_claim_are_serialized"
     ],
     "registry": [

@@ -204,12 +204,42 @@ pub fn portable_rehearsal_report(
     let missing = manifest
         .missing(&snapshot)
         .map_err(|_| StreamError::Invalid)?;
+    // Bind the independently replayed bytes and authenticated manifest, not
+    // a path, marker, or caller assertion. This is an integrity receipt,
+    // not a signature, provider timestamp, or deletion authorization.
+    let sha256 = |bytes: &[u8]| -> String {
+        ring::digest::digest(&ring::digest::SHA256, bytes)
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| StreamError::Invalid)?;
+    let manifest_sha256 = sha256(&manifest_bytes);
+    let key_package_sha256 = sha256(&package);
+    let binding = serde_json::to_vec(&(
+        "repotidy-independent-recovery-v1",
+        snapshot,
+        &manifest_sha256,
+        &key_package_sha256,
+    ))
+    .map_err(|_| StreamError::Invalid)?;
     Ok(serde_json::json!({
         "schema_version":1,
         "completeness":"partial",
         "manifest_authenticated":true,
         "declared_artifacts_rehearsed":true,
         "key_package_reconciled":true,
+        "recovery_receipt":{
+            "scope":"selected_local_snapshot_and_key_package_only",
+            "manifest_sha256":manifest_sha256,
+            "key_package_sha256":key_package_sha256,
+            "binding_sha256":sha256(&binding),
+            "provider_scope_verified":false,
+            "capture_freshness_verified":false,
+            "receipt_signature_verified":false,
+            "retention_authorized":false
+        },
         "selected_release_asset_set_verified":manifest.semantic_components.contains(&crate::backup_manifest::Component::ReleaseAssets),
         "selected_forge_metadata_structure_verified":manifest.semantic_components.contains(&crate::backup_manifest::Component::ForgeMetadata),
         "provider_provenance_verified":false,
@@ -439,6 +469,67 @@ mod tests {
     }
 
     #[test]
+    fn independent_recovery_receipt_refuses_same_snapshot_different_capture() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("fixture");
+        let scratch = root.path().join("scratch");
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let package = root.path().join("keys.sealed");
+        let git = root.path().join("unused-git");
+        std::fs::create_dir(&scratch).unwrap();
+        let snapshot = [9; 32];
+        let mut receipts = Vec::new();
+        let mut packages = Vec::new();
+        for (capture, content) in [(&first, b"first".as_slice()), (&second, b"second".as_slice())] {
+            std::fs::write(&source, content).unwrap();
+            let mut keys = BTreeMap::new();
+            let manifest = capture_selected(
+                snapshot,
+                capture,
+                &[(Component::ReleaseAssets, source.as_path())],
+                |id, key| {
+                    keys.insert(*id, Zeroizing::new(*key));
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let sealed = export_keys(&manifest, |id| {
+                keys.get(id)
+                    .map(|key| Zeroizing::new(**key))
+                    .ok_or(StreamError::Recovery)
+            })
+            .unwrap();
+            drop(keys);
+            std::fs::write(&package, &sealed.ciphertext).unwrap();
+            let report = portable_rehearsal_report(
+                snapshot,
+                capture,
+                &scratch,
+                &git,
+                &package,
+                &sealed.recovery_key[..],
+            )
+            .unwrap();
+            receipts.push(report["recovery_receipt"].clone());
+            packages.push(sealed);
+        }
+        assert_ne!(receipts[0]["binding_sha256"], receipts[1]["binding_sha256"]);
+        assert_ne!(receipts[0]["manifest_sha256"], receipts[1]["manifest_sha256"]);
+        std::fs::write(&package, &packages[0].ciphertext).unwrap();
+        assert!(portable_rehearsal_report(
+            snapshot,
+            &second,
+            &scratch,
+            &git,
+            &package,
+            &packages[0].recovery_key[..],
+        )
+        .is_err());
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    }
+
+    #[test]
     fn portable_rehearsal_reports_missing_and_refuses_bad_keys() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("fixture");
@@ -500,6 +591,11 @@ mod tests {
         std::fs::write(&package_path, &package.ciphertext).unwrap();
         assert_eq!(run(&*package.recovery_key).unwrap(), report);
         assert_eq!(report["key_package_reconciled"], true);
+        let receipt = &report["recovery_receipt"];
+        assert_eq!(receipt["binding_sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(receipt["provider_scope_verified"], false);
+        assert_eq!(receipt["capture_freshness_verified"], false);
+        assert_eq!(receipt["retention_authorized"], false);
         assert_eq!(report["missing_components"].as_array().unwrap().len(), 7);
         assert_eq!(report["complete_backup"], false);
         assert_eq!(report["retention_authorized"], false);
