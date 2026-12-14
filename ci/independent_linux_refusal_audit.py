@@ -15,6 +15,8 @@ import tempfile
 
 TRACE = re.compile(rb"RTTRACE syscalls=(\d+) network=(\d+) spawn=(\d+) fs_mutation_attempts=(\d+) exec=(\d+) stdin_reads=(\d+) exit=(\d+)")
 SENTINEL = b"FAKE_REPOTIDY_AUDIT_SENTINEL_47\n"
+CREDENTIAL = re.compile(rb"RTCREDENTIAL opens=(\d+)")
+CANARY = b"FAKE_FILE_ONLY_REPOTIDY_CANARY_91"
 
 
 def main():
@@ -37,6 +39,14 @@ def main():
         tracer = root / "trace"
         subprocess.run([shutil.which("cc") or "cc", "-Wall", "-Wextra", "-Werror", "-O2", str(Path(__file__).with_name("linux_refusal_trace.c")), "-o", str(tracer)], check=True, timeout=30)
         env = {"HOME": str(fixture), "PATH": "/usr/bin:/bin", "TERM": "dumb", "GITHUB_ACTIONS": "true", "XDG_CONFIG_HOME": str(fixture / "config"), "XDG_DATA_HOME": str(fixture / "data")}
+        config = fixture / "config" / "gh"
+        config.mkdir(parents=True)
+        canaries = [fixture / ".git-credentials", fixture / ".netrc", config / "hosts.yml"]
+        for canary in canaries:
+            canary.write_bytes(CANARY)
+            canary.chmod(0o600)
+        env["GH_TOKEN"] = "FAKE_ENV_ONLY_REPOTIDY_CANARY_92"
+        env["GITHUB_TOKEN"] = env["GH_TOKEN"]
         token = ["--token-stdin", "--json"]
         live = [["scan"], ["scan-graphql"], ["pulls"], ["attention", "5"], ["pull-threads", "fixture/repo", "42", "1"], ["pull-checks", "fixture/repo", "42", "1"], ["winget-manifest", "Fixture.Package", "1.0.0"], ["winget-presence", "Fixture.Package", "1.0.0"], ["winget-content", "Fixture.Package", "1.0.0"], ["scoop-manifest", "main", "fixture"], ["inspect", "fixture/repo", "42"], ["network", "fixture/repo", "42", "5"], ["transfer-preflight", "fixture/repo", "42", "target", "repo"], ["release", "inspect", "fixture/repo", "42", "1"]]
         package = ["package-target", "package-presence", "package-history", "package-first-add"]
@@ -101,14 +111,25 @@ def main():
         for command, expected in cases:
             result = subprocess.run([str(tracer), str(exe), *command], cwd=fixture, env=env, input=SENTINEL, capture_output=True, timeout=15)
             match = TRACE.search(result.stderr)
-            if not match:
+            credential = CREDENTIAL.search(result.stderr)
+            if not match or not credential:
                 raise RuntimeError(f"Missing tracer result: {command}")
+            if int(credential.group(1)) != 0:
+                raise RuntimeError(f"Credential canary open attempted: {command}")
             values = tuple(map(int, match.groups()))
-            if result.returncode != expected or values[1:] != (0, 0, 0, 1, 0, expected) or SENTINEL.strip() in result.stdout + result.stderr:
+            if result.returncode != expected or values[1:] != (0, 0, 0, 1, 0, expected) or any(secret in result.stdout + result.stderr for secret in (SENTINEL.strip(), CANARY, env["GH_TOKEN"].encode())):
                 raise RuntimeError(f"Refusal regression: {command}: {values}, exit {result.returncode}")
-            rows.append({"command": command, "expected_exit": expected, "syscall_entries": values[0], "network": 0, "spawn": 0, "fs_mutation_attempts": 0, "stdin_reads": 0})
-        if {p.name for p in fixture.iterdir()} != {"repotidy"}:
+            rows.append({"command": command, "expected_exit": expected, "syscall_entries": values[0], "network": 0, "spawn": 0, "fs_mutation_attempts": 0, "stdin_reads": 0, "credential_canary_opens": 0})
+        if {p.relative_to(fixture).as_posix() for p in fixture.rglob("*")} != {"repotidy", ".git-credentials", ".netrc", "config", "config/gh", "config/gh/hosts.yml"}:
             raise RuntimeError("Unexpected fixture files")
+        if any(path.read_bytes() != CANARY for path in canaries):
+            raise RuntimeError("Credential canary changed")
+        canary_probe = subprocess.run([str(tracer), "/usr/bin/python3", "-c",
+                                       'from pathlib import Path; [p.read_bytes() for p in (Path(".git-credentials"),Path(".netrc"),Path("config/gh/hosts.yml"))]'],
+                                      cwd=fixture, env=env, capture_output=True, timeout=15)
+        match = CREDENTIAL.search(canary_probe.stderr)
+        if canary_probe.returncode != 0 or not match or int(match.group(1)) != 3:
+            raise RuntimeError("Credential path calibration failed")
         if view.read_bytes() != view_bytes:
             raise RuntimeError("Attention view changed during refusal audit")
         # Positive control: unconnected socket, synthetic stdin and disposable file.
@@ -137,7 +158,7 @@ def main():
         fork = subprocess.run([str(tracer), "/usr/bin/python3", "-c", "import os; os.fork()"], cwd=fixture, env=env, capture_output=True, timeout=15)
         if fork.returncode != 126:
             raise RuntimeError("Fork positive control failed")
-        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}, "calibration": probe_rows}, indent=2))
+        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}, "calibration": probe_rows, "credential_canary_calibration": 3}, indent=2))
 
 
 if __name__ == "__main__":
