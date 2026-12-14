@@ -184,6 +184,14 @@ impl Dashboard {
     /// Explicit imported observations are rendered as stale, never current tasks.
     pub fn with_attention(mut self, report: &Value) -> Self {
         self.rows[5] = vec!["UNVERIFIED IMPORT: current actor UNKNOWN".into()];
+        if report["scope"] != serde_json::json!(self.snapshot.scope)
+            || report["completeness"] != "historical"
+            || report["live_authority"] != false
+            || report["remote_mutation"] != false
+        {
+            self.rows[5].push("UNKNOWN: historical scope or provenance mismatch".into());
+            return self;
+        }
         if let Some(rows) = report["rows"].as_array() {
             for row in rows.iter().take(1000) {
                 let field = |name: &str| inert(row[name].as_str().unwrap_or("unknown"));
@@ -789,6 +797,8 @@ mod tests {
     fn historical_attention_keeps_unknown_visible_during_search() {
         let snapshot = crate::report::demo();
         let report = serde_json::json!({
+            "scope":snapshot.scope,"completeness":"historical",
+            "live_authority":false,"remote_mutation":false,
             "rows":[
                 {"historical_actor":"contributor","historical_action":"review_requested",
                  "path":"fixture/repo","number":7,"observed_at_unix":10},
@@ -818,6 +828,32 @@ mod tests {
         assert!(!filtered.contains("fixture/other"));
         assert_eq!(dashboard.rows[5].len(), 3);
         assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn attention_renderer_refuses_other_scope_and_asserted_authority() {
+        let snapshot = crate::report::demo();
+        let original = serde_json::json!({
+            "scope":snapshot.scope,"completeness":"historical",
+            "live_authority":false,"remote_mutation":false,
+            "rows":[{"path":"fixture/private-other-scope","number":7,
+                     "historical_action":"review_requested","historical_actor":"contributor"}]
+        });
+        for (field, value) in [
+            ("scope", serde_json::json!(null)),
+            ("completeness", serde_json::json!("complete")),
+            ("live_authority", serde_json::json!(true)),
+            ("remote_mutation", serde_json::json!(true)),
+        ] {
+            let mut changed = original.clone();
+            changed[field] = value;
+            let mut dashboard =
+                Dashboard::new(&snapshot, None, None, None).with_attention(&changed);
+            assert!(dashboard.select_view("Attention"));
+            let rendered = render_text(&dashboard, 100, 18).unwrap();
+            assert!(rendered.contains("UNKNOWN"));
+            assert!(!rendered.contains("private-other-scope"));
+        }
     }
 
     #[test]
