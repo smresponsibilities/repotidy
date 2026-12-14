@@ -506,11 +506,9 @@ impl Github {
                 PrState::ClosedUnmerged => action = "closed_unmerged",
                 PrState::Open if pr.draft => action = "draft",
                 PrState::Open => {
-                    let mut observed_wait = None;
+                    let mut observed_check = None;
                     let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
-                        if evidence.check.value == Check::Approval(Actor::Unknown) {
-                            observed_wait = Some(evidence.check.observed_at);
-                        }
+                        observed_check = Some((evidence.check.value, evidence.check.observed_at));
                         self.required_head_evidence(pr)
                             .map(|policy| (evidence, policy))
                     });
@@ -530,6 +528,10 @@ impl Github {
                                 action = "required_head_check_failed";
                                 action_source = "required_head_policy";
                                 action_observed_at = policy.observed_at;
+                            } else if evidence.check.value == Check::Failed(Actor::Unknown) {
+                                action = "observed_head_check_failed";
+                                action_source = "check";
+                                action_observed_at = evidence.check.observed_at;
                             } else if evidence.check.value == Check::Approval(Actor::Unknown) {
                                 action = "observed_head_deployment_waiting";
                                 action_source = "check";
@@ -559,12 +561,25 @@ impl Github {
                             }
                         }
                         Err(failure) => {
-                            if let Some(at) =
-                                observed_wait.filter(|_| failure == Failure::Forbidden)
+                            // Missing branch-policy permission does not negate a
+                            // revalidated positive observation; never infer that
+                            // the failed check is required or assign an actor.
+                            if let Some((check, at)) =
+                                observed_check.filter(|_| failure == Failure::Forbidden)
                             {
-                                action = "observed_head_deployment_waiting";
-                                action_source = "check";
-                                action_observed_at = at;
+                                match check {
+                                    Check::Failed(Actor::Unknown) => {
+                                        action = "observed_head_check_failed";
+                                        action_source = "check";
+                                        action_observed_at = at;
+                                    }
+                                    Check::Approval(Actor::Unknown) => {
+                                        action = "observed_head_deployment_waiting";
+                                        action_source = "check";
+                                        action_observed_at = at;
+                                    }
+                                    _ => {}
+                                }
                             }
                             warnings.push(failure);
                         }
@@ -732,6 +747,7 @@ pub fn historical_attention(
                         | "draft"
                         | "review_requested"
                         | "required_head_check_failed"
+                        | "observed_head_check_failed"
                         | "observed_head_check_running"
                         | "observed_head_deployment_waiting"
                 )
@@ -740,6 +756,7 @@ pub fn historical_attention(
         let (expected_source, expected_actor) = match action {
             "review_requested" => ("review", "contributor"),
             "required_head_check_failed" => ("required_head_policy", "unknown"),
+            "observed_head_check_failed" => ("check", "unknown"),
             "observed_head_check_running" => ("check", "automation"),
             "observed_head_deployment_waiting" => ("check", "unknown"),
             "merged" => ("pull", "none"),
@@ -755,8 +772,10 @@ pub fn historical_attention(
         });
         // Legacy actions may lack provenance. Deployment waiting was
         // introduced with provenance, so it has no legacy exception.
-        if action == "observed_head_deployment_waiting"
-            || row.get("action_source").is_some()
+        if matches!(
+            action,
+            "observed_head_deployment_waiting" | "observed_head_check_failed"
+        ) || row.get("action_source").is_some()
             || row.get("action_observed_at_unix").is_some()
         {
             let action_time = row["action_observed_at_unix"]
@@ -1219,6 +1238,7 @@ mod deployment_wait_tests {
                 "unknown",
             ),
             ("observed_head_check_running", "check", "automation"),
+            ("observed_head_check_failed", "check", "unknown"),
             ("observed_head_deployment_waiting", "check", "unknown"),
         ] {
             let mut report = serde_json::json!({
