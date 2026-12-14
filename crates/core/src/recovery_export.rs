@@ -738,7 +738,7 @@ mod tests {
             refuse(invalid);
         }
         let mut invalid = Zeroizing::new(records.to_vec());
-        invalid.pop();
+        assert!(invalid.pop().is_some());
         refuse(invalid);
         let mut invalid = Zeroizing::new(records.to_vec());
         invalid.push(0);
