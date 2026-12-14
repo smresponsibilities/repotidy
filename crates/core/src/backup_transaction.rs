@@ -1,6 +1,6 @@
 //! Authenticated, manifest-last selected-artifact transactions.
 //! Explicit trusted private paths only. No deletion or live-tree traversal.
-use crate::backup::{hash_artifact, verify_artifact};
+use crate::backup::hash_artifact;
 use crate::backup_crypto::Purpose;
 use crate::backup_manifest::{BackupManifest, Component, Coverage};
 use crate::backup_stream::{restore_file, seal_file, StreamError, MAX_ARTIFACT};
@@ -216,12 +216,15 @@ fn rehearse_impl(
         let source = capture.join(format!("{label}.sealed"));
         match &row.coverage {
             Coverage::Declared { artifact } => {
-                verify_artifact(&source, artifact, MAX_CIPHER)
-                    .map_err(|_| StreamError::Authentication)?;
+                if artifact.bytes > MAX_CIPHER {
+                    return Err(StreamError::Oversized);
+                }
                 let id = context(&snapshot, label);
                 let restored = scratch.path().join(label);
                 let recovery = load(&id)?;
-                restore_file(&source, &restored, purpose, &id, &recovery)?;
+                crate::backup_stream::restore_file_verified(
+                    &source, &restored, purpose, &id, &recovery, artifact,
+                )?;
                 if row.component == Component::Ledger {
                     let digest =
                         hash_artifact(&restored, MAX_ARTIFACT).map_err(|_| StreamError::Io)?;
