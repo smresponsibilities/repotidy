@@ -1834,12 +1834,26 @@ fn validate_preview_binding(
     let digest = preview["local_artifact"]["sha256"]
         .as_str()
         .ok_or(Failure::Malformed)?;
+    let repo: crate::inventory::RepoId =
+        serde_json::from_value(preview["product"].clone()).map_err(|_| Failure::Malformed)?;
+    let repository = preview["repository"].as_str().ok_or(Failure::Malformed)?;
+    let size = preview["local_artifact"]["bytes"]
+        .as_u64()
+        .ok_or(Failure::Malformed)?;
+    if repo.host() != "github.com"
+        || !crate::inventory::valid_path(repository)
+        || version.is_empty()
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(Failure::Malformed);
+    }
     let tag = format!("v{version}");
     let provider_digest = format!("sha256:{digest}");
     if preview["product"] != evidence["repository"]
         || preview["repository"] != evidence["repository_path"]
         || evidence["release"]["tag_name"].as_str() != Some(tag.as_str())
-        || preview["local_artifact"]["bytes"] != evidence["asset"]["size"]
+        || evidence["asset"]["size"].as_u64() != Some(size)
         || evidence["asset"]["digest"].as_str() != Some(provider_digest.as_str())
         || evidence["asset_bytes_verified"] != true
         || evidence["checksum_list_verified"] != true
@@ -2283,6 +2297,69 @@ mod tests {
                 Err(Failure::EvidenceChanged)
             );
         }
+    }
+
+    #[test]
+    fn preview_binding_rejects_missing_identity_size_digest_and_verification_flags() {
+        let preview = serde_json::json!({
+            "product":{"host":"github.com","provider_id":42},
+            "repository":"fixture/product","version":"1.2.3",
+            "local_artifact":{"bytes":12,"sha256":"a".repeat(64)}
+        });
+        let evidence = serde_json::json!({
+            "repository":preview["product"],"repository_path":"fixture/product",
+            "release":{"tag_name":"v1.2.3"},
+            "asset":{"size":12,"digest":format!("sha256:{}", "a".repeat(64))},
+            "asset_bytes_verified":true,"checksum_list_verified":true,
+            "release_metadata_rechecked":true
+        });
+        for (field, counterpart) in [
+            ("product", "repository"),
+            ("repository", "repository_path"),
+        ] {
+            let mut bad = preview.clone();
+            let mut observed = evidence.clone();
+            bad.as_object_mut().unwrap().remove(field);
+            observed.as_object_mut().unwrap().remove(counterpart);
+            assert_eq!(
+                validate_preview_binding(&bad, &observed),
+                Err(Failure::Malformed)
+            );
+        }
+        let mut bad = preview.clone();
+        let mut observed = evidence.clone();
+        bad["local_artifact"]["bytes"] = serde_json::Value::Null;
+        observed["asset"]["size"] = serde_json::Value::Null;
+        assert_eq!(
+            validate_preview_binding(&bad, &observed),
+            Err(Failure::Malformed)
+        );
+        bad = preview.clone();
+        bad["local_artifact"]["sha256"] = "not-a-hash".into();
+        observed = evidence.clone();
+        observed["asset"]["digest"] = "sha256:not-a-hash".into();
+        assert_eq!(
+            validate_preview_binding(&bad, &observed),
+            Err(Failure::Malformed)
+        );
+        for field in [
+            "asset_bytes_verified",
+            "checksum_list_verified",
+            "release_metadata_rechecked",
+        ] {
+            let mut changed = evidence.clone();
+            changed.as_object_mut().unwrap().remove(field);
+            assert_eq!(
+                validate_preview_binding(&preview, &changed),
+                Err(Failure::EvidenceChanged)
+            );
+        }
+        let mut changed = evidence.clone();
+        changed["asset"]["digest"] = format!("sha256:{}", "b".repeat(64)).into();
+        assert_eq!(
+            validate_preview_binding(&preview, &changed),
+            Err(Failure::EvidenceChanged)
+        );
     }
 
     #[test]
