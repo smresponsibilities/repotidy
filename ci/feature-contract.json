@@ -8,7 +8,8 @@
       "attention_store::tests::immutable_attention_store_reopens_isolates_and_refuses_tampering"
     ],
     "backup": [
-      "backup::tests::changed_unique_tag_and_failed_restore_are_blocked"
+      "backup::tests::changed_unique_tag_and_failed_restore_are_blocked",
+      "backup::tests::ref_parser_refuses_invalid_names_zero_and_mixed_object_formats"
     ],
     "backup_crypto": [
       "backup_crypto::tests::every_byte_tamper_and_truncation_rejected",
