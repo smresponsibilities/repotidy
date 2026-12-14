@@ -117,11 +117,27 @@ def main():
         values = tuple(map(int, match.groups())) if match else ()
         if control.returncode != 0 or not values or not (values[1] > 0 and values[3] > 0 and values[5] > 0) or (fixture / "control").read_text() != "fixture":
             raise RuntimeError("Positive control failed")
+        # Isolate each extra monitored class so the original positive control
+        # cannot mask a missing new syscall classification.
+        probes = {
+            "clean": ("pass", (0, 0, 0)),
+            "vectored_stdin": ("import os; os.readv(0,[bytearray(1)])", (0, 0, 1)),
+            "metadata_write": ('import os; os.utime("control",(1,1))', (0, 1, 0)),
+            "socket_option": ("import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.close()", (2, 0, 0)),
+        }
+        probe_rows = {}
+        for name, (script, expected_counts) in probes.items():
+            probe = subprocess.run([str(tracer), "/usr/bin/python3", "-c", script], cwd=fixture, env=env, input=b"x", capture_output=True, timeout=15)
+            probe_match = TRACE.search(probe.stderr)
+            counts = tuple(map(int, probe_match.groups())) if probe_match else ()
+            if probe.returncode != 0 or not counts or (counts[1], counts[3], counts[5]) != expected_counts or counts[2] != 0 or counts[4] != 1:
+                raise RuntimeError(f"Tracer calibration failed: {name}: {counts}")
+            probe_rows[name] = {"network": counts[1], "fs_mutation_attempts": counts[3], "stdin_reads": counts[5]}
         # Fork detection is intentionally fail-closed, not descendant tracing.
         fork = subprocess.run([str(tracer), "/usr/bin/python3", "-c", "import os; os.fork()"], cwd=fixture, env=env, capture_output=True, timeout=15)
         if fork.returncode != 126:
             raise RuntimeError("Fork positive control failed")
-        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}}, indent=2))
+        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}, "calibration": probe_rows}, indent=2))
 
 
 if __name__ == "__main__":
