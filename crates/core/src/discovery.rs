@@ -121,6 +121,13 @@ pub fn discover(
     }
     let mut blocked = Vec::new();
     for p in protected {
+        if !p.is_absolute()
+            || p.ancestors()
+                .any(|part| fs::symlink_metadata(part).map_or(true, |m| linked(&m)))
+        {
+            out.warnings.insert(Warning::RootInvalid);
+            return out;
+        }
         match fs::canonicalize(p) {
             Ok(value) => blocked.push(value),
             Err(_) => {
@@ -286,6 +293,27 @@ mod tests {
         assert_eq!(report["retention_authorized"], false);
         assert_eq!(report["identity_verified"], false);
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn relative_or_linked_registered_protection_refuses_all_traversal() {
+        let root = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(root.path()).unwrap();
+        fs::create_dir_all(base.join("known").join(".git")).unwrap();
+        let result = discover(&base, &[PathBuf::from(".")], 4, 100);
+        assert!(result.warnings.contains(&Warning::RootInvalid));
+        assert_eq!(result.visited, 0);
+        assert!(result.candidates.is_empty());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let link = base.join("registered-link");
+            std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+            let result = discover(&base, &[link], 4, 100);
+            assert!(result.warnings.contains(&Warning::RootInvalid));
+            assert_eq!(result.visited, 0);
+            assert!(result.candidates.is_empty());
+        }
     }
 
     #[test]
