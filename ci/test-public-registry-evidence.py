@@ -61,7 +61,8 @@ class ReplayTests(unittest.TestCase):
         for case in ("outer_digest", "response_digest", "projection", "adapter",
                      "missing_provider", "duplicate_provider", "missing_file",
                      "extra_file", "scope", "bool_timing", "duplicate_key",
-                     "changed_bracket", "duplicate_crate_version", "duplicate_entry"):
+                     "changed_bracket", "duplicate_crate_version", "duplicate_entry",
+                     "wrong_formula_identity", "wrong_cask_tap"):
             with self.subTest(case=case):
                 report, files = fixture()
                 row = report["comparisons"][0]
@@ -99,6 +100,17 @@ class ReplayTests(unittest.TestCase):
                     name = "public-registry-response-crate-after.bin"
                     files[name] = files[name] + b"\n" + files[name]
                     report["comparisons"][2]["response_sha256"] = verifier.digest(files[name])
+                elif case in ("wrong_formula_identity", "wrong_cask_tap"):
+                    kind = "formula" if case == "wrong_formula_identity" else "cask"
+                    row = next(r for r in report["comparisons"] if r["kind"] == kind)
+                    data = json.loads(files[f"public-registry-response-{kind}-before.bin"])
+                    data["name" if kind == "formula" else "tap"] = "other"
+                    raw = json.dumps(data).encode()
+                    for phase in ("before", "after"):
+                        files[f"public-registry-response-{kind}-{phase}.bin"] = raw
+                    row["before_response_sha256"] = row["response_sha256"] = verifier.digest(raw)
+                    for key in ("before_independent_projection", "independent_projection", "adapter_projection"):
+                        row[key] = verifier.comparator.independent(kind, raw)
                 elif case == "duplicate_entry":
                     options["duplicate"] = True
                 with self.assertRaises(ValueError):
