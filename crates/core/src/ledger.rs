@@ -408,10 +408,8 @@ impl PortableLedger {
         for (host, id, parent_host, parent_id, retired) in &self.workspaces {
             let workspace = portable_id(host, id)?;
             db.attach_workspace(&workspace, &portable_id(parent_host, parent_id)?)?;
-            match retired {
-                0 => {}
-                1 => db.retire_workspace(&workspace)?,
-                _ => return Err(LedgerError::Invalid),
+            if !matches!(retired, 0 | 1) {
+                return Err(LedgerError::Invalid);
             }
         }
         for (host, id, name, revision, body) in &self.recipes {
@@ -451,6 +449,13 @@ impl PortableLedger {
                     observed_at: *observed_at,
                 },
             )?;
+        }
+        // Reconstruct historical contribution links before replaying the
+        // final workspace tombstones. This is offline reconstruction only.
+        for (host, id, _, _, retired) in &self.workspaces {
+            if *retired == 1 {
+                db.retire_workspace(&portable_id(host, id)?)?;
+            }
         }
         integrity(&db.conn)?;
         if Self::read(&db.conn)? != *self {
@@ -1241,7 +1246,6 @@ mod tests {
         db.observe_upstream(&upstream, "fixture/old").unwrap();
         db.observe_upstream(&upstream, "fixture/new").unwrap();
         db.attach_workspace(&old, &upstream).unwrap();
-        db.retire_workspace(&old).unwrap();
         db.attach_workspace(&id(3), &upstream).unwrap();
         db.record_recipe(&upstream, "manifest", 1, "private fixture")
             .unwrap();
@@ -1258,6 +1262,7 @@ mod tests {
             },
         )
         .unwrap();
+        db.retire_workspace(&old).unwrap();
         let exported = db.export_portable().unwrap();
         let bytes = exported.json().unwrap();
         let imported = PortableLedger::parse(&bytes).unwrap();
@@ -1430,7 +1435,12 @@ mod tests {
             db.attach_workspace(&id(2), &id(1)),
             Err(LedgerError::Conflict)
         );
-        db.record_contribution(&id(1), 1, &id(100), Some(&id(2)))
+        assert_eq!(
+            db.record_contribution(&id(1), 1, &id(100), Some(&id(2))),
+            Err(LedgerError::Conflict)
+        );
+        db.attach_workspace(&id(3), &id(1)).unwrap();
+        db.record_contribution(&id(1), 1, &id(100), Some(&id(3)))
             .unwrap();
         let old = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
