@@ -355,6 +355,55 @@ mod tests {
     }
 
     #[test]
+    fn cask_platform_overrides_never_imply_inherited_checksum_or_support() {
+        let cask = json!({
+            "token":"fixture","tap":"homebrew/cask","version":"2.0.0","sha256":"a".repeat(64),
+            "variations":{
+                "arm64_sonoma":{"url":"https://example.invalid/arm","sha256":"b".repeat(64)},
+                "big_sur":{"version":"1.0.0","sha256":"c".repeat(64)},
+                "x86_64_linux":{"version":null,"sha256":null},
+                "ventura":{"version":"latest","sha256":"no_check"},
+                "tahoe":{"url":"https://example.invalid/other"}
+            }
+        });
+        let report = brew_summary(cask.to_string().as_bytes(), "cask", "fixture").unwrap();
+        let rows = report["declared_platform_variations"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(report["declared_source_sha256"], "a".repeat(64));
+        assert_eq!(report["platform_variations_resolved"], false);
+        assert_eq!(report["installation_verified"], false);
+        assert_eq!(rows[0]["platform"], "arm64_sonoma");
+        assert_eq!(rows[0]["version_override_present"], false);
+        assert_eq!(rows[0]["declared_version_override"], Value::Null);
+        assert_eq!(rows[0]["declared_checksum_override"], "b".repeat(64));
+        assert_eq!(rows[1]["declared_version_override"], "1.0.0");
+        assert_eq!(rows[2]["checksum_override_present"], false);
+        assert_eq!(rows[2]["declared_checksum_override"], Value::Null);
+        assert_eq!(rows[3]["checksum_override_present"], true);
+        assert_eq!(rows[3]["declared_checksum_override"], Value::Null);
+        assert_eq!(rows[4]["version_override_present"], true);
+        assert_eq!(rows[4]["declared_version_override"], Value::Null);
+        assert!(rows.iter().all(|row| row["artifact_bytes_verified"] == false));
+        assert!(!report.to_string().contains("example.invalid"));
+        for value in [
+            json!([]),
+            json!({"../bad":{}}),
+            json!({"sonoma":null}),
+            json!({"sonoma":{"version":false}}),
+            json!({"sonoma":{"version":" 1.0 "}}),
+            json!({"sonoma":{"sha256":42}}),
+            json!({"sonoma":{"sha256":"bad"}}),
+        ] {
+            let mut malformed = cask.clone();
+            malformed["variations"] = value;
+            assert_eq!(
+                brew_summary(malformed.to_string().as_bytes(), "cask", "fixture"),
+                Err(Failure::Malformed)
+            );
+        }
+    }
+
+    #[test]
     fn crate_index_refuses_ambiguous_build_metadata_and_unknown_schema() {
         let first = json!({
             "name":"fixture","vers":"1.0.7","cksum":"a".repeat(64),"yanked":false
