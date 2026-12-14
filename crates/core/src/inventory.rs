@@ -165,6 +165,7 @@ pub struct ScanSession<'a, P: ReadPages> {
     provider: &'a mut P,
     inventory: Inventory,
     seen: BTreeSet<String>,
+    paths: BTreeSet<String>,
     cursor: Option<String>,
     paused: bool,
     terminal: bool,
@@ -181,6 +182,7 @@ impl<'a, P: ReadPages> ScanSession<'a, P> {
                 failure: Some(Failure::PageBudget),
             },
             seen: BTreeSet::new(),
+            paths: BTreeSet::new(),
             cursor: None,
             paused: true,
             terminal: false,
@@ -193,6 +195,10 @@ impl<'a, P: ReadPages> ScanSession<'a, P> {
         }
         self.paused = false;
         self.inventory.failure = None;
+        if self.inventory.scope.selection == 0 {
+            self.stop(Some(Failure::Forbidden));
+            return &self.inventory;
+        }
         for _ in 0..page_budget {
             if self.inventory.pages >= 10000 {
                 self.stop(Some(Failure::PageBudget));
@@ -214,7 +220,9 @@ impl<'a, P: ReadPages> ScanSession<'a, P> {
                     Some(Failure::WrongHost)
                 } else if !valid_path(&repo.path) {
                     Some(Failure::InvalidPath)
-                } else if self.inventory.repositories.contains_key(&repo.id) {
+                } else if self.inventory.repositories.contains_key(&repo.id)
+                    || !self.paths.insert(repo.path.to_ascii_lowercase())
+                {
                     Some(Failure::DuplicateIdentity)
                 } else {
                     None
@@ -233,7 +241,7 @@ impl<'a, P: ReadPages> ScanSession<'a, P> {
                 Continuation::Invalid(failure) => self.stop(Some(failure)),
                 Continuation::Missing => self.stop(Some(Failure::MissingCursor)),
                 Continuation::Next(next) => {
-                    if next.is_empty() || next.len() > 2048 {
+                    if next.is_empty() || next.len() > 2048 || next.chars().any(char::is_control) {
                         self.stop(Some(Failure::MissingCursor));
                     } else if !self.seen.insert(next.clone()) {
                         self.stop(Some(Failure::RepeatedCursor));
