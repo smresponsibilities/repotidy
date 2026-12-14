@@ -253,7 +253,8 @@
     ],
     "registry": [
       "registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata",
-      "registry::tests::registry_refuses_malformed_metadata_instead_of_reporting_missing_fields"
+      "registry::tests::registry_refuses_malformed_metadata_instead_of_reporting_missing_fields",
+      "registry::tests::crate_index_refuses_ambiguous_build_metadata_and_unknown_schema"
     ]
   },
   "journeys": {
