@@ -2462,6 +2462,37 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_first_page_failure_is_not_empty_success() {
+        for (status, header, failure) in [
+            (401, "", Failure::Unauthorized),
+            (403, "", Failure::Forbidden),
+            (403, "X-RateLimit-Remaining: 0\r\n", Failure::RateLimited),
+            (404, "", Failure::NotFound),
+            (429, "", Failure::RateLimited),
+            (503, "", Failure::Unavailable),
+        ] {
+            let m = mock(vec![actor(), (status, header.into(), String::new())]);
+            let mut provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let scope = provider.scope();
+            let inventory = scan(&mut provider, scope.clone(), 10);
+            assert_eq!(inventory.scope, scope);
+            assert_eq!(inventory.failure, Some(failure));
+            assert_eq!(inventory.pages, 0);
+            assert!(inventory.repositories.is_empty());
+            assert!(!inventory.complete());
+            let report = inventory.json();
+            assert_eq!(report["completeness"], "partial");
+            assert_eq!(report["warnings"], serde_json::json!([failure]));
+            assert_eq!(report["remote_mutation"], false);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 2);
+            assert_eq!(trace[0], "GET /user HTTP/1.1");
+            assert!(trace[1].starts_with("GET /user/repos?"));
+            assert!(trace[1].contains("page=1"));
+        }
+    }
+
+    #[test]
     fn hostile_links_and_redirects_are_not_followed() {
         for (status, headers, expected) in [
             (200, "Link: <https://example.invalid/user/repos?page=2>; rel=\"next\"\r\n", Failure::WrongHost),
