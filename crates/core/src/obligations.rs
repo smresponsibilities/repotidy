@@ -730,13 +730,19 @@ impl ReleaseStore {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let prior: Option<String> = tx.query_row(
-            "SELECT payload FROM release_observation WHERE host=?1 AND actor=?2 AND selection=?3 AND product=?4 AND channel=?5 AND package=?6 AND architecture=?7 AND version=?8 AND as_of=?9",
-            params![scope.actor.host(),actor,selection,product,channel,input.mapping.package,architecture,input.release.version,at],
+        // Compare immutable evidence inside SQLite. Never decode an
+        // existing oversized or non-text payload to decide an idempotent retry.
+        let prior: Option<i64> = tx.query_row(
+            "SELECT CASE
+                WHEN typeof(payload)!='text' OR length(CAST(payload AS BLOB))>1048576 THEN -1
+                WHEN CAST(payload AS BLOB)=CAST(?10 AS BLOB) THEN 1 ELSE 0 END
+             FROM release_observation WHERE host=?1 AND actor=?2 AND selection=?3 AND product=?4 AND channel=?5 AND package=?6 AND architecture=?7 AND version=?8 AND as_of=?9",
+            params![scope.actor.host(),actor,selection,product,channel,input.mapping.package,architecture,input.release.version,at,payload],
             |row| row.get(0),
         ).optional()?;
         match prior {
-            Some(old) if old == payload => {}
+            Some(1) => {}
+            Some(-1) => return Err(ReleaseStoreError::Invalid),
             Some(_) => return Err(ReleaseStoreError::Conflict),
             None => {
                 tx.execute(
@@ -1597,19 +1603,28 @@ mod tests {
                 .unwrap();
             assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
         }
-        // The byte bound must also apply to multibyte text and non-text blobs.
+        // The byte bound must also apply to retries, multibyte text and non-text blobs.
+        let retry = serde_json::to_vec(&input).unwrap();
         for oversized in ["x".repeat(1024 * 1024 + 1), "é".repeat(524_289)] {
             store
                 .conn
                 .execute("UPDATE release_observation SET payload=?1", [oversized])
                 .unwrap();
             assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
+            assert_eq!(
+                store.record(&scope, &retry),
+                Err(ReleaseStoreError::Invalid)
+            );
         }
         store
             .conn
             .execute("UPDATE release_observation SET payload=x'7b7d'", [])
             .unwrap();
         assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
+        assert_eq!(
+            store.record(&scope, &retry),
+            Err(ReleaseStoreError::Invalid)
+        );
         store
             .conn
             .execute(
@@ -1617,6 +1632,7 @@ mod tests {
                 [original.to_string()],
             )
             .unwrap();
+        store.record(&scope, &retry).unwrap();
         assert_eq!(
             store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
             "drift"
