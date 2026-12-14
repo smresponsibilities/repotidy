@@ -1104,6 +1104,7 @@ mod thread_binding_tests {
             state: crate::pulls::PrState::Open,
             draft: false,
             mergeable: None,
+            observed_commit_count: None,
             observed_at: 10,
         };
         let mut child = parent.clone();
@@ -1195,6 +1196,7 @@ mod thread_binding_tests {
             state: crate::pulls::PrState::Open,
             draft: false,
             mergeable: None,
+            observed_commit_count: None,
             observed_at: 10,
         };
         let mut report = serde_json::json!({"pull":pull});

@@ -29,6 +29,9 @@ pub struct PrObservation {
     pub state: PrState,
     pub draft: bool,
     pub mergeable: Option<bool>,
+    /// Provider-reported count at the observed head, not review effort or approval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_commit_count: Option<u64>,
     pub observed_at: u64,
 }
 
@@ -114,6 +117,8 @@ struct Detail {
     merged: bool,
     draft: bool,
     mergeable: Option<bool>,
+    #[serde(default)]
+    commits: serde_json::Value,
     base: Base,
     head: Head,
 }
@@ -341,6 +346,7 @@ impl Github {
             state,
             draft: detail.draft,
             mergeable: detail.mergeable,
+            observed_commit_count: detail.commits.as_u64(),
             observed_at: observed_at(),
         })
     }
@@ -489,6 +495,7 @@ mod stack_tests {
             state: PrState::Open,
             draft: false,
             mergeable: None,
+            observed_commit_count: None,
             observed_at: 10,
         }
     }

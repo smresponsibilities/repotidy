@@ -1721,6 +1721,39 @@ mod tests {
     }
 
     #[test]
+    fn authored_pull_commit_count_is_observed_context_not_review_effort() {
+        for (count, expected) in [
+            (None, None),
+            (Some(serde_json::json!(null)), None),
+            (Some(serde_json::json!("12")), None),
+            (Some(serde_json::json!(-1)), None),
+            (Some(serde_json::json!(0)), Some(0)),
+            (Some(serde_json::json!(12)), Some(12)),
+        ] {
+            let mut detail = pr_detail(7, 9);
+            let mut body: serde_json::Value = serde_json::from_str(&detail.2).unwrap();
+            if let Some(value) = count {
+                body["commits"] = value;
+            }
+            detail.2 = body.to_string();
+            let m = mock(vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                detail,
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client.authored_pulls(2, 100);
+            assert!(report.complete());
+            assert_eq!(report.pulls[0].observed_commit_count, expected);
+            assert_eq!(report.pulls[0].head_sha, "a".repeat(40));
+            let output = serde_json::to_value(&report.pulls[0]).unwrap();
+            assert_eq!(output["observed_commit_count"].as_u64(), expected);
+            assert!(output.get("review_effort").is_none());
+            assert_eq!(m.handle.join().unwrap().len(), 3);
+        }
+    }
+
+    #[test]
     fn search_incomplete_cap_and_identity_mismatch_are_partial() {
         let m = mock(vec![
             pr_actor(),
