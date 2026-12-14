@@ -9,7 +9,8 @@
     ],
     "backup": [
       "backup::tests::changed_unique_tag_and_failed_restore_are_blocked",
-      "backup::tests::ref_parser_refuses_invalid_names_zero_and_mixed_object_formats"
+      "backup::tests::ref_parser_refuses_invalid_names_zero_and_mixed_object_formats",
+      "backup::tests::artifact_handle_refuses_size_and_unix_identity_drift"
     ],
     "backup_crypto": [
       "backup_crypto::tests::every_byte_tamper_and_truncation_rejected",
