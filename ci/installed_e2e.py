@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
-from coverage_contract import evaluate_contract
+from coverage_contract import evaluate_contract, rt_case_contract
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -19,6 +19,12 @@ def require_coverage(log, target, out):
               "scope": "implemented core/tested CLI; not live authority or remote mutation"}
     (out / "feature-coverage.json").write_text(json.dumps(result, indent=2))
     assert all(not row["missing"] for row in rows.values()), result
+    cases = rt_case_contract((ROOT / "docs/RT_REGRESSION_EVIDENCE.md").read_text(encoding="utf-8"), passed)
+    (out / "rt-case-coverage.json").write_text(json.dumps({
+        "commit": os.environ["GITHUB_SHA"], "target": target,
+        "scope": "original RT case test execution only; partial and blocked remain unchanged",
+        "cases": cases}, indent=2), encoding="utf-8")
+    assert all(not row["required_missing"] for row in cases.values()), cases
 
 def terminal_pty_smoke(binary, root, out, name):
     """Interactive native terminal lifecycle on POSIX; never an emulated Windows console."""
