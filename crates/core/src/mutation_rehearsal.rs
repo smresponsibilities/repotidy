@@ -72,6 +72,7 @@ impl Plan {
             .filter(|hash| hex(hash, 64))
             .ok_or(JournalError::Blocked)?;
         if now == 0
+            || !crate::retention::decision_is_intact(decision, now)
             || decision.target.host() != "github.com"
             || !hex(nonce, 64)
             || nonce.bytes().all(|b| b == b'0')
@@ -696,6 +697,43 @@ mod tests {
         );
         assert_eq!(journal.state(&plan).unwrap(), None);
         assert_eq!(journal.state(&changed_plan).unwrap(), None);
+    }
+
+    #[test]
+    fn rehearsal_refuses_mutated_public_decision_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = Journal::open(&root.path().join("journal.db")).unwrap();
+        let input = fixture();
+        let decision = evaluate(&input, 20);
+        let nonce = "1".repeat(64);
+        let plan = Plan::prepare(&decision, Action::Archive, &nonce, 20, 90).unwrap();
+        for variant in 0..5 {
+            let mut forged = decision.clone();
+            match variant {
+                0 => forged.target = RepoId::new("github.com", 8).unwrap(),
+                1 => forged.expires_at = Some(1000),
+                2 => forged.plan_sha256 = Some("b".repeat(64)),
+                3 => forged.evidence_ids.clear(),
+                _ => {
+                    forged
+                        .reasons
+                        .insert(crate::retention::Reason::InvalidIdentity);
+                }
+            }
+            assert_eq!(
+                Plan::prepare(&forged, Action::Archive, &nonce, 20, 90),
+                Err(JournalError::Blocked)
+            );
+            assert_eq!(
+                journal.begin(&plan, &forged, &input, &plan.confirmation(), 21),
+                Err(JournalError::Blocked)
+            );
+            assert_eq!(journal.state(&plan).unwrap(), None);
+        }
+        journal
+            .begin(&plan, &decision, &input, &plan.confirmation(), 21)
+            .unwrap();
+        assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("pending"));
     }
 
     #[test]
