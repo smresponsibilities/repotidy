@@ -105,6 +105,12 @@ jobs:
           assert result["positive_control"]["fork_refusal_exit"] == 126
           assert all(result["positive_control"][key] > 0 for key in
                      ("network", "fs_mutation_attempts", "stdin_reads"))
+          assert result["calibration"] == {
+              "clean": {"network": 0, "fs_mutation_attempts": 0, "stdin_reads": 0},
+              "vectored_stdin": {"network": 0, "fs_mutation_attempts": 0, "stdin_reads": 1},
+              "metadata_write": {"network": 0, "fs_mutation_attempts": 1, "stdin_reads": 0},
+              "socket_option": {"network": 2, "fs_mutation_attempts": 0, "stdin_reads": 0},
+          }
           digest = Path("evidence/linux-refusal-binary.sha256").read_text().split()[0]
           assert result["binary_sha256"] == digest
           print(f"{len(cases)} distinct synthetic refusal/offline cases and positive controls passed; "
