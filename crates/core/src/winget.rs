@@ -1446,7 +1446,8 @@ impl Github {
                 "target":asset.target,"evidence":evidence
             }));
         }
-        if before != self.release_report(&input.product, &input.repository, release_id)?
+        let after = self.release_report(&input.product, &input.repository, release_id)?;
+        if !crate::forge_capture::same_release_observation(&before, &after)
             || preview != brew_multi_preview(&config)?
         {
             return Err(Failure::EvidenceChanged);

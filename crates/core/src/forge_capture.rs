@@ -1533,7 +1533,8 @@ impl Github {
         }
         asset.verify_file(artifact, 1024 * 1024 * 1024)?;
         verified_sums(checksums, sums, asset)?;
-        if before != self.release_report(repo, path, release_id)? {
+        let after = self.release_report(repo, path, release_id)?;
+        if !same_release_observation(&before, &after) {
             return Err(Failure::EvidenceChanged);
         }
         Ok(serde_json::json!({
@@ -1705,7 +1706,7 @@ impl Github {
             asset.verify_file(&file, crate::backup_stream::MAX_ARTIFACT)?;
         }
         let after = self.release_report(repo, path, release_id)?;
-        if before["release"] != after["release"] || before["assets"] != after["assets"] {
+        if !same_release_observation(&before, &after) {
             return Err(Failure::EvidenceChanged);
         }
         let metadata = serde_json::json!({
@@ -2157,10 +2158,61 @@ impl Github {
     }
 }
 
+/// Preserve all release bindings while allowing the observation clock to advance.
+pub(crate) fn same_release_observation(
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) -> bool {
+    let (Some(first), Some(second)) = (before.as_object(), after.as_object()) else {
+        return false;
+    };
+    let (Some(start), Some(end)) = (
+        before["observed_at_unix"].as_u64(),
+        after["observed_at_unix"].as_u64(),
+    ) else {
+        return false;
+    };
+    start > 0
+        && end >= start
+        && first.len() == second.len()
+        && first
+            .iter()
+            .all(|(key, value)| key == "observed_at_unix" || second.get(key) == Some(value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backup::hash_artifact;
+
+    #[test]
+    fn release_recheck_accepts_clock_progress_not_binding_drift() {
+        let first = serde_json::json!({
+            "observed_at_unix":100,"account_scope":{"actor":1},
+            "repository":{"id":42},"repository_path":"owner/project",
+            "release":{"id":7,"tag_name":"v1"},"assets":[{"id":9,"digest":"sha256:abc"}],
+            "source":"github_authenticated_release_metadata"
+        });
+        let mut second = first.clone();
+        second["observed_at_unix"] = serde_json::json!(101);
+        assert!(same_release_observation(&first, &second));
+        for (key, value) in [
+            ("account_scope", serde_json::json!({"actor":2})),
+            ("repository", serde_json::json!({"id":43})),
+            ("repository_path", serde_json::json!("other/project")),
+            ("release", serde_json::json!({"id":8,"tag_name":"v1"})),
+            ("assets", serde_json::json!([])),
+            ("source", serde_json::json!("manual")),
+            ("observed_at_unix", serde_json::json!(99)),
+            ("observed_at_unix", serde_json::Value::Null),
+        ] {
+            let mut changed = second.clone();
+            changed[key] = value;
+            assert!(!same_release_observation(&first, &changed));
+        }
+        second.as_object_mut().unwrap().remove("source");
+        assert!(!same_release_observation(&first, &second));
+    }
 
     #[test]
     fn release_asset_requires_provider_digest_and_exact_bytes() {

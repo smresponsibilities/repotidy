@@ -60,6 +60,7 @@
     ],
     "forge_capture": [
       "forge_capture::tests::release_asset_requires_provider_digest_and_exact_bytes",
+      "forge_capture::tests::release_recheck_accepts_clock_progress_not_binding_drift",
       "github::tests::forge_observation_get_only_and_asset_identity_revalidated",
       "github::tests::changed_forge_metadata_refuses_capture_before_key_persistence",
       "github::tests::forge_discussions_paginate_and_bind_parent_without_following_links",

@@ -753,8 +753,11 @@ fn repository_reconciliation_validates_before_auth_and_blocks_live_ci() {
         ]);
         assert_eq!(output.status.code(), Some(code));
     }
-    let root = tempfile::tempdir().unwrap();
-    let db = root.path().join("external.db");
+    let db = std::env::temp_dir().join(format!(
+        "repotidy-external-attempt-{}.db",
+        std::process::id()
+    ));
+    assert!(!db.exists());
     let nonce = "1".repeat(64);
     for (attempt, nonce, code) in [
         ("1", nonce.as_str(), 3),
