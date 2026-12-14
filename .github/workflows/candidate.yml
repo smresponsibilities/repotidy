@@ -102,6 +102,14 @@ jobs:
           assert all(case["syscall_entries"] > 0 for case in cases)
           assert all(case[key] == 0 for case in cases for key in
                      ("network", "spawn", "fs_mutation_attempts", "stdin_reads", "credential_canary_opens"))
+          positive = result["positive_read_only"]
+          assert [row["name"] for row in positive] == ["discover", "registered_discovery", "release_queue"]
+          assert all(row["syscall_entries"] > 0 for row in positive)
+          assert all(row[key] == 0 for row in positive for key in
+                     ("network", "spawn", "fs_mutation_attempts", "credential_canary_opens"))
+          assert positive[0]["stdin_reads"] == positive[2]["stdin_reads"] == 0
+          assert positive[1]["stdin_reads"] > 0
+          print(f"{len(positive)} positive local read-only routes independently traced")
           assert result["credential_canary_calibration"] == 3
           assert result["positive_control"]["fork_refusal_exit"] == 126
           assert all(result["positive_control"][key] > 0 for key in

@@ -147,6 +147,60 @@ def main():
             raise RuntimeError("Unexpected fixture files")
         if any(path.read_bytes() != CANARY for path in canaries):
             raise RuntimeError("Credential canary changed")
+        # Positive read-only routes are separate from refusal counts. Prepare
+        # explicitly synthetic local state outside the traced executions.
+        local = root / "local"
+        local.mkdir()
+        marker = local / ".git"
+        marker.write_bytes(b"gitdir: /untrusted/remote-sentinel")
+        db = root / "positive-release.db"
+        product = {"host":"github.com","provider_id":42}
+        manual = {
+            "schema_version":1,"observed_now":100,"max_age":20,
+            "mapping":{"product":product,"channel":"win_get","package":"Fixture.Package","arch":"x64","stable_only":True,"automatic":False},
+            "release":{"product":product,"version":"1.0","prerelease":False,"artifact":{"arch":"x64","sha256":"a"*64}},
+            "observation":{"channel":"win_get","package":"Fixture.Package","observed_at":95,"publication":"absent","submission":"none_confirmed","install":None,"auto_wait_until":None,"manual_exception":False}
+        }
+        record = subprocess.run([str(exe), "release", "record", "--db", str(db), "--actor", "1", "--selection", "2", "--stdin", "--json"],
+                                cwd=fixture, env=env, input=json.dumps(manual).encode(), capture_output=True, timeout=15)
+        if record.returncode != 2:
+            raise RuntimeError("Cannot prepare synthetic positive release fixture")
+        registry = {"schema_version":1,"selected_machine":"local","machines":[
+            {"id":"local","roots":[str(local)]},{"id":"remote","roots":[str(root/"unobserved")]}],
+            "max_depth":3,"max_entries":100}
+        # Preserve actual bytes and file names, not just syscall counters.
+        before = {str(path.relative_to(root)):hashlib.sha256(path.read_bytes()).hexdigest()
+                  for path in root.rglob("*") if path.is_file()}
+        positive_rows = []
+        for name, command, stdin, needs_stdin in [
+            ("discover", ["discover",str(local),"3","100","--json"], SENTINEL, False),
+            ("registered_discovery", ["discover","registered","--stdin","--json"], json.dumps(registry).encode(), True),
+            ("release_queue", ["release","queue","--db",str(db),"--actor","1","--selection","2","--json"], SENTINEL, False),
+        ]:
+            result = subprocess.run([str(tracer),str(exe),*command],cwd=fixture,env=env,input=stdin,capture_output=True,timeout=15)
+            trace = TRACE.search(result.stderr)
+            credential = CREDENTIAL.search(result.stderr)
+            counts = tuple(map(int,trace.groups())) if trace else ()
+            if (result.returncode != 2 or not counts or counts[0] <= 0 or
+                counts[1:5] != (0,0,0,1) or (counts[5] > 0) != needs_stdin or
+                counts[6] != 2 or not credential or int(credential.group(1)) != 0 or
+                any(secret in result.stdout + result.stderr for secret in (SENTINEL.strip(),CANARY,env["GH_TOKEN"].encode()))):
+                raise RuntimeError(f"Positive read-only trace regression: {name}: {counts}")
+            report = json.loads(result.stdout)
+            if report["remote_mutation"] is not False:
+                raise RuntimeError(f"Unexpected authority: {name}")
+            if name == "discover" and (len(report["candidates"]) != 1 or report["identity_verified"] is not False):
+                raise RuntimeError("Missing marker observation")
+            if name == "registered_discovery" and (report["unobserved_machine_count"] != 1 or report["registered_machine_coverage_verified"] is not False):
+                raise RuntimeError("Missing unavailable-machine evidence")
+            if name == "release_queue" and (len(report["rows"]) != 1 or report["live_authority"] is not False):
+                raise RuntimeError("Missing historical release observation")
+            positive_rows.append({"name":name,"syscall_entries":counts[0],"network":0,"spawn":0,
+                                  "fs_mutation_attempts":0,"stdin_reads":counts[5],"credential_canary_opens":0})
+        after = {str(path.relative_to(root)):hashlib.sha256(path.read_bytes()).hexdigest()
+                 for path in root.rglob("*") if path.is_file()}
+        if before != after:
+            raise RuntimeError("Positive read-only trace changed fixture bytes or names")
         canary_probe = subprocess.run([str(tracer), "/usr/bin/python3", "-c",
                                        'from pathlib import Path; [p.read_bytes() for p in (Path(".git-credentials"),Path(".netrc"),Path("config/gh/hosts.yml"))]'],
                                       cwd=fixture, env=env, capture_output=True, timeout=15)
@@ -181,7 +235,7 @@ def main():
         fork = subprocess.run([str(tracer), "/usr/bin/python3", "-c", "import os; os.fork()"], cwd=fixture, env=env, capture_output=True, timeout=15)
         if fork.returncode != 126:
             raise RuntimeError("Fork positive control failed")
-        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed only; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}, "calibration": probe_rows, "credential_canary_calibration": 3}, indent=2))
+        print(json.dumps({"scope": "Linux x86-64, synthetic CI guard/offline/malformed and positive local read-only routes; selected syscall classes, no live provider, not full security certification", "binary_sha256": args.sha256, "cases": rows[:baseline_count], "extended_cases": rows[baseline_count:], "positive_control": {"network": values[1], "fs_mutation_attempts": values[3], "stdin_reads": values[5], "fork_refusal_exit": fork.returncode}, "calibration": probe_rows, "credential_canary_calibration": 3, "positive_read_only":positive_rows}, indent=2))
 
 
 if __name__ == "__main__":
