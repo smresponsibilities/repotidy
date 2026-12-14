@@ -735,6 +735,27 @@ fn winget_plan_refuses_relative_paths() {
 }
 
 #[test]
+fn repository_reconciliation_validates_before_auth_and_blocks_live_ci() {
+    for (kind, id, path, code) in [
+        ("fork", "42", "target/source", 3),
+        ("transfer", "42", "target/source", 3),
+        ("fork", "0", "target/source", 4),
+        ("transfer", "42", "../source", 4),
+        ("delete", "42", "target/source", 4),
+    ] {
+        let output = invoke(&[
+            "reconcile-repository",
+            kind,
+            id,
+            path,
+            "--token-stdin",
+            "--json",
+        ]);
+        assert_eq!(output.status.code(), Some(code));
+    }
+}
+
+#[test]
 fn transfer_preflight_refuses_invalid_target_before_authentication() {
     let output = invoke(&[
         "transfer-preflight",
