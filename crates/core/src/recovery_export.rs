@@ -488,7 +488,7 @@ mod tests {
             &scratch,
             &git,
             &package_path,
-            &*package.recovery_key,
+            &package.recovery_key[..],
         )
         .is_err());
         let mut tampered = package.ciphertext.clone();
