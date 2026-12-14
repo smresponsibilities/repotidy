@@ -41,6 +41,8 @@ jobs:
         run: python -m unittest discover -s ci -p test_terminal_match.py -v
       - name: Test local package-channel fixture infrastructure
         run: python -m unittest discover -s ci -p test_channel_smoke.py -v
+      - name: Test offline library evidence verifier
+        run: python ci/test-library-evidence-verifier.py -v
       - name: Locked dependency metadata
         run: cargo metadata --locked --format-version 1 > evidence/metadata.json
       - name: Generate and verify locked workspace source SBOM
