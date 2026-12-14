@@ -87,3 +87,16 @@ Session-local `h` cycles terminal default, explicit white-on-black, explicit bla
 
 
 [#335](https://github.com/smresponsibilities/repotidy/actions/runs/48970756008) executed the 560 compact warning assertions and native theme-cycle journeys on all four targets successfully. [#336 ARM native](https://github.com/smresponsibilities/repotidy/actions/runs/48971132708/job/150623261457) subsequently failed to redraw after rapid resize while cycling theme lite. Corrected potential pre-draw size race by tracking CompletedFrame.area; mandatory deterministic TestBackend reproduction authored, pending execution. RT-U28 remains PARTIAL; no human/physical screen or persistent preference certification.
+
+## Exact #513 case reconciliation
+
+[CI #513 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49328163106/job/151789621647) at 5b65b18 individually logged:
+
+- RT-U12: hostile provider title/ref inert in attention projection passed; arbitrary external shell bindings not certified.
+- RT-U15: `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only` passed; local-only coverage does not prove remote default or all refs.
+- RT-U20: `signed_commit_bundle_preserves_signature_and_exact_ref` passed in ordinary and targeted real Git runs; signed-log UI parsing itself remains unimplemented.
+- RT-C07/RT-U03: exact unique refs and recovery faults passed, not complete unpushed-work orchestration.
+- RT-C13/C16/C19: 75 independent synthetic refusals and 5,552 syscall entries passed. Positive real provider coverage and independent security remain open.
+- RT-U29: package target overlap/rename, WinGet pinned file history and Homebrew recipe overlap passed. No real submission.
+
+No compound acceptance promotion. New tests and current exact-head certification pending.
