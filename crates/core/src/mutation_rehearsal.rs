@@ -670,7 +670,13 @@ mod tests {
                 Err(JournalError::Blocked)
             );
             assert_eq!(
-                journal.begin(&updated_plan, &updated, &replacement, &plan.confirmation(), 21),
+                journal.begin(
+                    &updated_plan,
+                    &updated,
+                    &replacement,
+                    &plan.confirmation(),
+                    21
+                ),
                 Err(JournalError::Blocked)
             );
             assert_eq!(journal.state(&updated_plan).unwrap(), None);

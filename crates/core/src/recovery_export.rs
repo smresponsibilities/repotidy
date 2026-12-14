@@ -481,7 +481,10 @@ mod tests {
         let snapshot = [9; 32];
         let mut receipts = Vec::new();
         let mut packages = Vec::new();
-        for (capture, content) in [(&first, b"first".as_slice()), (&second, b"second".as_slice())] {
+        for (capture, content) in [
+            (&first, b"first".as_slice()),
+            (&second, b"second".as_slice()),
+        ] {
             std::fs::write(&source, content).unwrap();
             let mut keys = BTreeMap::new();
             let manifest = capture_selected(
@@ -515,7 +518,10 @@ mod tests {
             packages.push(sealed);
         }
         assert_ne!(receipts[0]["binding_sha256"], receipts[1]["binding_sha256"]);
-        assert_ne!(receipts[0]["manifest_sha256"], receipts[1]["manifest_sha256"]);
+        assert_ne!(
+            receipts[0]["manifest_sha256"],
+            receipts[1]["manifest_sha256"]
+        );
         std::fs::write(&package, &packages[0].ciphertext).unwrap();
         assert!(portable_rehearsal_report(
             snapshot,
