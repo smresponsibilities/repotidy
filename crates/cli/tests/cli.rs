@@ -499,24 +499,35 @@ fn portable_rehearsal_rejects_invalid_expected_binding() {
     let snapshot = "09".repeat(32);
     let zero = "00".repeat(32);
     let uppercase = "AB".repeat(32);
+    let root = std::env::temp_dir();
+    assert!(root.is_absolute());
+    let run = |binding: &str| {
+        Command::new(env!("CARGO_BIN_EXE_repotidy"))
+            .args(["backup", "rehearse-portable", &snapshot])
+            .arg(root.join("unused-capture"))
+            .arg(root.join("unused-scratch"))
+            .arg(root.join("unused-git"))
+            .arg(root.join("unused-package"))
+            .args([
+                "--expect-binding",
+                binding,
+                "--key-stdin",
+                "--trusted",
+                "--json",
+            ])
+            .env("GITHUB_ACTIONS", "true")
+            .output()
+            .unwrap()
+    };
     for binding in ["bad", zero.as_str(), uppercase.as_str()] {
-        let output = invoke(&[
-            "backup",
-            "rehearse-portable",
-            &snapshot,
-            "capture",
-            "scratch",
-            "git",
-            "package",
-            "--expect-binding",
-            binding,
-            "--key-stdin",
-            "--trusted",
-            "--json",
-        ]);
+        let output = run(binding);
         assert_eq!(output.status.code(), Some(4));
         assert!(output.stdout.is_empty());
     }
+    // A well-formed pin reaches the separate CI safety guard.
+    let output = run(&"ab".repeat(32));
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
 }
 
 #[test]
