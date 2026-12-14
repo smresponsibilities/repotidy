@@ -6,7 +6,7 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 
 [CI #480](https://github.com/smresponsibilities/repotidy/actions/runs/49270840547): observed 19 successful jobs, ARM application credential job in progress at recheck; aggregate not yet certified. Linux candidate explicitly passed strict formatting/lint/locked tests, ext4 fault recovery, installed CLI, refusal audit, TUI lifecycle, offline Cargo install and MCP SDK. New competitor harnesses pending actual CI; local Go primitive is not GoReleaser execution. No production release, merge, real credentials in fixtures, or remote mutation.
 
-## 2.4 — PARTIAL
+## 2.4 — PASS (synthetic scope; original entry below is historical)
 
 - Requirement: No access to real account tokens; HTTP trace proves no remote writes. Publish limitations and evidence grade.
 - Implementation: `crates/cli/tests/cli.rs`; `crates/core/src/github.rs`
@@ -26,7 +26,7 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 - Owner/external dependency: Consented pilot only where P0 explicitly requires human evidence; machine checklist first.
 - Batch result: No new implementation or certification for this criterion in this batch.
 
-## 3.2 — PARTIAL
+## 3.2 — PASS (synthetic scope; original entry below is historical)
 
 - Requirement: Successful page followed by error remains partial; positive protection retained; no auth secret leakage, no mutation operations available in read binary.
 - Implementation: `crates/core/tests/inventory.rs`; `crates/core/src/retention.rs`; `crates/cli/tests/cli.rs`
@@ -354,3 +354,11 @@ New fixed adapter probe `c42cf9c`, independent bounded GET comparison `cbb9aaa`,
 ## Current closure — 32 PASS / 20 PARTIAL / 6 BLOCKED
 
 [49299446673](https://github.com/smresponsibilities/repotidy/actions/runs/49299446673) finished all 22 jobs successfully, including the public registry comparison. [49314566052](https://github.com/smresponsibilities/repotidy/actions/runs/49314566052) individually passed the cache selection and failed-refresh isolation, scope/classification, historical golden and provider-specific malformed/checksum/yank/lag tests; two unrelated ledger regressions failed. Portable reconstruction now replays contribution links before applying final workspace tombstones, and migration fixtures require a new active workspace for new links (`d525228`). [49315304545](https://github.com/smresponsibilities/repotidy/actions/runs/49315304545) is the successor runtime check. Maintainer scope/coverage table `69a4852` and canonical scorecard `b609d70` close 3.3 and 10.2 against the exact stated requirements. No whole-tree certification or live private account coverage is inferred from individual passing tests. Remaining 20 partial rows and six external gates remain open. No merge or publication.
+
+## Actual test closure and research-backed implementation — 34 PASS / 18 PARTIAL / 6 BLOCKED
+
+- [Linux candidate 49315304545/job/151743577274](https://github.com/smresponsibilities/repotidy/actions/runs/49315304545/job/151743577274): 332 ordinary Rust tests passed; both ledger migration and portable restoration now pass; coverage contract, installed CLI, 59 independently traced refusal routes with credential canary calibration, native terminal, offline Cargo and MCP SDK passed. Canonical 2.4 and 3.2 now PASS within synthetic scope; not full independent security certification.
+- [Actual gh-dash comparison](https://github.com/smresponsibilities/repotidy/actions/runs/49315304545/job/151746471664): seven render/assert/quit runs passed (three mock searches each); four controlled same-fixture RepoTidy decisions matched, all four strict cases unknown without stack evidence. RepoTidy classifier 0.011593s; open gh-dash renders 0.147927–0.150679s. Different execution scopes, no speed superiority, native GitHub human task not measured. 5.4 remains partial.
+- [Linux native](https://github.com/smresponsibilities/repotidy/actions/runs/49315304545/job/151746695613): actual distinct 0.1.0 / 0.1.1 DEB upgrade and downgrade passed; base SHA256 833196580a4a03a828cc46d53213ca887fd143771c9e6628d2ba0b07a1b5755d, upgrade SHA256 58594ad92fac218d1fdc5060a02fe50a622ba900c3fba5827649a1a364bbcb96. Remaining native platforms not yet verified for this change. Installed repeat-release conflict/retry checks retained 6 and 12 rows with zero decision errors. 10.4/10.5 remain partial.
+- Upstream research: [GitHub fork endpoint](https://docs.github.com/en/rest/repos/forks) documents asynchronous creation; [transfer endpoint](https://docs.github.com/en/rest/repos/repos) documents asynchronous acceptance; [REST troubleshooting](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api) explains hidden private resources may return 404; [pull API](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28) defines null mergeability as computation pending; [SQLite synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous) documents stronger rollback-journal durability with EXTRA. Also consulted Git config isolation, fine-grained token permissions, release asset digest and conditional request guidance. Applied to code, not just citations.
+- New code: `185f616`/`2dcad4b` read-only asynchronous fork/transfer observation with repeated destination identity and parent checks, ambiguous absence, no retry or success authority; `edc6f12` exposes CLI reconcile-repository fork|transfer SOURCE_ID DESTINATION --token-stdin --json; `0685cb0` CLI refusal tests, `3a80755`/`f771303` 63-case trace gate, `faf6bb8` SQLite EXTRA durability, `d7bc46d` mandatory tests. `8be831e`/`6998589`/`2c2aee3` revalidate PR mergeability without guessing actor or interpreting null as false; historical provenance and mandatory exact fixture. New code not yet runtime-certified. 12.2/5.1/5.3 remain partial. No actual remote fork/transfer mutation, release or publication.
