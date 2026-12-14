@@ -848,7 +848,9 @@ impl ReleaseStore {
         {
             return Err(Failure::EvidenceChanged);
         }
-        let draft = report["release"]["draft"].as_bool().ok_or(Failure::Malformed)?;
+        let draft = report["release"]["draft"]
+            .as_bool()
+            .ok_or(Failure::Malformed)?;
         let prerelease = report["release"]["prerelease"]
             .as_bool()
             .ok_or(Failure::Malformed)?;
@@ -872,7 +874,9 @@ impl ReleaseStore {
         let evidence = GithubReleaseEvidence {
             scope: provider.scope(),
             request: request.clone(),
-            observed_at: report["observed_at_unix"].as_u64().ok_or(Failure::Malformed)?,
+            observed_at: report["observed_at_unix"]
+                .as_u64()
+                .ok_or(Failure::Malformed)?,
             prerelease,
             published_asset,
             digest,
@@ -881,7 +885,9 @@ impl ReleaseStore {
             return Err(Failure::Malformed);
         }
         let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
-        store.record_github(&evidence).map_err(|_| Failure::EvidenceChanged)?;
+        store
+            .record_github(&evidence)
+            .map_err(|_| Failure::EvidenceChanged)?;
         Ok(evidence.report(evidence.observed_at, true))
     }
 
@@ -1896,6 +1902,98 @@ mod tests {
             store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
             "drift"
         );
+    }
+
+    #[test]
+    fn github_release_schema_migrates_v1_and_preserves_unverified_evidence() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("release.db");
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(RELEASE_SCHEMA).unwrap();
+        drop(old);
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let store = ReleaseStore::open_read_only(&path).unwrap();
+        assert_eq!(validate_release_schema(&store.conn).unwrap(), 1);
+        assert!(store.queue(&scope, 100).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        drop(store);
+        let mut store = ReleaseStore::open(&path).unwrap();
+        assert_eq!(validate_release_schema(&store.conn).unwrap(), 2);
+        let (mapping, release, observation) = fixture();
+        let manual = ManualInput {
+            schema_version: 1,
+            observed_now: 100,
+            max_age: 20,
+            mapping,
+            release,
+            observation,
+        };
+        store
+            .record(&scope, &serde_json::to_vec(&manual).unwrap())
+            .unwrap();
+        let mut evidence = GithubReleaseEvidence {
+            scope: scope.clone(),
+            request: GithubReleaseRequest {
+                product: RepoId::new("github.com", 42).unwrap(),
+                path: "fixture/repo".into(),
+                release_id: 7,
+                asset_id: 9,
+                asset_name: "fixture.zip".into(),
+                tag: "v1".into(),
+                expected: Artifact {
+                    arch: Arch::X64,
+                    sha256: "a".repeat(64),
+                },
+            },
+            observed_at: 100,
+            prerelease: false,
+            published_asset: true,
+            digest: Some("b".repeat(64)),
+        };
+        store.record_github(&evidence).unwrap();
+        store.record_github(&evidence).unwrap();
+        let history = store.queue(&scope, 100).unwrap();
+        assert_eq!(history["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            evidence.report(100, false)["decision"]["reason"],
+            "checksum_mismatch"
+        );
+        evidence.digest = None;
+        assert_eq!(
+            store.record_github(&evidence),
+            Err(ReleaseStoreError::Conflict)
+        );
+        assert_eq!(
+            evidence.report(100, false)["decision"]["reason"],
+            "artifact_unknown"
+        );
+        evidence.published_asset = false;
+        assert_eq!(
+            evidence.report(100, false)["decision"]["reason"],
+            "publication_unknown"
+        );
+        evidence.prerelease = true;
+        assert_eq!(
+            evidence.report(100, false)["decision"]["state"],
+            "not_applicable"
+        );
+        evidence.digest = Some("a".repeat(64));
+        assert_eq!(
+            store.record_github(&evidence),
+            Err(ReleaseStoreError::Invalid)
+        );
+        drop(store);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TRIGGER hostile AFTER INSERT ON github_release_observation BEGIN SELECT 1; END;")
+            .unwrap();
+        drop(conn);
+        assert!(ReleaseStore::open(&path).is_err());
+        assert!(ReleaseStore::open_read_only(&path).is_err());
     }
 
     #[test]

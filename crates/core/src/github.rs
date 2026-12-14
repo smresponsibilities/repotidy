@@ -3492,8 +3492,13 @@ mod tests {
             "digest":format!("sha256:{}", "a".repeat(64))
         }]));
         let m = mock(vec![
-            actor(), identity.clone(), release.clone(), assets.clone(),
-            release, assets, identity,
+            actor(),
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release,
+            assets,
+            identity,
         ]);
         let provider = Github::connect_at("fixture-only", m.base).unwrap();
         let request = GithubReleaseRequest {
@@ -3503,7 +3508,10 @@ mod tests {
             asset_id: 9,
             asset_name: "fixture.zip".into(),
             tag: "v1".into(),
-            expected: Artifact { arch: Arch::X64, sha256: "a".repeat(64) },
+            expected: Artifact {
+                arch: Arch::X64,
+                sha256: "a".repeat(64),
+            },
         };
         let live = ReleaseStore::acquire_github(&db, &provider, &request).unwrap();
         assert_eq!(live["decision"]["state"], "published_unverified");
@@ -3515,17 +3523,30 @@ mod tests {
         let scope = provider.scope();
         let history = store.queue(&scope, at).unwrap();
         assert_eq!(history["rows"][0]["decision"], live["decision"]);
-        assert_eq!(history["rows"][0]["scope"], "historical_github_unverified_storage");
+        assert_eq!(
+            history["rows"][0]["scope"],
+            "historical_github_unverified_storage"
+        );
         assert_eq!(history["rows"][0]["live_authority"], false);
-        assert_eq!(store.queue(&scope, at + 86401).unwrap()["rows"][0]["decision"]["state"], "unknown");
+        assert_eq!(
+            store.queue(&scope, at + 86401).unwrap()["rows"][0]["decision"]["state"],
+            "unknown"
+        );
         let mut other = scope.clone();
         other.selection += 1;
-        assert!(store.queue(&other, at).unwrap()["rows"].as_array().unwrap().is_empty());
+        assert!(store.queue(&other, at).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         drop(store);
         let conn = rusqlite::Connection::open(&db).unwrap();
-        conn.execute("UPDATE github_release_observation SET binding='{}'", []).unwrap();
+        conn.execute("UPDATE github_release_observation SET binding='{}'", [])
+            .unwrap();
         drop(conn);
-        assert!(ReleaseStore::open_read_only(&db).unwrap().queue(&scope, at).is_err());
+        assert!(ReleaseStore::open_read_only(&db)
+            .unwrap()
+            .queue(&scope, at)
+            .is_err());
     }
 
     #[test]

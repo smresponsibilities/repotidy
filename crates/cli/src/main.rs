@@ -1133,7 +1133,10 @@ fn observe_github_release(args: [&str; 8], db: &str) -> Outcome {
         asset_id,
         asset_name: name.to_owned(),
         tag: tag.to_owned(),
-        expected: Artifact { arch, sha256: sha.to_owned() },
+        expected: Artifact {
+            arch,
+            sha256: sha.to_owned(),
+        },
     };
     if !Path::new(db).is_absolute() || !request.valid() {
         return Outcome::Invalid;
