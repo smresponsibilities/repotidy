@@ -74,6 +74,7 @@ try:
                 "--report", out / "conpty-install.json", "pywinpty==3.1.2"])
             run("conpty-pip-check", [python, "-m", "pip", "check"])
             run("conpty-lifecycle", [python, "ci/windows_terminal.py", binary, out])
+        run("windows-console-modes", [sys.executable, "ci/windows_console_modes.py", binary, out])
     with tempfile.TemporaryDirectory(prefix="repotidy-ci-") as root:
         installed = Path(root) / name
         shutil.copy2(binary, installed)
