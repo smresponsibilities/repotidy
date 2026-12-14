@@ -304,6 +304,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_registry_transport_uses_get_without_credentials_or_redirects() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        for (status, headers, body, expected) in [
+            ("200 OK", "", "{}", Ok(b"{}".to_vec())),
+            (
+                "302 Found",
+                "Location: http://127.0.0.1:1/private\r\n",
+                "",
+                Err(Failure::WrongHost),
+            ),
+            (
+                "401 Unauthorized",
+                "",
+                "secret-body",
+                Err(Failure::Unauthorized),
+            ),
+            ("429 Too Many Requests", "", "", Err(Failure::RateLimited)),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let handle = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                    assert!(request.len() < 16384);
+                }
+                let text = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                assert!(text.starts_with("get /registry http/1.1\r\n"));
+                for header in [
+                    "authorization:",
+                    "proxy-authorization:",
+                    "cookie:",
+                    "referer:",
+                ] {
+                    assert!(!text.contains(header));
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            });
+            assert_eq!(public_get(format!("http://{address}/registry")), expected);
+            handle.join().unwrap();
+        }
+    }
+
+    #[test]
     fn registry_refuses_malformed_metadata_instead_of_reporting_missing_fields() {
         let valid = json!({
             "name":"fixture","tap":"homebrew/core","versions":{"stable":"2.0.0"},
