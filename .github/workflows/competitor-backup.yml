@@ -49,3 +49,20 @@ jobs:
           name: competitor-dashboard-comparison
           path: evidence/competitor-dashboard.json
           if-no-files-found: error
+  public-registry-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: cargo build --locked -p repotidy-core --example ci_public_registry
+      - name: Compare public GET metadata with independently fetched observations
+        run: python ci/public-registry-comparison.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: public-registry-comparison
+          path: evidence/public-registry-comparison.json
+          if-no-files-found: error
