@@ -672,6 +672,16 @@ fn valid_scope(scope: &crate::inventory::Scope) -> bool {
     scope.actor.host() == "github.com" && scope.selection != 0
 }
 
+fn valid_record_binding(input: &ManualInput, scope: &crate::inventory::Scope) -> bool {
+    valid_scope(scope)
+        && input.mapping.product == input.release.product
+        && input.release.product.host() == scope.actor.host()
+        && input.mapping.package == input.observation.package
+        && input.mapping.channel == input.observation.channel
+        && input.mapping.arch == input.release.artifact.arch
+        && input.release.artifact.valid()
+}
+
 impl ReleaseStore {
     pub fn open(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
         let mut conn =
@@ -704,14 +714,7 @@ impl ReleaseStore {
     ) -> Result<(), ReleaseStoreError> {
         use rusqlite::{params, OptionalExtension};
         let input = parse_manual(bytes).ok_or(ReleaseStoreError::Invalid)?;
-        if !valid_scope(scope)
-            || input.mapping.product != input.release.product
-            || input.release.product.host() != scope.actor.host()
-            || input.mapping.package != input.observation.package
-            || input.mapping.channel != input.observation.channel
-            || input.mapping.arch != input.release.artifact.arch
-            || !input.release.artifact.valid()
-        {
+        if !valid_record_binding(&input, scope) {
             return Err(ReleaseStoreError::Invalid);
         }
         let payload = wire_key(&input)?;
@@ -793,8 +796,7 @@ impl ReleaseStore {
             let at: i64 = row.get(5)?;
             let payload: String = row.get(6)?;
             let input = parse_manual(payload.as_bytes()).ok_or(ReleaseStoreError::Invalid)?;
-            if input.mapping.product != input.release.product
-                || input.release.product.host() != scope.actor.host()
+            if !valid_record_binding(&input, scope)
                 || input.release.product.provider_id().to_string() != product
                 || wire_key(&input.mapping.channel)? != channel
                 || input.mapping.package != package
