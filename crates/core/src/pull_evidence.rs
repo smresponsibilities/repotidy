@@ -846,6 +846,8 @@ pub struct AttentionView {
     scope: crate::inventory::Scope,
     actors: Vec<String>,
     upstream_ids: Vec<crate::inventory::RepoId>,
+    #[serde(default)]
+    expand_descriptions: bool,
 }
 
 impl AttentionView {
@@ -912,6 +914,104 @@ impl AttentionView {
             "presentation_only":true
         });
         Ok(())
+    }
+
+    /// Explicit opt-in, fresh provider reads for visible rows only.
+    /// Description text is display-only and is not projected into history.
+    pub fn apply_with_descriptions(
+        &self,
+        provider: &Github,
+        report: &mut serde_json::Value,
+    ) -> Result<(), Failure> {
+        if !self.matches_scope(&provider.scope()) {
+            return Err(Failure::Forbidden);
+        }
+        self.apply(report)?;
+        if !self.expand_descriptions {
+            return Ok(());
+        }
+        let indices = report["presentation"]["visible_row_indices"]
+            .as_array()
+            .ok_or(Failure::Malformed)?;
+        let mut descriptions = Vec::new();
+        for index in indices {
+            let index = index.as_u64().ok_or(Failure::Malformed)? as usize;
+            let pull = &report["rows"][index]["pull"];
+            let result = provider.observed_description(pull);
+            let description = match result {
+                Ok(value) => value,
+                Err(failure) => serde_json::json!({"state":"unknown","failure":failure}),
+            };
+            descriptions.push(serde_json::json!({
+                "row_index":index,"description":description
+            }));
+        }
+        report["presentation"]["descriptions_expanded"] = true.into();
+        report["presentation"]["descriptions"] = descriptions.into();
+        Ok(())
+    }
+}
+
+impl Github {
+    fn observed_description(&self, pull: &serde_json::Value) -> Result<serde_json::Value, Failure> {
+        let path = pull["upstream_path"]
+            .as_str()
+            .filter(|path| valid_path(path))
+            .ok_or(Failure::Malformed)?;
+        let number = pull["number"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(Failure::Malformed)?;
+        let id = pull["provider_pr_id"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(Failure::Malformed)?;
+        let head = pull["head_sha"]
+            .as_str()
+            .filter(|head| sha_valid(head))
+            .ok_or(Failure::Malformed)?;
+        let upstream: crate::inventory::RepoId =
+            serde_json::from_value(pull["upstream"].clone()).map_err(|_| Failure::Malformed)?;
+        if upstream.host() != "github.com"
+            || pull["author"] != serde_json::json!(self.scope().actor)
+        {
+            return Err(Failure::Forbidden);
+        }
+        let url = self.endpoint(&format!("repos/{path}/pulls/{number}"))?;
+        let (detail, _): (serde_json::Value, _) = self.get(url)?;
+        if detail["id"].as_u64() != Some(id)
+            || detail["number"].as_u64() != Some(number)
+            || detail["head"]["sha"].as_str() != Some(head)
+            || detail["base"]["repo"]["id"].as_u64() != Some(upstream.provider_id())
+            || !detail["base"]["repo"]["full_name"]
+                .as_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case(path))
+            || detail["user"]["id"].as_u64() != Some(self.scope().actor.provider_id())
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        match detail.get("body") {
+            Some(serde_json::Value::Null) => Ok(serde_json::json!({"state":"empty"})),
+            Some(serde_json::Value::String(body)) => {
+                let mut chars = body.chars();
+                let text: String = chars
+                    .by_ref()
+                    .take(2048)
+                    .map(|c| {
+                        if c.is_ascii_graphic() || matches!(c, ' ' | '\n') {
+                            c
+                        } else {
+                            '?'
+                        }
+                    })
+                    .collect();
+                Ok(serde_json::json!({
+                    "state":"observed","head":head,"text":text,
+                    "truncated":chars.next().is_some()
+                }))
+            }
+            _ => Err(Failure::Malformed),
+        }
     }
 }
 

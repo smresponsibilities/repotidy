@@ -420,7 +420,10 @@ fn attention_session(limit: &str, view: Option<&Path>) -> Outcome {
         return Outcome::Blocked;
     }
     let mut report = provider.attention_queue(limit);
-    if let Err(failure) = view.map(|view| view.apply(&mut report)).transpose() {
+    if let Err(failure) = view
+        .map(|view| view.apply_with_descriptions(&provider, &mut report))
+        .transpose()
+    {
         println!("{}", failed_scan_json(failure));
         return Outcome::Operational;
     }

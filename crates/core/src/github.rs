@@ -1721,6 +1721,62 @@ mod tests {
     }
 
     #[test]
+    fn saved_description_expansion_is_opt_in_scoped_and_head_bound() {
+        for (expanded, drift) in [(false, false), (true, false), (true, true)] {
+            let mut pull: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+            pull["state"] = "open".into();
+            pull["merged"] = false.into();
+            pull["draft"] = true.into();
+            let mut description = pull.clone();
+            description["body"] = format!("fixture\u{1b}{}", "x".repeat(2048)).into();
+            if drift {
+                description["head"]["sha"] = "b".repeat(40).into();
+            }
+            let mut responses = vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                deep_json(pull),
+            ];
+            if expanded {
+                responses.push(deep_json(description));
+            }
+            let m = mock(responses);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let saved = serde_json::json!({
+                "schema_version":1,"scope":provider.scope(),"actors":[],"upstream_ids":[],
+                "expand_descriptions":expanded
+            })
+            .to_string();
+            let view = crate::pull_evidence::AttentionView::parse(saved.as_bytes()).unwrap();
+            let mut report = provider.attention_queue(10);
+            let original = report["rows"].clone();
+            view.apply_with_descriptions(&provider, &mut report).unwrap();
+            assert_eq!(report["rows"], original);
+            assert_eq!(report["remote_mutation"], false);
+            let value = &report["presentation"]["descriptions"][0]["description"];
+            if !expanded {
+                assert!(report["presentation"]["descriptions"].is_null());
+            } else if drift {
+                assert_eq!(value["failure"], "evidence_changed");
+                assert!(value["text"].is_null());
+            } else {
+                assert_eq!(value["state"], "observed");
+                assert_eq!(value["truncated"], true);
+                assert!(value["text"].as_str().unwrap().starts_with("fixture?"));
+                let history = crate::pull_evidence::historical_attention(
+                    &provider.scope(),
+                    report.to_string().as_bytes(),
+                )
+                .unwrap();
+                assert!(!history.to_string().contains("fixture?"));
+            }
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), if expanded { 4 } else { 3 });
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn authored_pull_commit_count_is_observed_context_not_review_effort() {
         for (count, expected) in [
             (None, None),
