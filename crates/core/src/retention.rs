@@ -266,6 +266,19 @@ pub fn evaluate(input: &Input, now: u64) -> Decision {
             }
         }
     }
+    // Independent restore evidence cannot be the capture observation itself
+    // or predate that capture. These are necessary, not sufficient, conditions.
+    if let (Some(backup), Some(restore)) = (
+        grouped.get(&Gate::BackupManifest),
+        grouped.get(&Gate::RestoreVerified),
+    ) {
+        if backup.len() == 1
+            && restore.len() == 1
+            && (backup[0].id == restore[0].id || restore[0].observed_at < backup[0].observed_at)
+        {
+            reasons.insert(Reason::InvalidEvidence(Gate::RestoreVerified));
+        }
+    }
     let classification = if !input.protections.is_empty() {
         Classification::Protected
     } else if reasons.iter().any(|r| matches!(r, Reason::Failed(_))) {
@@ -536,6 +549,34 @@ mod tests {
         f.evidence[0].id = "new-observation".into();
         assert!(!still_matches(&prior, &f, 21));
         assert!(!still_matches(&prior, &fixture(), 100));
+    }
+
+    #[test]
+    fn restore_evidence_cannot_reuse_capture_identity_or_predate_capture() {
+        let mut input = fixture();
+        let backup = input
+            .evidence
+            .iter_mut()
+            .find(|row| row.gate == Gate::BackupManifest)
+            .unwrap();
+        backup.observed_at = 15;
+        let capture_id = backup.id.clone();
+        assert!(evaluate(&input, 20).plan_sha256.is_none());
+        let restore = input
+            .evidence
+            .iter_mut()
+            .find(|row| row.gate == Gate::RestoreVerified)
+            .unwrap();
+        restore.observed_at = 16;
+        restore.id = capture_id;
+        assert!(evaluate(&input, 20).plan_sha256.is_none());
+        let restore = input
+            .evidence
+            .iter_mut()
+            .find(|row| row.gate == Gate::RestoreVerified)
+            .unwrap();
+        restore.id = "separate-rehearsal".into();
+        assert!(evaluate(&input, 20).plan_sha256.is_some());
     }
 
     #[test]
