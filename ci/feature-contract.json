@@ -73,6 +73,7 @@
       "github::tests::prior_capture_claim_refuses_both_provider_paths_before_network",
       "github::tests::release_report_rechecks_asset_inventory",
       "github::tests::authenticated_release_observation_reconciles_and_persists_without_authority",
+      "github::tests::authenticated_scoop_history_never_confuses_manifest_with_publication",
       "github::tests::invalid_release_labels_refuse_download_before_staging_bytes",
       "github::tests::release_asset_acquisition_verifies_exact_bytes_and_refuses_hostile_redirect",
       "github::tests::release_asset_stream_never_writes_past_declared_size",

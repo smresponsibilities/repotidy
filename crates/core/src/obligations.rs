@@ -742,6 +742,150 @@ impl GithubReleaseEvidence {
     }
 }
 
+/// A caller-selected package mapping, not proof of upstream ownership.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScoopReleaseRequest {
+    pub product: RepoId,
+    pub path: String,
+    pub bucket: String,
+    pub package: String,
+    pub version: String,
+    pub expected: Artifact,
+}
+
+impl ScoopReleaseRequest {
+    pub fn valid(&self) -> bool {
+        self.product.host() == "github.com"
+            && crate::inventory::valid_path(&self.path)
+            && crate::winget::valid_scoop_target(&self.bucket, &self.package)
+            && valid_evidence_text(&self.version)
+            && self.expected.valid()
+            && matches!(self.expected.arch, Arch::X64 | Arch::Arm64)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ScoopReleaseEvidence {
+    scope: crate::inventory::Scope,
+    request: ScoopReleaseRequest,
+    observed_at: u64,
+    manifest_version: String,
+    commit_sha: String,
+    git_blob_sha: String,
+    declared_sha256: Option<String>,
+    autoupdate_declared: bool,
+}
+
+impl ScoopReleaseEvidence {
+    fn valid(&self) -> bool {
+        let sha = |value: &str, length| {
+            value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        valid_scope(&self.scope)
+            && self.request.valid()
+            && self.observed_at > 0
+            && valid_evidence_text(&self.manifest_version)
+            && sha(&self.commit_sha, 40)
+            && sha(&self.git_blob_sha, 40)
+            && self
+                .declared_sha256
+                .as_ref()
+                .is_none_or(|digest| sha(digest, 64))
+    }
+
+    fn report(&self, now: u64, live: bool) -> serde_json::Value {
+        let request = &self.request;
+        let assessment = if now < self.observed_at || now - self.observed_at > 86400 {
+            "stale"
+        } else if self.manifest_version != request.version {
+            "version_mismatch"
+        } else if let Some(digest) = &self.declared_sha256 {
+            if digest.eq_ignore_ascii_case(&request.expected.sha256) {
+                "declared_checksum_matches"
+            } else {
+                "declared_checksum_mismatch"
+            }
+        } else {
+            "checksum_unknown"
+        };
+        let mapping = Mapping {
+            product: request.product.clone(),
+            channel: Channel::Scoop,
+            package: request.package.clone(),
+            arch: request.expected.arch,
+            stable_only: false,
+            automatic: false,
+        };
+        let release = Release {
+            product: request.product.clone(),
+            version: request.version.clone(),
+            prerelease: false,
+            artifact: request.expected.clone(),
+        };
+        let observation = Observation {
+            channel: Channel::Scoop,
+            package: request.package.clone(),
+            observed_at: self.observed_at,
+            publication: Publication::Unknown,
+            submission: Submission::Unknown,
+            install: None,
+            auto_wait_until: None,
+            manual_exception: false,
+        };
+        serde_json::json!({
+            "schema_version":1,
+            "scope":if live {"github_authenticated_scoop_manifest"} else {"historical_scoop_unverified_storage"},
+            "account_scope":self.scope,"product":request.product,"channel":Channel::Scoop,
+            "package":request.package,"bucket":request.bucket,"repository_path":request.path,
+            "version":request.version,"architecture":request.expected.arch,
+            "as_of":now,"input_as_of":self.observed_at,
+            "decision":evaluate(&mapping,&release,&observation,now,86400),
+            "manifest_assessment":assessment,"manifest_version":self.manifest_version,
+            "commit_sha":self.commit_sha,"git_blob_sha":self.git_blob_sha,
+            "declared_sha256":self.declared_sha256,"expected_sha256":request.expected.sha256,
+            "autoupdate_declared":self.autoupdate_declared,"automatic_deadline_verified":false,
+            "publication_verified":false,"product_mapping_verified":false,
+            "artifact_bytes_verified":false,"live_authority":false,"installation_verified":false,
+            "submission_authorized":false,"remote_mutation":false,"completeness":"partial"
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredGithubEvidence {
+    Release(GithubReleaseEvidence),
+    Scoop(ScoopReleaseEvidence),
+}
+
+impl StoredGithubEvidence {
+    fn report(
+        self,
+        scope: &crate::inventory::Scope,
+        binding: Option<&str>,
+        at: i64,
+        now: u64,
+    ) -> Result<serde_json::Value, ReleaseStoreError> {
+        let (valid, actual_scope, key, observed_at) = match &self {
+            Self::Release(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
+            Self::Scoop(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
+        };
+        if !valid
+            || actual_scope != scope
+            || binding != Some(key.as_str())
+            || i64::try_from(observed_at).ok() != Some(at)
+        {
+            return Err(ReleaseStoreError::Invalid);
+        }
+        Ok(match self {
+            Self::Release(e) => e.report(now, false),
+            Self::Scoop(e) => e.report(now, false),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReleaseStoreError {
     Invalid,
@@ -893,15 +1037,100 @@ impl ReleaseStore {
         Ok(evidence.report(evidence.observed_at, true))
     }
 
+    /// Observe an inert Scoop manifest at a repeated pinned commit. A matching
+    /// declaration is not evidence of package publication or installation.
+    pub fn acquire_scoop(
+        path: &std::path::Path,
+        provider: &crate::github::Github,
+        request: &ScoopReleaseRequest,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        if !path.is_absolute() || !request.valid() || !valid_scope(&provider.scope()) {
+            return Err(Failure::InvalidPath);
+        }
+        let identity = provider.git_identity(&request.product, &request.path)?;
+        let report = provider.scoop_report(&request.bucket, &request.package)?;
+        let after = provider.scoop_report(&request.bucket, &request.package)?;
+        if report != after || identity != provider.git_identity(&request.product, &request.path)? {
+            return Err(Failure::EvidenceChanged);
+        }
+        let manifest = &report["manifest"];
+        let arch = match request.expected.arch {
+            Arch::X64 => "64bit",
+            Arch::Arm64 => "arm64",
+            Arch::Universal => return Err(Failure::InvalidPath),
+        };
+        let rows = manifest["architectures"]
+            .as_array()
+            .ok_or(Failure::Malformed)?;
+        let declared_sha256 = rows
+            .iter()
+            .find(|row| row["architecture"] == arch)
+            .and_then(|row| row["declared_sha256"].as_str())
+            .map(str::to_ascii_lowercase);
+        let evidence = ScoopReleaseEvidence {
+            scope: provider.scope(),
+            request: request.clone(),
+            observed_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| Failure::Unavailable)?
+                .as_secs(),
+            manifest_version: manifest["version"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
+            commit_sha: report["commit_sha"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
+            git_blob_sha: report["git_blob_sha"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
+            declared_sha256,
+            autoupdate_declared: manifest["autoupdate_declared"]
+                .as_bool()
+                .ok_or(Failure::Malformed)?,
+        };
+        if !evidence.valid() {
+            return Err(Failure::Malformed);
+        }
+        let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
+        store
+            .record_provider(
+                &evidence.scope,
+                &evidence.request,
+                evidence.observed_at,
+                &evidence,
+            )
+            .map_err(|_| Failure::EvidenceChanged)?;
+        Ok(evidence.report(evidence.observed_at, true))
+    }
+
     fn record_github(&mut self, evidence: &GithubReleaseEvidence) -> Result<(), ReleaseStoreError> {
-        use rusqlite::{params, OptionalExtension};
         if !evidence.valid() {
             return Err(ReleaseStoreError::Invalid);
         }
-        let scope = wire_key(&evidence.scope)?;
-        let binding = wire_key(&evidence.request)?;
+        self.record_provider(
+            &evidence.scope,
+            &evidence.request,
+            evidence.observed_at,
+            evidence,
+        )
+    }
+
+    fn record_provider(
+        &mut self,
+        account: &crate::inventory::Scope,
+        request: &impl Serialize,
+        observed_at: u64,
+        evidence: &impl Serialize,
+    ) -> Result<(), ReleaseStoreError> {
+        use rusqlite::{params, OptionalExtension};
+        let scope = wire_key(account)?;
+        let binding = wire_key(request)?;
         let payload = wire_key(evidence)?;
-        let at = i64::try_from(evidence.observed_at).map_err(|_| ReleaseStoreError::Invalid)?;
+        let at = i64::try_from(observed_at).map_err(|_| ReleaseStoreError::Invalid)?;
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -955,16 +1184,9 @@ impl ReleaseStore {
             let at: i64 = row.get(1)?;
             let payload: Option<String> = row.get(2)?;
             let payload = payload.ok_or(ReleaseStoreError::Invalid)?;
-            let evidence: GithubReleaseEvidence =
+            let evidence: StoredGithubEvidence =
                 serde_json::from_str(&payload).map_err(|_| ReleaseStoreError::Invalid)?;
-            if !evidence.valid()
-                || &evidence.scope != scope
-                || binding.as_deref() != Some(wire_key(&evidence.request)?.as_str())
-                || i64::try_from(evidence.observed_at).ok() != Some(at)
-            {
-                return Err(ReleaseStoreError::Invalid);
-            }
-            reports.push(evidence.report(now, false));
+            reports.push(evidence.report(scope, binding.as_deref(), at, now)?);
         }
         Ok(reports)
     }

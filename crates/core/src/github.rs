@@ -4097,6 +4097,76 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_scoop_history_never_confuses_manifest_with_publication() {
+        use crate::obligations::{Arch, Artifact, ReleaseStore, ScoopReleaseRequest};
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("release.db");
+        let bytes = b"{\"version\":\"1\"}";
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+        hash.update(format!("blob {}\0", bytes.len()).as_bytes());
+        hash.update(bytes);
+        let sha: String = hash
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let entry = deep_json(serde_json::json!({
+            "name":"fixture.json","path":"bucket/fixture.json","type":"file","sha":sha
+        }));
+        let blob = deep_json(serde_json::json!({
+            "sha":sha,"size":bytes.len(),"encoding":"base64","content":"eyJ2ZXJzaW9uIjoiMSJ9"
+        }));
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            winget_ref(),
+            entry.clone(),
+            blob.clone(),
+            winget_ref(),
+            entry,
+            blob,
+            identity,
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let request = ScoopReleaseRequest {
+            product: RepoId::new("github.com", 42).unwrap(),
+            path: "fixture/repo".into(),
+            bucket: "main".into(),
+            package: "fixture".into(),
+            version: "2".into(),
+            expected: Artifact {
+                arch: Arch::X64,
+                sha256: "a".repeat(64),
+            },
+        };
+        let live = ReleaseStore::acquire_scoop(&db, &provider, &request).unwrap();
+        assert_eq!(live["manifest_assessment"], "version_mismatch");
+        assert_eq!(live["decision"]["reason"], "publication_unknown");
+        assert_eq!(live["publication_verified"], false);
+        assert_eq!(live["product_mapping_verified"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 9);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        let at = live["input_as_of"].as_u64().unwrap();
+        let store = ReleaseStore::open_read_only(&db).unwrap();
+        let scope = provider.scope();
+        let history = store.queue(&scope, at).unwrap();
+        assert_eq!(history["rows"][0]["manifest_assessment"], "version_mismatch");
+        assert_eq!(
+            history["rows"][0]["scope"],
+            "historical_scoop_unverified_storage"
+        );
+        assert_eq!(
+            store.queue(&scope, at + 86401).unwrap()["rows"][0]["manifest_assessment"],
+            "stale"
+        );
+    }
+
+    #[test]
     fn scoop_pinned_blob_rejects_mismatched_bytes() {
         let bytes = b"{\"version\":\"1\"}";
         let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);

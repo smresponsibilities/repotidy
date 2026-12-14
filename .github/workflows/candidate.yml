@@ -94,11 +94,11 @@ jobs:
           result = json.loads(Path("evidence/linux-refusal-audit.json").read_text())
           from collections import Counter
           assert len(result["cases"]) == 32
-          assert len(result["extended_cases"]) == 37
+          assert len(result["extended_cases"]) == 39
           cases = result["cases"] + result["extended_cases"]
-          assert len(cases) == 69
-          assert len({tuple(case["command"]) for case in cases}) == 69
-          assert Counter(case["expected_exit"] for case in cases) == {3: 48, 4: 17, 2: 4}
+          assert len(cases) == 71
+          assert len({tuple(case["command"]) for case in cases}) == 71
+          assert Counter(case["expected_exit"] for case in cases) == {3: 49, 4: 18, 2: 4}
           assert all(case["syscall_entries"] > 0 for case in cases)
           assert all(case[key] == 0 for case in cases for key in
                      ("network", "spawn", "fs_mutation_attempts", "stdin_reads", "credential_canary_opens"))
