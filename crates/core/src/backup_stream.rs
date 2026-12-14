@@ -1,5 +1,6 @@
 //! Experimental streaming authenticated artifact format. Caller-controlled,
 //! quiescent private directories only; no arbitrary tree traversal or extraction.
+use crate::backup::ArtifactDigest;
 use crate::backup_crypto::Purpose;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -208,6 +209,28 @@ pub fn restore_file(
         purpose,
         context,
         recovery,
+        None,
+        |staged, bytes| staged.write_all(bytes),
+    )
+}
+
+/// Restore only the exact ciphertext declared by the authenticated manifest.
+/// Hash the bytes consumed by AEAD, not an earlier read of the same path.
+pub(crate) fn restore_file_verified(
+    source: &Path,
+    destination: &Path,
+    purpose: Purpose,
+    context: &[u8; 32],
+    recovery: &[u8; 32],
+    expected: &ArtifactDigest,
+) -> Result<(), StreamError> {
+    restore_file_with_writer(
+        source,
+        destination,
+        purpose,
+        context,
+        recovery,
+        Some(expected),
         |staged, bytes| staged.write_all(bytes),
     )
 }
@@ -218,6 +241,7 @@ fn restore_file_with_writer(
     purpose: Purpose,
     context: &[u8; 32],
     recovery: &[u8; 32],
+    declared: Option<&ArtifactDigest>,
     mut write: impl FnMut(&mut tempfile::NamedTempFile, &[u8]) -> std::io::Result<()>,
 ) -> Result<(), StreamError> {
     if !source.is_absolute() || *context == [0; 32] {
@@ -239,6 +263,11 @@ fn restore_file_with_writer(
     if input.metadata().map_err(|_| StreamError::Io)?.len() != expected {
         return Err(StreamError::Invalid);
     }
+    if declared.is_some_and(|artifact| artifact.bytes != expected) {
+        return Err(StreamError::Authentication);
+    }
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    digest.update(&header);
     let mut staged = staging(destination)?;
     let mut buf = Zeroizing::new(vec![0; CHUNK + TAG]);
     let mut remaining = size;
@@ -247,6 +276,7 @@ fn restore_file_with_writer(
         input
             .read_exact(&mut buf[..n + TAG])
             .map_err(|_| StreamError::Io)?;
+        digest.update(&buf[..n + TAG]);
         let plaintext = cipher
             .open_in_place(
                 nonce(index),
@@ -259,6 +289,17 @@ fn restore_file_with_writer(
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
         return Err(StreamError::Invalid);
+    }
+    if let Some(artifact) = declared {
+        let actual: String = digest
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if actual != artifact.sha256 {
+            return Err(StreamError::Authentication);
+        }
     }
     publish(staged, destination)
 }
@@ -398,6 +439,7 @@ mod tests {
                 Purpose::LocalState,
                 &context,
                 &recovery,
+                None,
                 |staged, data| {
                     let index = writes;
                     writes += 1;
@@ -424,6 +466,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(destination).unwrap(), bytes);
+    }
+
+    #[test]
+    fn authenticated_stream_must_match_declared_ciphertext_digest() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let sealed = root.path().join("sealed");
+        let restored = root.path().join("restored");
+        let context = [7; 32];
+        let mut recovery = Zeroizing::new([0; 32]);
+        fs::write(&source, vec![5; CHUNK + 1]).unwrap();
+        seal_file(&source, &sealed, Purpose::LocalState, &context, |key| {
+            recovery.copy_from_slice(key);
+            Ok(())
+        })
+        .unwrap();
+        let expected = crate::backup::hash_artifact(&sealed, MAX_ARTIFACT).unwrap();
+        let mut wrong = expected.clone();
+        wrong.sha256 = "f".repeat(64);
+        for mismatch in [
+            wrong,
+            ArtifactDigest {
+                bytes: expected.bytes + 1,
+                sha256: expected.sha256.clone(),
+            },
+        ] {
+            assert_eq!(
+                restore_file_verified(
+                    &sealed,
+                    &restored,
+                    Purpose::LocalState,
+                    &context,
+                    &recovery,
+                    &mismatch,
+                ),
+                Err(StreamError::Authentication)
+            );
+            assert!(!restored.exists());
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+        restore_file_verified(
+            &sealed,
+            &restored,
+            Purpose::LocalState,
+            &context,
+            &recovery,
+            &expected,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&restored).unwrap(), fs::read(&source).unwrap());
     }
 
     #[test]
