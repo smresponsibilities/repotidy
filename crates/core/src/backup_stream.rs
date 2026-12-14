@@ -25,6 +25,9 @@ pub enum StreamError {
 }
 
 fn key(bytes: &[u8; 32]) -> Result<LessSafeKey, StreamError> {
+    if *bytes == [0; 32] {
+        return Err(StreamError::Invalid);
+    }
     UnboundKey::new(&AES_256_GCM, bytes)
         .map(LessSafeKey::new)
         .map_err(|_| StreamError::Authentication)
@@ -55,7 +58,26 @@ fn ordinary_file(path: &Path) -> Result<File, StreamError> {
             return Err(StreamError::Invalid);
         }
     }
-    File::open(path).map_err(|_| StreamError::Io)
+    let file = File::open(path).map_err(|_| StreamError::Io)?;
+    let actual = file.metadata().map_err(|_| StreamError::Io)?;
+    if !actual.is_file() || actual.len() != meta.len() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if actual.dev() != meta.dev() || actual.ino() != meta.ino() {
+            return Err(StreamError::Invalid);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if actual.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    Ok(file)
 }
 
 fn staging(destination: &Path) -> Result<tempfile::NamedTempFile, StreamError> {
@@ -201,6 +223,7 @@ fn restore_file_with_writer(
     if !source.is_absolute() || *context == [0; 32] {
         return Err(StreamError::Invalid);
     }
+    let cipher = key(recovery)?;
     let mut input = ordinary_file(source)?;
     let mut header = [0; HEADER];
     input.read_exact(&mut header).map_err(|_| StreamError::Io)?;
@@ -216,7 +239,6 @@ fn restore_file_with_writer(
     if input.metadata().map_err(|_| StreamError::Io)?.len() != expected {
         return Err(StreamError::Invalid);
     }
-    let cipher = key(recovery)?;
     let mut staged = staging(destination)?;
     let mut buf = Zeroizing::new(vec![0; CHUNK + TAG]);
     let mut remaining = size;
@@ -244,6 +266,41 @@ fn restore_file_with_writer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authenticated_zero_key_stream_is_refused_before_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("zero-key");
+        let destination = root.path().join("restored");
+        let context = [7; 32];
+        let mut payload = b"synthetic".to_vec();
+        let mut header = [0; HEADER];
+        header[..8].copy_from_slice(b"RTBAS001");
+        header[8] = Purpose::LocalState as u8;
+        header[9..41].copy_from_slice(&context);
+        header[41..].copy_from_slice(&(payload.len() as u64).to_be_bytes());
+        let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[0; 32]).unwrap());
+        let tag = cipher
+            .seal_in_place_separate_tag(nonce(0), Aad::from(aad(&header, 0)), &mut payload)
+            .unwrap();
+        let mut ciphertext = header.to_vec();
+        ciphertext.extend_from_slice(&payload);
+        ciphertext.extend_from_slice(tag.as_ref());
+        fs::write(&source, &ciphertext).unwrap();
+        assert_eq!(
+            restore_file(
+                &source,
+                &destination,
+                Purpose::LocalState,
+                &context,
+                &[0; 32],
+            ),
+            Err(StreamError::Invalid)
+        );
+        assert!(!destination.exists());
+        assert_eq!(fs::read(&source).unwrap(), ciphertext);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn large_artifact_roundtrip_no_clobber_and_recovery_failure() {
