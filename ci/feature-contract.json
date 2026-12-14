@@ -172,6 +172,7 @@
       "pull_evidence::deployment_wait_tests::historical_action_provenance_rejects_inconsistent_actor_source_and_time",
       "github::tests::attention_queue_preserves_deployment_wait_without_approver_or_merge_authority",
       "github::tests::attention_queue_preserves_observed_failure_without_policy_authority",
+      "github::tests::attention_queue_preserves_current_review_but_not_stale_or_external_review",
       "github::tests::attention_queue_integrates_observed_stack_and_lifecycle_drift",
       "github::tests::attention_queue_invalidates_recommendations_on_late_thread_drift"
     ],
@@ -230,6 +231,7 @@
       "github::tests::winget_manifest_is_pinned_to_commit_and_not_publication",
       "winget::tests::blob_identity_and_scoop_metadata_are_bounded_and_inert",
       "winget::tests::scoop_false_current_and_autoupdate_declarations_never_prove_installation",
+      "winget::tests::scoop_malformed_architecture_never_inherits_a_global_checksum",
       "github::tests::scoop_pinned_blob_rejects_mismatched_bytes",
       "winget::tests::scoop_update_preserves_metadata_and_refuses_downgrade_or_tampering",
       "winget::tests::brew_preview_preserves_ruby_and_reports_stale_test_references",
@@ -258,6 +260,7 @@
     ],
     "registry": [
       "registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata",
+      "registry::tests::public_registry_transport_uses_get_without_credentials_or_redirects",
       "registry::tests::registry_refuses_malformed_metadata_instead_of_reporting_missing_fields",
       "registry::tests::crate_index_refuses_ambiguous_build_metadata_and_unknown_schema",
       "registry::tests::crate_index_requires_valid_semver_for_requested_and_observed_versions",
