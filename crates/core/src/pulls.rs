@@ -191,7 +191,7 @@ impl Github {
         };
         let mut total = None;
         let mut seen_paths = BTreeSet::new();
-        let mut seen_prs = BTreeSet::new();
+        let mut identities = PullIdentities::default();
         let actor = result.scope.actor.provider_id();
         for page in 1..=page_budget.min(10) {
             let mut url = match self.endpoint("search/issues") {
@@ -266,7 +266,7 @@ impl Github {
                 if open_only && detail.state != PrState::Open {
                     result.failure = Some(Failure::EvidenceChanged);
                 }
-                if !seen_prs.insert((detail.upstream.clone(), detail.number)) {
+                if !identities.insert(&detail) {
                     result.failure = Some(Failure::DuplicateIdentity);
                     return result;
                 }
@@ -364,15 +364,43 @@ fn valid_stack_ref(value: &str) -> bool {
         })
 }
 
+// A single discovery must not bind contradictory stable IDs or locations.
+#[derive(Default)]
+struct PullIdentities {
+    ids: BTreeSet<u64>,
+    locations: BTreeSet<(RepoId, u64)>,
+    paths_by_repo: BTreeMap<RepoId, String>,
+    repos_by_path: BTreeMap<String, RepoId>,
+}
+
+impl PullIdentities {
+    fn insert(&mut self, pull: &PrObservation) -> bool {
+        let path = pull.upstream_path.to_ascii_lowercase();
+        pull.provider_pr_id != 0
+            && pull.number != 0
+            && valid_path(&pull.upstream_path)
+            && self.ids.insert(pull.provider_pr_id)
+            && self.locations.insert((pull.upstream.clone(), pull.number))
+            && self
+                .paths_by_repo
+                .insert(pull.upstream.clone(), path.clone())
+                .is_none_or(|old| old == path)
+            && self
+                .repos_by_path
+                .insert(path, pull.upstream.clone())
+                .is_none_or(|old| old == pull.upstream)
+    }
+}
+
 /// Only observed open authored PRs are included. Exact repository, ref and
 /// commit matching establishes a candidate dependency, never merge authority.
 /// An unmatched, ambiguous or drifting branch is not evidence of independence.
 pub fn stack_graph(pulls: &[PrObservation]) -> serde_json::Value {
     let mut heads: BTreeMap<(&RepoId, &str), Vec<&PrObservation>> = BTreeMap::new();
-    let mut ids = BTreeSet::new();
+    let mut identities = PullIdentities::default();
     let mut unique = true;
     for pull in pulls {
-        unique &= ids.insert(pull.provider_pr_id) && pull.provider_pr_id != 0;
+        unique &= identities.insert(pull);
         if pull.state == PrState::Open {
             if let (Some(repo), Some(binding)) = (&pull.head_repository, &pull.stack_binding) {
                 heads
@@ -493,6 +521,30 @@ mod stack_tests {
         );
         assert_eq!(
             stack_graph(&[x.clone(), x])["rows"][0]["status"],
+            "duplicate_identity"
+        );
+        let original = pull(6, "main", "six", 'a', 'b');
+        let mut conflicting = pull(7, "six", "seven", 'b', 'c');
+        conflicting.number = original.number;
+        assert_eq!(
+            stack_graph(&[original.clone(), conflicting.clone()])["rows"][0]["status"],
+            "duplicate_identity"
+        );
+        conflicting.number = 7;
+        conflicting.upstream_path = "Fixture/Repo".into();
+        assert_eq!(
+            stack_graph(&[original.clone(), conflicting.clone()])["rows"][1]["status"],
+            "observed_exact_dependency"
+        );
+        conflicting.upstream_path = "fixture/renamed".into();
+        assert_eq!(
+            stack_graph(&[original.clone(), conflicting.clone()])["rows"][1]["status"],
+            "duplicate_identity"
+        );
+        conflicting.upstream_path = original.upstream_path.clone();
+        conflicting.upstream = RepoId::new("github.com", 43).unwrap();
+        assert_eq!(
+            stack_graph(&[original, conflicting])["rows"][1]["status"],
             "duplicate_identity"
         );
         assert!(!valid_stack_ref("../malicious"));
