@@ -105,3 +105,19 @@ No compound acceptance promotion. New tests and current exact-head certification
 ## Canonical matrix reconciliation — CI #555
 
 Confirmed actual `test … ok` log entries in [candidate #555](https://github.com/smresponsibilities/repotidy/actions/runs/49370327843/job/151941079448) for the single-branch/distinct-remotes fixture, SSH-signed commit preservation (ordinary and targeted invocation), and contrast palette buffer test. RT-U15, RT-U19, RT-U20 and RT-U28 canonical rows now agree with the previously recorded PARTIAL overlays. The machine-readable matrix has 18 PASS, 29 PARTIAL, 6 NOT RUN and 1 BLOCKED; the separate 58-criterion acceptance remains 35 PASS / 17 PARTIAL / 6 BLOCKED. No new runtime or broader coverage claim.
+
+## Pending successor regressions — RT-U21 through RT-U33
+
+The original 54-row status matrix remains unchanged until exact executable evidence is inspected. The following newly authored checks are required or exercised by the existing installed CLI journey; they are not yet certified on the successor.
+
+| Case | New executable or installed scenario | Scope still open |
+|---|---|---|
+| RT-U21 | Installed CLI: discover_outside_repo, discover_missing_root, discover_relative_root | Confirm exact installed-binary execution on the native matrix. |
+| RT-U22 | `github::tests::omitted_or_invalid_archived_field_fails_closed` | GitHub only; no GitLab adapter. |
+| RT-U23 | `github::tests::authenticated_first_page_failure_is_not_empty_success` | Synthetic HTTP, not live provider permission coverage. |
+| RT-U27 | `tui::tests::refresh_preserves_selected_inventory_identity_after_insertion_and_rename` | Native terminal certification and identity-preserving behavior outside Inventory. |
+| RT-U28 | `tui::tests::explicit_theme_rejects_unknown_without_changing_state`; installed theme-file restart/refusal scenarios | User-managed read-only file; interactive theme changes are not automatically saved; physical contrast and human usability unverified. |
+| RT-U31 | `winget::tests::preview_binding_rejects_missing_identity_size_digest_and_verification_flags` | Signed tag/commit provenance and release approval remain outstanding. |
+| RT-U33 | `retention::tests::all_gates_reject_malformed_or_rebound_evidence` | 243 authored adversarial scenarios; no destructive authority. |
+
+All six new Rust test identifiers are mandatory in `ci/feature-contract.json`. The six original NOT RUN cases are RT-U06, RT-U07, RT-U08, RT-U09, RT-U16 and RT-U22. RT-U22 now has a direct GitHub-specific candidate; RT-U16 has no pruning operation and must not be closed via an unrelated test. RT-U25 remains blocked on a consented human pilot. No automatic promotion, release or merge.
