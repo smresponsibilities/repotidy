@@ -383,63 +383,138 @@ impl Github {
     /// Bounded read-only observation of separate inbox and done filters.
     /// Sequential pages are not atomic; absence never proves completion.
     pub fn notification_report(&self) -> serde_json::Value {
-        let mut rows = std::collections::BTreeMap::<u64, serde_json::Value>::new();
+        let mut rows = BTreeMap::<u64, serde_json::Value>::new();
         let mut observations = Vec::new();
         for (done, state) in [(false, "inbox"), (true, "done")] {
-            let result = (|| -> Result<_, Failure> {
-                let mut url = self.endpoint("notifications")?;
-                url.query_pairs_mut()
-                    .append_pair("all", "true")
-                    .append_pair("is_done", if done { "true" } else { "false" })
-                    .append_pair("per_page", "100")
-                    .append_pair("page", "1");
-                let (data, _): (Vec<serde_json::Value>, _) = self.get(url)?;
-                if data.len() > 100 {
-                    return Err(Failure::Malformed);
-                }
-                let mut page = std::collections::BTreeMap::new();
-                for row in data {
-                    let id = row["id"].as_str().ok_or(Failure::Malformed)?;
-                    let number = id.parse::<u64>().map_err(|_| Failure::Malformed)?;
-                    if number == 0 || number.to_string() != id {
+            let mut seen = BTreeMap::new();
+            let mut pages = 0;
+            let mut failure = None;
+            for number in 1..=10 {
+                let result = (|| -> Result<_, Failure> {
+                    let url = self.notification_url(done, number)?;
+                    let (data, headers): (Vec<serde_json::Value>, _) = self.get(url)?;
+                    if data.len() > 100 {
                         return Err(Failure::Malformed);
                     }
-                    let unread = row["unread"].as_bool().ok_or(Failure::Malformed)?;
-                    if page.insert(number, unread).is_some() {
-                        return Err(Failure::DuplicateIdentity);
-                    }
-                }
-                Ok(page)
-            })();
-            match result {
-                Ok(page) => {
-                    observations.push(serde_json::json!({
-                        "filter":state,"observed_count":page.len(),"failure":null
-                    }));
-                    for (id, unread) in page {
-                        if let Some(previous) = rows.get_mut(&id) {
-                            previous["remote_state"] = "unknown_conflict".into();
-                            previous["unread"] = serde_json::Value::Null;
-                        } else {
-                            rows.insert(id, serde_json::json!({
-                                "thread_id":id.to_string(),"remote_state":state,
-                                "unread":unread,"local_dismissed":null
-                            }));
+                    let mut page = BTreeMap::new();
+                    for row in data {
+                        let id = row["id"].as_str().ok_or(Failure::Malformed)?;
+                        let number = id.parse::<u64>().map_err(|_| Failure::Malformed)?;
+                        if number == 0 || number.to_string() != id {
+                            return Err(Failure::Malformed);
+                        }
+                        let unread = row["unread"].as_bool().ok_or(Failure::Malformed)?;
+                        if seen.contains_key(&number) || page.insert(number, unread).is_some() {
+                            return Err(Failure::DuplicateIdentity);
                         }
                     }
+                    Ok((page, headers))
+                })();
+                let (page, headers) = match result {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                };
+                let count = page.len();
+                seen.extend(page);
+                pages += 1;
+                match self.notification_next(done, number, count, &headers) {
+                    Ok(false) => break,
+                    Ok(true) if number < 10 => {}
+                    Ok(true) => {
+                        failure = Some(Failure::PageBudget);
+                        break;
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
                 }
-                Err(failure) => observations.push(serde_json::json!({
-                    "filter":state,"observed_count":0,"failure":failure
-                })),
+            }
+            observations.push(serde_json::json!({
+                "filter":state,"observed_count":seen.len(),"pages":pages,"failure":failure,
+                "window_exhausted":failure.is_none()
+            }));
+            for (id, unread) in seen {
+                if let Some(previous) = rows.get_mut(&id) {
+                    previous["remote_state"] = "unknown_conflict".into();
+                    previous["unread"] = serde_json::Value::Null;
+                } else {
+                    rows.insert(id, serde_json::json!({
+                        "thread_id":id.to_string(),"remote_state":state,
+                        "unread":unread,"local_dismissed":null
+                    }));
+                }
             }
         }
         serde_json::json!({
             "schema_version":1,"scope":self.scope(),"completeness":"partial",
-            "coverage":"first_page_per_filter","atomic_snapshot":false,
+            "coverage":"bounded_pages_per_filter","atomic_snapshot":false,
             "absence_proven":false,"local_dismissal_tracked":false,
             "remote_mutation":false,"observations":observations,
             "rows":rows.into_values().collect::<Vec<_>>()
         })
+    }
+
+    fn notification_url(&self, done: bool, page: usize) -> Result<Url, Failure> {
+        let mut url = self.endpoint("notifications")?;
+        url.query_pairs_mut()
+            .append_pair("all", "true")
+            .append_pair("is_done", if done { "true" } else { "false" })
+            .append_pair("per_page", "100")
+            .append_pair("page", &page.to_string());
+        Ok(url)
+    }
+
+    // Validate continuation identity, then construct the next URL locally.
+    fn notification_next(
+        &self,
+        done: bool,
+        page: usize,
+        count: usize,
+        headers: &HeaderMap,
+    ) -> Result<bool, Failure> {
+        let expected = self.notification_url(done, page + 1)?;
+        let expected_pairs: BTreeMap<_, _> = expected.query_pairs().collect();
+        let mut next = false;
+        for value in headers.get_all(LINK) {
+            let raw = value.to_str().map_err(|_| Failure::Malformed)?;
+            for item in raw.split(',') {
+                let (target, params) = item.trim().split_once('>').ok_or(Failure::Malformed)?;
+                let target = target.strip_prefix('<').ok_or(Failure::Malformed)?;
+                let mut relation = None;
+                for param in params.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+                    let (key, value) = param.split_once('=').ok_or(Failure::Malformed)?;
+                    if key == "rel" && relation.replace(value.trim_matches('"')).is_some() {
+                        return Err(Failure::Malformed);
+                    }
+                }
+                if !relation
+                    .ok_or(Failure::Malformed)?
+                    .split_ascii_whitespace()
+                    .any(|r| r == "next")
+                {
+                    continue;
+                }
+                let url = Url::parse(target).map_err(|_| Failure::Malformed)?;
+                self.validate_origin(&url)?;
+                let pairs: BTreeMap<_, _> = url.query_pairs().collect();
+                if next
+                    || url.path() != expected.path()
+                    || url.query_pairs().count() != expected_pairs.len()
+                    || pairs != expected_pairs
+                {
+                    return Err(Failure::MissingCursor);
+                }
+                next = true;
+            }
+        }
+        if next && count == 0 {
+            return Err(Failure::MissingCursor);
+        }
+        Ok(next || count == 100)
     }
 
     /// Bounded provider search suggestions, never proof of author absence.
@@ -2801,6 +2876,52 @@ mod tests {
         assert!(trace[1].contains("page=1"));
         assert!(trace[2].contains("page=2"));
         println!("sanitized HTTP trace: {trace:?}");
+    }
+
+    #[test]
+    fn notification_pagination_preserves_valid_pages_and_refuses_cursor_rebinding() {
+        for mode in ["complete", "duplicate", "wrong_filter", "hostile", "forbidden"] {
+            let mut first = deep_json(serde_json::json!([{"id":"1","unread":true}]));
+            let link = match mode {
+                "wrong_filter" => "{origin}/notifications?all=true&is_done=true&per_page=100&page=2",
+                "hostile" => "https://example.invalid/notifications?all=true&is_done=false&per_page=100&page=2",
+                _ => "{origin}/notifications?all=true&is_done=false&per_page=100&page=2",
+            };
+            first.1 = format!("Link: <{link}>; rel=\"next\"\r\n");
+            let mut responses = vec![actor(), first];
+            match mode {
+                "complete" => responses.push(deep_json(serde_json::json!([{"id":"2","unread":false}]))),
+                "duplicate" => responses.push(deep_json(serde_json::json!([{"id":"1","unread":false}]))),
+                "forbidden" => responses.push((403, String::new(), String::new())),
+                _ => {}
+            }
+            responses.push(deep_empty());
+            let m = mock(responses);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = provider.notification_report();
+            let expected = match mode {
+                "complete" => serde_json::Value::Null,
+                "duplicate" => serde_json::json!("duplicate_identity"),
+                "wrong_filter" => serde_json::json!("missing_cursor"),
+                "hostile" => serde_json::json!("wrong_host"),
+                _ => serde_json::json!("forbidden"),
+            };
+            assert_eq!(report["observations"][0]["failure"], expected);
+            assert_eq!(
+                report["rows"].as_array().unwrap().len(),
+                if mode == "complete" { 2 } else { 1 }
+            );
+            assert_eq!(report["rows"][0]["unread"], true);
+            assert_eq!(report["absence_proven"], false);
+            assert_eq!(report["remote_mutation"], false);
+            let trace = m.handle.join().unwrap();
+            let second = !matches!(mode, "wrong_filter" | "hostile");
+            assert_eq!(trace.len(), if second { 4 } else { 3 });
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            if second {
+                assert!(trace[2].contains("is_done=false&per_page=100&page=2"));
+            }
+        }
     }
 
     #[test]

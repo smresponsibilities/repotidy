@@ -124,7 +124,7 @@ All six new Rust test identifiers are mandatory in `ci/feature-contract.json`. T
 
 ### Successor implementation candidates (RT-U06–U09 and U16/U17)
 
-- RT-U06: read-only notification inbox/done projections; no persisted local dismissal or full pagination.
+- RT-U06: read-only notification inbox/done projections; bounded pagination, no persisted local dismissal or absence proof.
 - RT-U07: provider-observed commit count; unknown when unavailable; no review-effort claim.
 - RT-U08: opt-in saved JSON presentation preference; fresh head-bound description reads, bounded text, observation time, no historical projection of body text. No interactive expansion claim.
 - RT-U09: bounded paginated user suggestions, identity/type validation, count drift and incomplete-search diagnostics; no interactive autocomplete claim.
