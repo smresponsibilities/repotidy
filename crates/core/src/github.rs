@@ -1545,6 +1545,48 @@ mod tests {
     }
 
     #[test]
+    fn persisted_cache_scope_switch_and_interruption_do_not_reuse_other_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cache.db");
+        let m = mock(vec![
+            actor(),
+            (200, "ETag: \"fixture-v1\"\r\n".into(), rows(1, 1)),
+            actor(),
+            (200, "ETag: \"fixture-v2\"\r\n".into(), rows(2, 1)),
+            actor(),
+            (503, String::new(), "fixture-only-secret-body".into()),
+            actor(),
+            (
+                304,
+                "X-Fixture-Expect-Conditional: yes\r\n".into(),
+                String::new(),
+            ),
+        ]);
+        let mut first = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = first.cached_inventory_report(&path).unwrap();
+        assert_eq!(report["repositories"][0]["id"]["provider_id"], 1);
+        let mut other = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        other.scope.selection += 1;
+        let report = other.cached_inventory_report(&path).unwrap();
+        assert_eq!(report["conditional_cache"]["loaded_pages"], 0);
+        assert_eq!(report["repositories"][0]["id"]["provider_id"], 2);
+        let mut failed = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = failed.cached_inventory_report(&path).unwrap();
+        assert_eq!(report["completeness"], "partial");
+        assert_eq!(report["conditional_cache"]["recorded"], false);
+        assert_eq!(report["repositories"], serde_json::json!([]));
+        assert!(!report.to_string().contains("fixture-only"));
+        let mut warm = Github::connect_at("fixture-only", m.base.clone()).unwrap();
+        let report = warm.cached_inventory_report(&path).unwrap();
+        assert_eq!(report["conditional_cache"]["provider_304_pages"], 1);
+        assert_eq!(report["repositories"][0]["id"]["provider_id"], 1);
+        assert_eq!(report["request_progress"]["attempted"], 2);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 8);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+    }
+
+    #[test]
     fn etag_validation_rejects_non_single_tags() {
         for value in ["*", "unquoted", "\"a\", \"b\"", "W/\"a b\""] {
             assert!(!valid_etag(&HeaderValue::from_str(value).unwrap()));
