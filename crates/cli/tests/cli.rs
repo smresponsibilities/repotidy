@@ -443,6 +443,25 @@ fn public_registry_cli_blocks_network_in_ci_and_invalid_paths() {
 }
 
 #[test]
+fn crate_release_observation_refuses_ci_before_database_creation() {
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-blocked-crate-{}.db",
+        std::process::id()
+    ));
+    assert!(!path.exists());
+    let hash = "a".repeat(64);
+    let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["release", "observe-crate", "42", "fixture", "1.0.0", &hash, "--db"])
+        .arg(&path)
+        .args(["--actor", "9", "--selection", "1", "--json"])
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(!path.exists());
+}
+
+#[test]
 fn release_queue_missing_database_is_not_created() {
     let path = std::env::temp_dir().join(format!(
         "repotidy-missing-release-{}.db",

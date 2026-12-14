@@ -1058,6 +1058,117 @@ impl BrewReleaseEvidence {
     }
 }
 
+/// A caller-selected public source archive mapping, not authenticated ownership.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrateReleaseRequest {
+    pub product: RepoId,
+    pub package: String,
+    pub version: String,
+    pub expected_sha256: String,
+}
+
+impl CrateReleaseRequest {
+    pub fn valid(&self) -> bool {
+        self.product.host() == "github.com"
+            && crate::registry::valid_crate(&self.package, &self.version)
+            && self.expected_sha256.len() == 64
+            && self.expected_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CrateReleaseEvidence {
+    scope: crate::inventory::Scope,
+    request: CrateReleaseRequest,
+    observed_at: u64,
+    declared_sha256: String,
+    yanked: bool,
+}
+
+impl CrateReleaseEvidence {
+    fn valid(&self) -> bool {
+        valid_scope(&self.scope)
+            && self.request.valid()
+            && self.observed_at > 0
+            && self.declared_sha256.len() == 64
+            && self.declared_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    fn from_report(
+        scope: &crate::inventory::Scope,
+        request: &CrateReleaseRequest,
+        observed_at: u64,
+        report: &serde_json::Value,
+    ) -> Result<Self, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        if report["package"].as_str() != Some(request.package.as_str())
+            || report["version"].as_str() != Some(request.version.as_str())
+            || report["source"] != "crates.io_sparse_index"
+            || report["version_record_observed"] != true
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let evidence = Self {
+            scope: scope.clone(),
+            request: request.clone(),
+            observed_at,
+            declared_sha256: report["declared_archive_sha256"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .to_owned(),
+            yanked: report["yanked"].as_bool().ok_or(Failure::Malformed)?,
+        };
+        if !evidence.valid() {
+            return Err(Failure::Malformed);
+        }
+        Ok(evidence)
+    }
+
+    fn report(&self, now: u64, live: bool) -> serde_json::Value {
+        let request = &self.request;
+        let current = fresh(self.observed_at, now, 86400);
+        let matches = self.declared_sha256.eq_ignore_ascii_case(&request.expected_sha256);
+        let assessment = if !current {
+            "stale"
+        } else if self.yanked {
+            "yanked"
+        } else if !matches {
+            "checksum_mismatch"
+        } else {
+            "matching_archive_declaration"
+        };
+        // The archive declaration does not establish a build architecture,
+        // product ownership, an installation or an authorized submission.
+        let decision = if !current {
+            (State::Unknown, Reason::StaleObservation, EvidenceSource::Observation)
+        } else if !matches {
+            (State::Blocked, Reason::ChecksumMismatch, EvidenceSource::Publication)
+        } else {
+            (State::Unknown, Reason::PublicationUnknown, EvidenceSource::Publication)
+        };
+        serde_json::json!({
+            "schema_version":1,
+            "scope":if live {"public_crate_index_observation"} else {"historical_crate_unverified_storage"},
+            "account_scope":self.scope,"product":request.product,"channel":Channel::CratesIo,
+            "package":request.package,"version":request.version,"architecture":null,
+            "as_of":now,"input_as_of":self.observed_at,
+            "decision":Decision {
+                state:decision.0,reason:decision.1,actor:Actor::Unknown,
+                source:decision.2,next_action:decision.1.next_action(),observed_at:self.observed_at
+            },
+            "registry_assessment":assessment,"yanked":self.yanked,
+            "declared_archive_sha256":self.declared_sha256,"expected_sha256":request.expected_sha256,
+            "declared_checksum_matches":matches,"version_record_observed":true,
+            "account_scope_authenticated":false,"product_mapping_verified":false,
+            "publication_verified":false,"artifact_bytes_verified":false,
+            "installation_verified":false,"submission_authorized":false,
+            "live_authority":false,"remote_mutation":false,"completeness":"partial"
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum StoredGithubEvidence {
@@ -1065,6 +1176,7 @@ enum StoredGithubEvidence {
     Scoop(ScoopReleaseEvidence),
     Winget(WingetReleaseEvidence),
     Brew(BrewReleaseEvidence),
+    Crate(CrateReleaseEvidence),
 }
 
 impl StoredGithubEvidence {
@@ -1080,6 +1192,7 @@ impl StoredGithubEvidence {
             Self::Scoop(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
             Self::Winget(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
             Self::Brew(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
+            Self::Crate(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
         };
         if !valid
             || actual_scope != scope
@@ -1093,6 +1206,7 @@ impl StoredGithubEvidence {
             Self::Scoop(e) => e.report(now, false),
             Self::Winget(e) => e.report(now, false),
             Self::Brew(e) => e.report(now, false),
+            Self::Crate(e) => e.report(now, false),
         })
     }
 }
@@ -1448,6 +1562,34 @@ impl ReleaseStore {
             )
             .map_err(|_| Failure::EvidenceChanged)?;
         Ok(evidence.report(evidence.observed_at, true))
+    }
+
+    /// Acquire only public index metadata, twice to detect observed drift.
+    /// No credential, archive download, package submission or install.
+    pub fn acquire_crate(
+        path: &std::path::Path,
+        scope: &crate::inventory::Scope,
+        request: &CrateReleaseRequest,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        if !path.is_absolute() || !request.valid() || !valid_scope(scope) {
+            return Err(Failure::InvalidPath);
+        }
+        let first = crate::registry::crate_report(&request.package, &request.version)?;
+        let second = crate::registry::crate_report(&request.package, &request.version)?;
+        if first != second {
+            return Err(Failure::EvidenceChanged);
+        }
+        let observed_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Failure::Unavailable)?
+            .as_secs();
+        let evidence = CrateReleaseEvidence::from_report(scope, request, observed_at, &second)?;
+        let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
+        store
+            .record_provider(scope, request, observed_at, &evidence)
+            .map_err(|_| Failure::EvidenceChanged)?;
+        Ok(evidence.report(observed_at, true))
     }
 
     fn record_github(&mut self, evidence: &GithubReleaseEvidence) -> Result<(), ReleaseStoreError> {
@@ -2469,6 +2611,62 @@ mod tests {
             store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
             "drift"
         );
+    }
+
+    #[test]
+    fn crate_history_preserves_yank_checksum_scope_and_idempotence() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("crate.db");
+        let mut store = ReleaseStore::open(&path).unwrap();
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let request = CrateReleaseRequest {
+            product: RepoId::new("github.com", 42).unwrap(),
+            package: "fixture".into(),
+            version: "1.0.0".into(),
+            expected_sha256: "a".repeat(64),
+        };
+        let report = serde_json::json!({
+            "source":"crates.io_sparse_index","version_record_observed":true,
+            "package":"fixture","version":"1.0.0","declared_archive_sha256":"a".repeat(64),
+            "yanked":false
+        });
+        let mut evidence =
+            CrateReleaseEvidence::from_report(&scope, &request, 100, &report).unwrap();
+        for _ in 0..2 {
+            store.record_provider(&scope, &request, 100, &evidence).unwrap();
+        }
+        let history = store.queue(&scope, 100).unwrap();
+        assert_eq!(history["rows"].as_array().unwrap().len(), 1);
+        let row = &history["rows"][0];
+        assert_eq!(row["scope"], "historical_crate_unverified_storage");
+        assert_eq!(row["registry_assessment"], "matching_archive_declaration");
+        assert_eq!(row["publication_verified"], false);
+        assert_eq!(row["installation_verified"], false);
+        assert_eq!(row["account_scope_authenticated"], false);
+        let mut other = scope.clone();
+        other.selection = 2;
+        assert!(store.queue(&other, 100).unwrap()["rows"].as_array().unwrap().is_empty());
+        evidence.yanked = true;
+        assert!(store.record_provider(&scope, &request, 100, &evidence).is_err());
+        evidence.observed_at = 101;
+        store.record_provider(&scope, &request, 101, &evidence).unwrap();
+        assert_eq!(store.queue(&scope, 101).unwrap()["rows"][0]["registry_assessment"], "yanked");
+        evidence.yanked = false;
+        evidence.declared_sha256 = "b".repeat(64);
+        evidence.observed_at = 102;
+        store.record_provider(&scope, &request, 102, &evidence).unwrap();
+        drop(store);
+        let store = ReleaseStore::open_read_only(&path).unwrap();
+        let history = store.queue(&scope, 102).unwrap();
+        assert_eq!(history["rows"][0]["decision"]["reason"], "checksum_mismatch");
+        assert_eq!(history["rows"][0]["registry_assessment"], "checksum_mismatch");
+        assert_eq!(store.queue(&scope, 86503).unwrap()["rows"][0]["registry_assessment"], "stale");
+        let mut invalid = report;
+        invalid["version"] = "2.0.0".into();
+        assert!(CrateReleaseEvidence::from_report(&scope, &request, 103, &invalid).is_err());
     }
 
     #[test]

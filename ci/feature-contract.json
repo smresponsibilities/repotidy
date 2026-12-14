@@ -173,6 +173,7 @@
       "obligations::tests::github_release_schema_migrates_v1_and_preserves_unverified_evidence",
       "obligations::tests::winget_history_preserves_pinned_blobs_without_publication_authority",
       "obligations::tests::brew_history_distinguishes_recipe_overlap_from_submission_or_installation",
+      "obligations::tests::crate_history_preserves_yank_checksum_scope_and_idempotence",
       "obligations::tests::historical_release_queue_refuses_payload_binding_tampering",
       "obligations::tests::historical_release_evidence_cannot_mature_after_its_recorded_time",
       "obligations::tests::false_current_manifest_never_accepts_wrong_artifact_or_channel"
@@ -321,6 +322,7 @@
       "bundle_rehearsal_requires_explicit_trusted_absolute_paths",
       "package_content_rejects_untrusted_paths_before_authentication",
       "public_registry_cli_blocks_network_in_ci_and_invalid_paths",
+      "crate_release_observation_refuses_ci_before_database_creation",
       "release_queue_missing_database_is_not_created",
       "preferences_reject_invalid_scope_before_storage",
       "portable_rehearsal_rejects_invalid_snapshot_before_reading_key",
