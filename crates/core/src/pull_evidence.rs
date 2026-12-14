@@ -665,6 +665,9 @@ pub fn historical_attention(
     }
     let mut projected = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut locations = BTreeSet::new();
+    let mut paths_by_repo = BTreeMap::new();
+    let mut repos_by_path = BTreeMap::new();
     for row in rows {
         let pull = &row["pull"];
         let path = pull["upstream_path"]
@@ -694,7 +697,18 @@ pub fn historical_attention(
         if author != scope.actor
             || upstream.host() != scope.actor.host()
             || !seen.insert(id)
+            || !locations.insert((upstream.clone(), number))
             || row["merge_authorized"] != false
+        {
+            return Err(Failure::Malformed);
+        }
+        let normalized_path = path.to_ascii_lowercase();
+        if paths_by_repo
+            .insert(upstream.clone(), normalized_path.clone())
+            .is_some_and(|old| old != normalized_path)
+            || repos_by_path
+                .insert(normalized_path, upstream.clone())
+                .is_some_and(|old| old != upstream)
         {
             return Err(Failure::Malformed);
         }
@@ -723,6 +737,17 @@ pub fn historical_attention(
                 )
             })
             .ok_or(Failure::Malformed)?;
+        let (expected_source, expected_actor) = match action {
+            "review_requested" => ("review", "contributor"),
+            "required_head_check_failed" => ("required_head_policy", "unknown"),
+            "observed_head_check_running" => ("check", "automation"),
+            "observed_head_deployment_waiting" => ("check", "unknown"),
+            "merged" => ("pull", "none"),
+            _ => ("pull", "unknown"),
+        };
+        if actor != expected_actor {
+            return Err(Failure::Malformed);
+        }
         let mut projection = serde_json::json!({
             "path":path,"upstream":upstream,"number":number,"provider_pr_id":id,"head":head,
             "observed_at_unix":observed,"historical_actor":actor,
@@ -734,21 +759,12 @@ pub fn historical_attention(
             || row.get("action_source").is_some()
             || row.get("action_observed_at_unix").is_some()
         {
-            let (expected_source, expected_actor) = match action {
-                "review_requested" => ("review", "contributor"),
-                "required_head_check_failed" => ("required_head_policy", "unknown"),
-                "observed_head_check_running" => ("check", "automation"),
-                "observed_head_deployment_waiting" => ("check", "unknown"),
-                "merged" => ("pull", "none"),
-                _ => ("pull", "unknown"),
-            };
             let action_time = row["action_observed_at_unix"]
                 .as_u64()
                 .filter(|time| *time >= observed)
                 .ok_or(Failure::Malformed)?;
             if row["action_source"] != expected_source
                 || (expected_source == "pull" && action_time != observed)
-                || actor != expected_actor
             {
                 return Err(Failure::Malformed);
             }
@@ -1154,6 +1170,25 @@ mod historical_attention_tests {
         assert_eq!(view["rows"][0]["current_actor"], "unknown");
         assert_eq!(view["live_authority"], false);
         assert!(!view.to_string().contains("not projected"));
+        // Reject conflicting identities before projecting them into any interface.
+        let mut second = report["rows"][0].clone();
+        second["pull"]["provider_pr_id"] = 72.into();
+        let mut duplicate = report.clone();
+        duplicate["rows"].as_array_mut().unwrap().push(second.clone());
+        assert_eq!(parse(&duplicate), Err(Failure::Malformed));
+        second["pull"]["number"] = 8.into();
+        duplicate["rows"][1] = second.clone();
+        assert!(parse(&duplicate).is_ok());
+        duplicate["rows"][1]["pull"]["upstream_path"] = "Fixture/Repo".into();
+        assert!(parse(&duplicate).is_ok());
+        duplicate["rows"][1]["pull"]["upstream_path"] = "fixture/renamed".into();
+        assert_eq!(parse(&duplicate), Err(Failure::Malformed));
+        duplicate["rows"][1] = second;
+        duplicate["rows"][1]["pull"]["upstream"]["provider_id"] = 43.into();
+        assert_eq!(parse(&duplicate), Err(Failure::Malformed));
+        report["rows"][0]["actor"] = "maintainer".into();
+        assert_eq!(parse(&report), Err(Failure::Malformed));
+        report["rows"][0]["actor"] = "contributor".into();
         report["rows"][0]["merge_authorized"] = true.into();
         assert!(parse(&report).is_err());
         report["rows"][0]["merge_authorized"] = false.into();
