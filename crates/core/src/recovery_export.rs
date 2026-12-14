@@ -764,8 +764,8 @@ mod tests {
             &package.recovery_key,
         )
         .unwrap();
-        let recovered = RecoveredKeys::bootstrap(&snapshot, &sealed, &package.recovery_key)
-            .unwrap();
+        let recovered =
+            RecoveredKeys::bootstrap(&snapshot, &sealed, &package.recovery_key).unwrap();
         assert_eq!(
             recovered.validate_manifest(&manifest),
             Err(StreamError::Invalid)
