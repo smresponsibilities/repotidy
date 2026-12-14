@@ -383,7 +383,9 @@ mod tests {
         assert_eq!(rows[3]["declared_checksum_override"], Value::Null);
         assert_eq!(rows[4]["version_override_present"], true);
         assert_eq!(rows[4]["declared_version_override"], Value::Null);
-        assert!(rows.iter().all(|row| row["artifact_bytes_verified"] == false));
+        assert!(rows
+            .iter()
+            .all(|row| row["artifact_bytes_verified"] == false));
         assert!(!report.to_string().contains("example.invalid"));
         for value in [
             json!([]),
