@@ -926,6 +926,14 @@ impl AttentionView {
         if !self.matches_scope(&provider.scope()) {
             return Err(Failure::Forbidden);
         }
+        if report["schema_version"] != 1
+            || report["search_filter"] != "open_authored"
+            || report["completeness"] != "partial"
+            || report["remote_mutation"] != false
+            || report["absence_proven"] != false
+        {
+            return Err(Failure::Malformed);
+        }
         self.apply(report)?;
         if !self.expand_descriptions {
             return Ok(());
@@ -990,8 +998,14 @@ impl Github {
         {
             return Err(Failure::EvidenceChanged);
         }
+        let observed_at = now();
+        if observed_at == 0 {
+            return Err(Failure::Malformed);
+        }
         match detail.get("body") {
-            Some(serde_json::Value::Null) => Ok(serde_json::json!({"state":"empty"})),
+            Some(serde_json::Value::Null) => Ok(serde_json::json!({
+                "state":"empty","head":head,"observed_at_unix":observed_at
+            })),
             Some(serde_json::Value::String(body)) => {
                 let mut chars = body.chars();
                 let text: String = chars
@@ -1007,7 +1021,7 @@ impl Github {
                     .collect();
                 Ok(serde_json::json!({
                     "state":"observed","head":head,"text":text,
-                    "truncated":chars.next().is_some()
+                    "observed_at_unix":observed_at,"truncated":chars.next().is_some()
                 }))
             }
             _ => Err(Failure::Malformed),

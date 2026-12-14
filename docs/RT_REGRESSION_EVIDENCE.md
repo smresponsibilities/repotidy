@@ -121,3 +121,13 @@ The original 54-row status matrix remains unchanged until exact executable evide
 | RT-U33 | `retention::tests::all_gates_reject_malformed_or_rebound_evidence` | 243 authored adversarial scenarios; no destructive authority. |
 
 All six new Rust test identifiers are mandatory in `ci/feature-contract.json`. The six original NOT RUN cases are RT-U06, RT-U07, RT-U08, RT-U09, RT-U16 and RT-U22. RT-U22 now has a direct GitHub-specific candidate; RT-U16 has no pruning operation and must not be closed via an unrelated test. RT-U25 remains blocked on a consented human pilot. No automatic promotion, release or merge.
+
+### Successor implementation candidates (RT-U06–U09 and U16/U17)
+
+- RT-U06: read-only notification inbox/done projections; no persisted local dismissal or full pagination.
+- RT-U07: provider-observed commit count; unknown when unavailable; no review-effort claim.
+- RT-U08: opt-in saved JSON presentation preference; fresh head-bound description reads, bounded text, observation time, no historical projection of body text. No interactive expansion claim.
+- RT-U09: bounded paginated user suggestions, identity/type validation, count drift and incomplete-search diagnostics; no interactive autocomplete claim.
+- RT-U16/U17: real Git clone/revision failure regression and CLI rehearsal diagnostics; no pruning operation added.
+
+These successor regressions are required by the feature contract but are not certified until exact-head CI executes them. Historical results cannot certify successor source changes.

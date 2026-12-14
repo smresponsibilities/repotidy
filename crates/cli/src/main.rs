@@ -54,9 +54,7 @@ fn main() -> ExitCode {
             remove_credential(actor, selection)
         }
         ["scan", "--credential", actor, selection, "--json"] => stored_scan(actor, selection),
-        ["authors", prefix, pages, "--token-stdin", "--json"] => {
-            author_session(prefix, pages)
-        }
+        ["authors", prefix, pages, "--token-stdin", "--json"] => author_session(prefix, pages),
         ["notifications", "--token-stdin", "--json"] => notification_session(),
         ["pulls", "--token-stdin", "--json"] => pull_session(),
         ["attention", "record", "--db", path, "--actor", actor, "--selection", selection, "--revision", revision, "--stdin", "--json"] => {

@@ -497,6 +497,10 @@ impl Github {
             let mut page_names = std::collections::BTreeSet::new();
             let mut invalid = None;
             for item in items {
+                if item["type"] != "User" {
+                    invalid = Some(Failure::Malformed);
+                    break;
+                }
                 let Some(id) = item["id"].as_u64().filter(|id| *id > 0) else {
                     invalid = Some(Failure::Malformed);
                     break;
@@ -525,9 +529,7 @@ impl Github {
                 failure = Some(error);
                 break;
             }
-            if ids.len() + page_ids.len() > 1000
-                || (ids.len() + page_ids.len()) as u64 > count
-            {
+            if ids.len() + page_ids.len() > 1000 || (ids.len() + page_ids.len()) as u64 > count {
                 failure = Some(Failure::EvidenceChanged);
                 break;
             }
@@ -1847,16 +1849,44 @@ mod tests {
     #[test]
     fn author_suggestions_paginate_and_preserve_partial_results() {
         let first: Vec<_> = (1..=100)
-            .map(|id| serde_json::json!({"id":id,"login":format!("fixture-{id}")}))
+            .map(|id| serde_json::json!({"id":id,"login":format!("fixture-{id}"),"type":"User"}))
             .collect();
-        let second = vec![serde_json::json!({"id":101,"login":"fixture-101"})];
-        for mode in ["complete", "forbidden", "duplicate", "budget", "cap"] {
+        let second = vec![serde_json::json!({"id":101,"login":"fixture-101","type":"User"})];
+        for mode in [
+            "complete",
+            "forbidden",
+            "duplicate",
+            "budget",
+            "cap",
+            "wrong_type",
+            "count_drift",
+            "nonprefix",
+            "case_duplicate",
+            "incomplete",
+        ] {
             let count = if mode == "cap" { 1001 } else { 101 };
             let mut responses = vec![actor(), search_page(count, false, first.clone())];
             match mode {
                 "complete" => responses.push(search_page(count, false, second.clone())),
                 "forbidden" => responses.push((403, String::new(), String::new())),
                 "duplicate" => responses.push(search_page(count, false, vec![first[0].clone()])),
+                "wrong_type" => responses.push(search_page(
+                    count,
+                    false,
+                    vec![serde_json::json!({"id":101,"login":"fixture-org","type":"Organization"})],
+                )),
+                "count_drift" => responses.push(search_page(count + 1, false, second.clone())),
+                "nonprefix" => responses.push(search_page(
+                    count,
+                    false,
+                    vec![serde_json::json!({"id":101,"login":"other-fixture","type":"User"})],
+                )),
+                "case_duplicate" => responses.push(search_page(
+                    count,
+                    false,
+                    vec![serde_json::json!({"id":101,"login":"FIXTURE-1","type":"User"})],
+                )),
+                "incomplete" => responses.push(search_page(count, true, second.clone())),
                 _ => {}
             }
             let m = mock(responses);
@@ -1868,14 +1898,16 @@ mod tests {
             };
             let report = provider.author_suggestions("fixture", budget).unwrap();
             let expected = match mode {
-                "complete" => serde_json::Value::Null,
+                "complete" | "nonprefix" => serde_json::Value::Null,
                 "forbidden" => serde_json::json!("forbidden"),
-                "duplicate" => serde_json::json!("duplicate_identity"),
+                "duplicate" | "case_duplicate" => serde_json::json!("duplicate_identity"),
                 "budget" => serde_json::json!("page_budget"),
+                "wrong_type" => serde_json::json!("malformed"),
+                "count_drift" => serde_json::json!("evidence_changed"),
                 _ => serde_json::json!("search_incomplete"),
             };
             assert_eq!(report["failure"], expected);
-            let complete = mode == "complete";
+            let complete = matches!(mode, "complete" | "incomplete");
             assert_eq!(
                 report["suggestions"].as_array().unwrap().len(),
                 if complete { 101 } else { 100 }
@@ -1926,7 +1958,14 @@ mod tests {
             let view = crate::pull_evidence::AttentionView::parse(saved.as_bytes()).unwrap();
             let mut report = provider.attention_queue(10);
             let original = report["rows"].clone();
-            view.apply_with_descriptions(&provider, &mut report).unwrap();
+            let mut forged = report.clone();
+            forged["remote_mutation"] = true.into();
+            assert_eq!(
+                view.apply_with_descriptions(&provider, &mut forged),
+                Err(Failure::Malformed)
+            );
+            view.apply_with_descriptions(&provider, &mut report)
+                .unwrap();
             assert_eq!(report["rows"], original);
             assert_eq!(report["remote_mutation"], false);
             let value = &report["presentation"]["descriptions"][0]["description"];
@@ -1937,6 +1976,7 @@ mod tests {
                 assert!(value["text"].is_null());
             } else {
                 assert_eq!(value["state"], "observed");
+                assert!(value["observed_at_unix"].as_u64().unwrap() > 0);
                 assert_eq!(value["truncated"], true);
                 assert!(value["text"].as_str().unwrap().starts_with("fixture?"));
                 let history = crate::pull_evidence::historical_attention(
