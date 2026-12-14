@@ -3458,6 +3458,10 @@ mod tests {
         let client = Github::connect_at("fixture-only", m.base).unwrap();
         let repo = RepoId::new("github.com", 42).unwrap();
         let report = client.release_report(&repo, "fixture/repo", 7).unwrap();
+        assert_eq!(report["account_scope"], serde_json::json!(client.scope()));
+        assert!(report["observed_at_unix"].as_u64().unwrap() > 0);
+        assert_eq!(report["source"], "github_authenticated_release_metadata");
+        assert_eq!(report["repository"], serde_json::json!(repo));
         assert_eq!(report["assets"][0]["id"], 9);
         assert_eq!(report["asset_bytes_verified"], false);
         assert_eq!(report["installation_verified"], false);
