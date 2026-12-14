@@ -524,6 +524,64 @@ mod tests {
     }
 
     #[test]
+    fn all_gates_reject_malformed_or_rebound_evidence() {
+        let prior = evaluate(&fixture(), 20);
+        assert_eq!(prior.classification, Classification::PreliminaryCandidate);
+        assert!(still_matches(&prior, &fixture(), 20));
+        for (i, gate) in GATES.into_iter().enumerate() {
+            for case in 0..9 {
+                let mut input = fixture();
+                let expected = match case {
+                    0 => {
+                        input.evidence[i].target = RepoId::new("github.com", 8).unwrap();
+                        Reason::WrongBinding(gate)
+                    }
+                    1 => {
+                        input.evidence[i].head = "b".repeat(40);
+                        Reason::WrongBinding(gate)
+                    }
+                    2 => {
+                        input.evidence[i].revision = "other".into();
+                        Reason::WrongBinding(gate)
+                    }
+                    3 => {
+                        input.evidence[i].scope = "other-scope".into();
+                        Reason::WrongScope(gate)
+                    }
+                    4 => {
+                        input.evidence[i].id.clear();
+                        Reason::InvalidEvidence(gate)
+                    }
+                    5 => {
+                        input.evidence[i].observed_at = 0;
+                        Reason::InvalidEvidence(gate)
+                    }
+                    6 => {
+                        input.evidence[i].expires_at = input.evidence[i].observed_at;
+                        Reason::InvalidEvidence(gate)
+                    }
+                    7 => {
+                        input.evidence[i].observed_at = 21;
+                        Reason::Stale(gate)
+                    }
+                    _ => {
+                        let duplicate = input.evidence[i].clone();
+                        input.evidence.push(duplicate);
+                        Reason::Duplicate(gate)
+                    }
+                };
+                let decision = evaluate(&input, 20);
+                assert_eq!(decision.classification, Classification::Incomplete);
+                assert!(decision.reasons.contains(&expected));
+                assert!(!decision.evidence_ids.contains_key(&gate));
+                assert!(decision.plan_sha256.is_none());
+                assert!(decision.expires_at.is_none());
+                assert!(!still_matches(&prior, &input, 20));
+            }
+        }
+    }
+
+    #[test]
     fn digest_is_order_independent_and_changes_with_bound_observations() {
         let mut f = fixture();
         let prior = evaluate(&f, 20);
