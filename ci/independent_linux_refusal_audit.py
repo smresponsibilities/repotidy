@@ -104,8 +104,14 @@ def main():
             (["release", "verify-asset", "fixture/repo", "42", "1", "0", "fixture.zip", artifact, sums] + token, 4),
             (["backup", "capture-forge", "0" * 64] + capture[1:] + capture_flags, 4),
         ]
+        extended += [
+            (["reconcile-repository", "fork", "42", "target/source"] + token, 3),
+            (["reconcile-repository", "transfer", "42", "target/source"] + token, 3),
+            (["reconcile-repository", "fork", "0", "target/source"] + token, 4),
+            (["reconcile-repository", "transfer", "42", "../source"] + token, 4),
+        ]
         cases.extend(extended)
-        if baseline_count != 32 or len(extended) != 27 or len({tuple(c) for c, _ in cases}) != 59:
+        if baseline_count != 32 or len(extended) != 31 or len({tuple(c) for c, _ in cases}) != 63:
             raise RuntimeError("Unexpected synthetic audit case inventory")
         rows = []
         for command, expected in cases:
