@@ -283,7 +283,10 @@ mod tests {
             pr.review.as_mut().unwrap().observed_at = observed_at;
             assert_eq!(action(&pr).reason, Reason::IncompleteEvidence);
             let mut pr = healthy();
-            pr.unresolved_contributor_request.as_mut().unwrap().observed_at = observed_at;
+            pr.unresolved_contributor_request
+                .as_mut()
+                .unwrap()
+                .observed_at = observed_at;
             assert_eq!(action(&pr).reason, Reason::IncompleteEvidence);
         }
         for observed_at in [70, 100] {
