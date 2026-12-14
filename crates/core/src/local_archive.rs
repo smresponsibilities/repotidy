@@ -17,6 +17,12 @@ const MAGIC: &[u8; 8] = b"RTTREE01";
 const MAX_ENTRIES: usize = 4096;
 const MAX_MANIFEST: usize = 1024 * 1024;
 const MAX_ARCHIVE: u64 = crate::backup_stream::MAX_ARTIFACT;
+const EXTERNAL_GIT_PATHS: [&str; 4] = [
+    "commondir",
+    "worktrees",
+    "objects/info/alternates",
+    "objects/info/http-alternates",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum TreeScope {
@@ -263,6 +269,15 @@ fn validate(manifest: &Manifest) -> Result<(), TreeError> {
         }
     }
     match manifest.scope {
+        TreeScope::GitDirectory => {
+            if manifest.entries.iter().any(|row| {
+                EXTERNAL_GIT_PATHS
+                    .iter()
+                    .any(|path| row.path.eq_ignore_ascii_case(path))
+            }) {
+                return Err(TreeError::Invalid);
+            }
+        }
         TreeScope::GitCapturePair => {
             if manifest.entries.len() != 2
                 || manifest.entries[0].path != "capture.json"
@@ -333,12 +348,7 @@ fn copy_exact(
 }
 
 fn reject_external_git(root: &Path) -> Result<(), TreeError> {
-    for name in [
-        "commondir",
-        "worktrees",
-        "objects/info/alternates",
-        "objects/info/http-alternates",
-    ] {
+    for name in EXTERNAL_GIT_PATHS {
         match fs::symlink_metadata(root.join(name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(TreeError::Invalid),
@@ -524,6 +534,49 @@ mod tests {
             fs::read(restored.path().join("config")).unwrap(),
             b"fixture config"
         );
+
+        // Imported archives must obey the same external-dependency policy as
+        // capture, including case variants that alias on other platforms.
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&scratch).unwrap();
+        let archive = root.path().join("external.bin");
+        for name in EXTERNAL_GIT_PATHS {
+            for name in [name.to_owned(), name.to_ascii_uppercase()] {
+                let source = root.path().join("external-git");
+                fs::create_dir_all(source.join(&name)).unwrap();
+                assert!(pack_tree(&source, root.path(), TreeScope::GitDirectory).is_err());
+                let mut paths = vec![name.as_str()];
+                let mut parent = name.as_str();
+                while let Some((prefix, _)) = parent.rsplit_once('/') {
+                    paths.push(prefix);
+                    parent = prefix;
+                }
+                paths.sort_unstable();
+                let manifest = Manifest {
+                    scope: TreeScope::GitDirectory,
+                    entries: paths
+                        .into_iter()
+                        .map(|path| Row {
+                            path: path.to_owned(),
+                            artifact: None,
+                            executable: false,
+                        })
+                        .collect(),
+                };
+                let bytes = serde_json::to_vec(&manifest).unwrap();
+                let mut encoded = MAGIC.to_vec();
+                encoded.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+                encoded.extend_from_slice(&bytes);
+                fs::write(&archive, &encoded).unwrap();
+                assert!(matches!(
+                    rehearse_tree(&archive, &scratch, TreeScope::GitDirectory),
+                    Err(TreeError::Invalid)
+                ));
+                assert_eq!(fs::read(&archive).unwrap(), encoded);
+                assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+                fs::remove_dir_all(source).unwrap();
+            }
+        }
     }
 
     #[test]
