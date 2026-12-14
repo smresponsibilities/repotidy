@@ -109,6 +109,18 @@ impl Drop for ProfileWriterGuard {
     }
 }
 
+#[cfg(windows)]
+fn configure_lock_handle(options: &mut std::fs::OpenOptions) {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Allow cooperating readers/writers but refuse deletion or renaming
+    // while the handle is held. Inspect the reparse point itself, not its target.
+    const FILE_SHARE_READ_WRITE: u32 = 3;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    options
+        .share_mode(FILE_SHARE_READ_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+}
+
 fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, CredentialError> {
     use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
     use std::io::ErrorKind;
@@ -149,6 +161,8 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
     let path = directory.join("writer.lock");
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
+    #[cfg(windows)]
+    configure_lock_handle(&mut options);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -168,9 +182,11 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
                     return Err(CredentialError::Invalid);
                 }
             }
-            OpenOptions::new()
-                .read(true)
-                .write(true)
+            let mut existing = OpenOptions::new();
+            existing.read(true).write(true);
+            #[cfg(windows)]
+            configure_lock_handle(&mut existing);
+            existing
                 .open(&path)
                 .map_err(|_| CredentialError::Unavailable)?
         }
@@ -179,6 +195,13 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
     let file_meta = file.metadata().map_err(|_| CredentialError::Unavailable)?;
     if !file_meta.is_file() || file_meta.len() != 0 {
         return Err(CredentialError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if file_meta.file_attributes() & 0x400 != 0 {
+            return Err(CredentialError::Invalid);
+        }
     }
     #[cfg(unix)]
     {
@@ -496,6 +519,33 @@ mod tests {
             .path()
             .join(".repotidy-credential-lock-v1/writer.lock")
             .is_file());
+    }
+
+    #[test]
+    fn profile_writer_lock_refuses_nonempty_and_directory_entries() {
+        let root = tempfile::tempdir().unwrap();
+        crate::private_root::private_fixture(root.path());
+        let guard = lock_in_profile(root.path()).unwrap();
+        let path = root.path().join(".repotidy-credential-lock-v1/writer.lock");
+        #[cfg(windows)]
+        {
+            assert!(std::fs::remove_file(&path).is_err());
+            assert!(std::fs::rename(&path, path.with_extension("moved")).is_err());
+        }
+        drop(guard);
+        std::fs::write(&path, b"unexpected contents").unwrap();
+        assert!(matches!(
+            lock_in_profile(root.path()),
+            Err(CredentialError::Invalid)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"unexpected contents");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            lock_in_profile(root.path()),
+            Err(CredentialError::Invalid)
+        ));
+        assert!(path.is_dir());
     }
 
     #[test]
