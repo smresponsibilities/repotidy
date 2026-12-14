@@ -171,6 +171,8 @@
       "pull_evidence::deployment_wait_tests::waiting_deployment_never_guesses_approver_or_hides_failure",
       "pull_evidence::deployment_wait_tests::historical_action_provenance_rejects_inconsistent_actor_source_and_time",
       "github::tests::attention_queue_preserves_deployment_wait_without_approver_or_merge_authority",
+      "github::tests::attention_queue_preserves_observed_failure_without_policy_authority",
+      "github::tests::attention_queue_integrates_observed_stack_and_lifecycle_drift",
       "github::tests::attention_queue_invalidates_recommendations_on_late_thread_drift"
     ],
     "pulls": [
