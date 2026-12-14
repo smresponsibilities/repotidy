@@ -4402,6 +4402,65 @@ mod tests {
     }
 
     #[test]
+    fn async_repository_reconciliation_never_authorizes_retry() {
+        let source = RepoId::new("github.com", 42).unwrap();
+        let row = |id, path: &str, fork, parent| {
+            deep_json(serde_json::json!({
+                "id":id,"full_name":path,"fork":fork,"parent":{"id":parent}
+            }))
+        };
+        let missing = (404, String::new(), String::new());
+        for (fork, observed, state) in [
+            (false, missing.clone(), "unknown_pending_or_not_visible"),
+            (true, missing.clone(), "unknown_pending_or_not_visible"),
+            (
+                false,
+                row(42, "target/source", false, 1),
+                "expected_transfer_identity_observed",
+            ),
+            (
+                true,
+                row(43, "target/source", true, 42),
+                "expected_fork_identity_observed",
+            ),
+            (
+                true,
+                row(43, "target/source", true, 12),
+                "destination_identity_mismatch",
+            ),
+            (
+                false,
+                row(42, "fixture/source", false, 1),
+                "canonical_path_mismatch",
+            ),
+        ] {
+            let m = mock(vec![actor(), observed.clone(), observed]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client
+                .reconcile_repository_operation(&source, "target/source", fork)
+                .unwrap();
+            assert_eq!(report["state"], state);
+            assert_eq!(report["operation_success_proven"], false);
+            assert_eq!(report["retry_authorized"], false);
+            assert_eq!(report["remote_mutation"], false);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 3);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+        let m = mock(vec![
+            actor(),
+            missing,
+            row(43, "target/source", true, 42),
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        assert_eq!(
+            client.reconcile_repository_operation(&source, "target/source", true),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+    }
+
+    #[test]
     fn transfer_preflight_blocks_forks_and_preserves_redirect_collision() {
         let source = deep_json(serde_json::json!({
             "id":42,"full_name":"fixture/source","fork":true,"archived":false,
