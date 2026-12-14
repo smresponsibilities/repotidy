@@ -98,14 +98,20 @@ pub trait CredentialSource {
 // A single persistent lock inode per trusted user profile, independent of
 // the selected backup/scratch directory. Never delete or truncate the lock
 // file. No key material or account identifiers are stored here.
-struct ProfileWriterGuard(std::fs::File);
+struct ProfileWriterGuard {
+    file: std::fs::File,
+    #[cfg(windows)]
+    _lock_directory: std::fs::File,
+    #[cfg(windows)]
+    _profile_directory: std::fs::File,
+}
 
 impl Drop for ProfileWriterGuard {
     fn drop(&mut self) {
         // Release the advisory lock explicitly, even if a concurrent Unix fork
         // temporarily inherited the open file description before exec.
         // Closing still provides the OS fallback on an unlock error.
-        let _ = self.0.unlock();
+        let _ = self.file.unlock();
     }
 }
 
@@ -121,6 +127,26 @@ fn configure_lock_handle(options: &mut std::fs::OpenOptions) {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
 }
 
+#[cfg(windows)]
+fn pin_lock_directory(path: &std::path::Path) -> Result<std::fs::File, CredentialError> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    configure_lock_handle(&mut options);
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | 0x0020_0000);
+    let directory = options
+        .open(path)
+        .map_err(|_| CredentialError::Unavailable)?;
+    let metadata = directory
+        .metadata()
+        .map_err(|_| CredentialError::Unavailable)?;
+    if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+        return Err(CredentialError::Invalid);
+    }
+    Ok(directory)
+}
+
 fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, CredentialError> {
     use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
     use std::io::ErrorKind;
@@ -129,6 +155,10 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
         return Err(CredentialError::Invalid);
     }
     let profile = fs::canonicalize(profile).map_err(|_| CredentialError::Unavailable)?;
+    // Pin the immediate profile directory before creating the lock folder.
+    // Ancestors remain subject to the trusted-profile contract.
+    #[cfg(windows)]
+    let profile_directory = pin_lock_directory(&profile)?;
     let directory = profile.join(".repotidy-credential-lock-v1");
     let mut builder = DirBuilder::new();
     builder.recursive(false);
@@ -154,6 +184,8 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
             return Err(CredentialError::Invalid);
         }
     }
+    #[cfg(windows)]
+    let lock_directory = pin_lock_directory(&directory)?;
     if !crate::private_root::backup_root_allowed(&directory) {
         return Err(CredentialError::Invalid);
     }
@@ -220,7 +252,13 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
         TryLockError::WouldBlock => CredentialError::Locked,
         TryLockError::Error(_) => CredentialError::Unavailable,
     })?;
-    Ok(ProfileWriterGuard(file))
+    Ok(ProfileWriterGuard {
+        file,
+        #[cfg(windows)]
+        _lock_directory: lock_directory,
+        #[cfg(windows)]
+        _profile_directory: profile_directory,
+    })
 }
 
 fn native_writer_lock() -> Result<ProfileWriterGuard, CredentialError> {
@@ -484,7 +522,7 @@ mod tests {
         // Model an inherited Unix open file description deterministically.
         // The original strict immediate reacquisition assertion remains.
         #[cfg(unix)]
-        let inherited = guard.0.try_clone().unwrap();
+        let inherited = guard.file.try_clone().unwrap();
         drop(guard);
         assert!(lock_in_profile(root.path()).is_ok());
         #[cfg(unix)]
@@ -531,6 +569,9 @@ mod tests {
         {
             assert!(std::fs::remove_file(&path).is_err());
             assert!(std::fs::rename(&path, path.with_extension("moved")).is_err());
+            let directory = path.parent().unwrap();
+            assert!(std::fs::rename(directory, directory.with_extension("moved")).is_err());
+            assert!(std::fs::rename(root.path(), root.path().with_extension("moved")).is_err());
         }
         drop(guard);
         std::fs::write(&path, b"unexpected contents").unwrap();
