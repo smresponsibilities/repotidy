@@ -84,6 +84,7 @@
       "github::tests::winget_overlap_preserves_verified_rename_and_incomplete_search",
       "github::tests::transfer_preflight_blocks_forks_and_preserves_redirect_collision",
       "github::tests::transfer_preflight_permission_archive_and_destination_matrix",
+      "github::tests::async_repository_reconciliation_never_authorizes_retry",
       "github::tests::transfer_preflight_refuses_malformed_destination_and_changed_evidence"
     ],
     "git_capture": [
@@ -317,6 +318,7 @@
       "brew_first_add_plan_refuses_relative_paths",
       "winget_presence_rejects_invalid_package_before_authentication",
       "winget_plan_refuses_relative_paths",
+      "repository_reconciliation_validates_before_auth_and_blocks_live_ci",
       "transfer_preflight_refuses_invalid_target_before_authentication"
     ],
     "scale": [
