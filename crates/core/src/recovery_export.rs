@@ -40,6 +40,9 @@ fn key_records(
     data.push(ids.len() as u8);
     for id in ids {
         let key = load(&id)?;
+        if *key == [0; 32] {
+            return Err(StreamError::Invalid);
+        }
         data.extend_from_slice(&id);
         data.extend_from_slice(&*key);
     }
@@ -86,6 +89,9 @@ impl RecoveredKeys {
         );
         let mut next = 0;
         for (index, row) in records[1..].chunks_exact(64).enumerate() {
+            if row[32..] == [0; 32] {
+                return Err(StreamError::Invalid);
+            }
             let offset = possible[next..]
                 .iter()
                 .position(|id| row[..32] == *id)
@@ -177,21 +183,14 @@ pub fn portable_rehearsal_report(
     scratch: &std::path::Path,
     git: &std::path::Path,
     package: &std::path::Path,
-    mut key_reader: impl std::io::Read,
+    key_reader: impl std::io::Read,
 ) -> Result<serde_json::Value, StreamError> {
-    if !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
+    if snapshot == [0; 32] || !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
         return Err(StreamError::Invalid);
     }
     crate::private_root::require_backup_root(scratch)?;
     let package = read_package(package)?;
-    let mut key = Zeroizing::new([0u8; 32]);
-    key_reader
-        .read_exact(&mut *key)
-        .map_err(|_| StreamError::Recovery)?;
-    let mut extra = Zeroizing::new([0u8; 1]);
-    if key_reader.read(&mut *extra).map_err(|_| StreamError::Io)? != 0 {
-        return Err(StreamError::Invalid);
-    }
+    let key = read_wrapping_key(key_reader)?;
     let recovered = RecoveredKeys::bootstrap(&snapshot, &package, &key)?;
     let manifest = crate::backup_transaction::rehearse_selected_with_git(
         snapshot,
@@ -565,6 +564,34 @@ mod tests {
                 .ok_or(StreamError::Recovery)
         })
         .unwrap();
+        // Reject a known all-zero key even in a correctly authenticated package.
+        assert!(matches!(
+            export_keys(&manifest, |_| Ok(Zeroizing::new([0; 32]))),
+            Err(StreamError::Invalid)
+        ));
+        let mut records = key_records(&manifest, |id| {
+            keys.get(id)
+                .map(|key| Zeroizing::new(**key))
+                .ok_or(StreamError::Recovery)
+        })
+        .unwrap();
+        for index in 0..usize::from(records[0]) {
+            let offset = 1 + 64 * index + 32;
+            let mut invalid = Zeroizing::new(records.to_vec());
+            invalid[offset..offset + 32].fill(0);
+            let sealed = crate::backup_crypto::seal_with_key(
+                invalid,
+                Purpose::RecoveryKeys,
+                &snapshot,
+                &package.recovery_key,
+            )
+            .unwrap();
+            assert!(matches!(
+                RecoveredKeys::bootstrap(&snapshot, &sealed, &package.recovery_key),
+                Err(StreamError::Invalid)
+            ));
+        }
+        records.fill(0);
         std::fs::write(&package_path, &package.ciphertext).unwrap();
         std::fs::remove_file(source).unwrap();
         drop(keys);
@@ -573,7 +600,24 @@ mod tests {
         let run = |key: &[u8]| {
             portable_rehearsal_report(snapshot, &capture, &scratch, &git, &package_path, key)
         };
-        assert!(run(&[0; 32]).is_err());
+        struct UnreadableKey;
+        impl std::io::Read for UnreadableKey {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                panic!("invalid snapshot must not read key")
+            }
+        }
+        assert_eq!(
+            portable_rehearsal_report(
+                [0; 32],
+                &capture,
+                &scratch,
+                &git,
+                &package_path,
+                UnreadableKey,
+            ),
+            Err(StreamError::Invalid)
+        );
+        assert_eq!(run(&[0; 32]), Err(StreamError::Invalid));
         assert!(run(&[0; 31]).is_err());
         let mut extra = package.recovery_key.to_vec();
         extra.push(0);
