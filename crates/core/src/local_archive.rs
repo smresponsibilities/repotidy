@@ -487,6 +487,48 @@ mod tests {
     }
 
     #[test]
+    fn archive_rehearsal_refuses_padded_device_names_before_materialization() {
+        let root = tempfile::tempdir().unwrap();
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&scratch).unwrap();
+        let archive = root.path().join("tree.bin");
+        for name in [
+            "CON .txt",
+            "prn  .log",
+            "aux .data",
+            "NUL .txt",
+            "COM1 .bin",
+            "lpt9 .txt",
+            "CONIN$ .txt",
+            "CONOUT$ .txt",
+        ] {
+            assert!(!portable(name), "{name}");
+            let manifest = Manifest {
+                scope: TreeScope::WorkingTree,
+                entries: vec![Row {
+                    path: name.into(),
+                    artifact: None,
+                    executable: false,
+                }],
+            };
+            let bytes = serde_json::to_vec(&manifest).unwrap();
+            let mut encoded = MAGIC.to_vec();
+            encoded.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            encoded.extend_from_slice(&bytes);
+            fs::write(&archive, &encoded).unwrap();
+            assert!(matches!(
+                rehearse_tree(&archive, &scratch, TreeScope::WorkingTree),
+                Err(TreeError::Invalid)
+            ));
+            assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+            assert_eq!(fs::read(&archive).unwrap(), encoded);
+        }
+        for name in ["CONSOLE .txt", "COM10 .txt", "auxiliary.txt"] {
+            assert!(portable(name), "{name}");
+        }
+    }
+
+    #[test]
     fn lfs_object_names_must_match_actual_sha256() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("objects");
