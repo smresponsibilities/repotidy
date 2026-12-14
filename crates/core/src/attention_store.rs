@@ -115,15 +115,29 @@ impl AttentionStore {
         }
         let value = historical_attention(scope, bytes).map_err(|_| StoreError::Invalid)?;
         let payload = value.to_string();
+        if payload.len() > 1024 * 1024 {
+            return Err(StoreError::Invalid);
+        }
         let actor = scope.actor.provider_id().to_string();
         let selection = scope.selection.to_string();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let prior: Option<(u32,String)> = tx.query_row(
-            "SELECT revision,payload FROM attention_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
+        let prior: Option<(u32,Option<String>)> = tx.query_row(
+            "SELECT revision,CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB))<=1048576 THEN payload ELSE NULL END FROM attention_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
             params![scope.actor.host(),actor,selection], |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
+        let prior = prior
+            .map(|(old_revision, old)| {
+                let old = old.ok_or(StoreError::Invalid)?;
+                if old_revision == 0 || old.len() > 1024 * 1024 {
+                    return Err(StoreError::Invalid);
+                }
+                let previous = serde_json::from_str(&old).map_err(|_| StoreError::Invalid)?;
+                validate_projection(scope, &previous)?;
+                Ok((old_revision, old))
+            })
+            .transpose()?;
         match prior {
             Some((old_revision, old)) if old_revision == revision && old == payload => {}
             Some((old_revision, _)) if old_revision.checked_add(1) != Some(revision) => {
@@ -200,20 +214,43 @@ mod tests {
         let db = AttentionStore::open_read_only(&path).unwrap();
         assert_eq!(db.latest(&scope).unwrap(), Some(first));
         drop(db);
-        let db = AttentionStore::open(&path).unwrap();
+        let mut db = AttentionStore::open(&path).unwrap();
+        source["scope"]["selection"] = scope.selection.into();
+        let source = source.to_string();
         db.conn
             .execute("UPDATE attention_revision SET payload='{}'", [])
             .unwrap();
         assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
+        assert_eq!(
+            db.record(&scope, 2, source.as_bytes()),
+            Err(StoreError::Invalid)
+        );
         for oversized in ["x".repeat(1024 * 1024 + 1), "é".repeat(524_289)] {
             db.conn
                 .execute("UPDATE attention_revision SET payload=?1", [oversized])
                 .unwrap();
             assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
+            assert_eq!(
+                db.record(&scope, 2, source.as_bytes()),
+                Err(StoreError::Invalid)
+            );
         }
         db.conn
             .execute("UPDATE attention_revision SET payload=x'7b7d'", [])
             .unwrap();
         assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
+        assert_eq!(
+            db.record(&scope, 1, source.as_bytes()),
+            Err(StoreError::Invalid)
+        );
+        assert_eq!(
+            db.record(&scope, 2, source.as_bytes()),
+            Err(StoreError::Invalid)
+        );
+        let count: u32 = db
+            .conn
+            .query_row("SELECT count(*) FROM attention_revision", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
     }
 }
