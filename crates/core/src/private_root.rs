@@ -125,6 +125,9 @@ fn run_script(path: &Path, script: &str) -> bool {
         .expect("absolute system executable")
         .join("Modules");
     let encoded = encoded_script(script);
+    // The fixture executable is not compiled with cfg(test). Allow only
+    // fixed stage/status diagnostics on CI; never log selected paths or keys.
+    let diagnostics = cfg!(test) || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let Ok(mut child) = Command::new(exe)
         .args([
             "-NoLogo",
@@ -137,13 +140,16 @@ fn run_script(path: &Path, script: &str) -> bool {
         .env("REPOTIDY_ACL_TARGET", value)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(if cfg!(test) {
+        .stderr(if diagnostics {
             Stdio::inherit()
         } else {
             Stdio::null()
         })
         .spawn()
     else {
+        if diagnostics {
+            eprintln!("ACL preflight subprocess could not start");
+        }
         return false;
     };
     // Cold Windows PowerShell startup can exceed 15 seconds on loaded CI
@@ -152,16 +158,23 @@ fn run_script(path: &Path, script: &str) -> bool {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                #[cfg(test)]
-                if !status.success() {
-                    eprintln!("ACL fixture subprocess status: {:?}", status.code());
+                if diagnostics && !status.success() {
+                    eprintln!("ACL preflight subprocess status: {:?}", status.code());
                 }
                 return status.success();
             }
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            _ => {
+            outcome => {
+                if diagnostics {
+                    let reason = if outcome.is_ok() {
+                        "deadline exceeded"
+                    } else {
+                        "wait failed"
+                    };
+                    eprintln!("ACL preflight subprocess: {reason}");
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return false;
