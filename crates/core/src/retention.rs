@@ -352,10 +352,13 @@ pub fn still_matches(prior: &Decision, current: &Input, now: u64) -> bool {
         return false;
     }
     let latest = evaluate(current, now);
-    latest.classification == Classification::PreliminaryCandidate
-        && latest.binding == prior.binding
-        && prior.plan_sha256.is_some()
-        && latest.plan_sha256 == prior.plan_sha256
+    latest.classification == Classification::PreliminaryCandidate && &latest == prior
+}
+
+/// Re-evaluate the private structural binding before consuming a decision.
+/// The public display fields must not be treated as independent authority.
+pub(crate) fn decision_is_intact(decision: &Decision, now: u64) -> bool {
+    still_matches(decision, &decision.binding, now)
 }
 
 #[derive(Deserialize)]
