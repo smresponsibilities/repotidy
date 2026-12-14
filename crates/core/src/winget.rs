@@ -324,9 +324,15 @@ fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
         if data.get("architecture").is_some() && specific.is_none() {
             continue;
         }
-        let hash = specific
-            .and_then(|value| value.get("hash"))
-            .or_else(|| data.get("hash"));
+        // An architecture-specific URL may designate different bytes.
+        // A missing local hash cannot safely inherit the global digest.
+        let hash = specific.and_then(|value| value.get("hash")).or_else(|| {
+            if specific.is_some_and(|value| value.get("url").is_some()) {
+                None
+            } else {
+                data.get("hash")
+            }
+        });
         let url = specific
             .and_then(|value| value.get("url"))
             .or_else(|| data.get("url"));
@@ -1918,6 +1924,13 @@ mod tests {
                 Err(Failure::Malformed)
             );
         }
+        data["architecture"] = serde_json::json!({"64bit":{"url":"https://example.invalid/x64"}});
+        let report = scoop_summary(data.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            report["architectures"][0]["declared_sha256"],
+            serde_json::Value::Null
+        );
+        assert_eq!(report["architectures"][0]["single_url_declared"], true);
         data["architecture"] = serde_json::json!({"64bit":{"url":" https://example.invalid/x64"}});
         let report = scoop_summary(data.to_string().as_bytes()).unwrap();
         assert_eq!(
