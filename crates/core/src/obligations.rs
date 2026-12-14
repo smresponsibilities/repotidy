@@ -772,7 +772,14 @@ impl ReleaseStore {
         }
         let now_sql = i64::try_from(now).map_err(|_| ReleaseStoreError::Invalid)?;
         let mut stmt = self.conn.prepare(
-            "SELECT product,channel,package,architecture,version,as_of,payload FROM (
+            "SELECT product,channel,package,architecture,version,as_of,
+                CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB))<=1048576
+                    AND length(CAST(product AS BLOB))<=20
+                    AND length(CAST(channel AS BLOB))<=32
+                    AND length(CAST(package AS BLOB))<=256
+                    AND length(CAST(architecture AS BLOB))<=32
+                    AND length(CAST(version AS BLOB))<=256
+                    THEN payload ELSE NULL END FROM (
                 SELECT *,row_number() OVER (
                     PARTITION BY product,channel,package,architecture,version ORDER BY as_of DESC
                 ) AS ordinal FROM release_observation
@@ -788,13 +795,16 @@ impl ReleaseStore {
         ])?;
         let mut reports = Vec::new();
         while let Some(row) = rows.next()? {
+            // Reject oversized persisted evidence before allocating Rust strings.
+            // This bounds decoding, not SQLite's internal query memory.
+            let payload: Option<String> = row.get(6)?;
+            let payload = payload.ok_or(ReleaseStoreError::Invalid)?;
             let product: String = row.get(0)?;
             let channel: String = row.get(1)?;
             let package: String = row.get(2)?;
             let architecture: String = row.get(3)?;
             let version: String = row.get(4)?;
             let at: i64 = row.get(5)?;
-            let payload: String = row.get(6)?;
             let input = parse_manual(payload.as_bytes()).ok_or(ReleaseStoreError::Invalid)?;
             if !valid_record_binding(&input, scope)
                 || input.release.product.provider_id().to_string() != product
@@ -1587,6 +1597,19 @@ mod tests {
                 .unwrap();
             assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
         }
+        // The byte bound must also apply to multibyte text and non-text blobs.
+        for oversized in ["x".repeat(1024 * 1024 + 1), "é".repeat(524_289)] {
+            store
+                .conn
+                .execute("UPDATE release_observation SET payload=?1", [oversized])
+                .unwrap();
+            assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
+        }
+        store
+            .conn
+            .execute("UPDATE release_observation SET payload=x'7b7d'", [])
+            .unwrap();
+        assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
         store
             .conn
             .execute(
