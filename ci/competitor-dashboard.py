@@ -161,6 +161,41 @@ def main():
                 assert result.returncode == 0, result.stdout + result.stderr
                 assert report["runs"][-1]["render_assertion_passed"]
                 assert report["runs"][-1]["mock_search_requests"] > 0
+            # Same input, separate measurement: RepoTidy pure classifier,
+            # not an equivalent live acquisition or human dashboard journey.
+            workspace = Path(__file__).resolve().parent.parent
+            subprocess.run(["cargo", "build", "--locked", "-p", "repotidy-core",
+                            "--example", "ci_dashboard_compare"],
+                           cwd=workspace, check=True, timeout=720)
+            classifier = workspace / "target/debug/examples/ci_dashboard_compare"
+            encoded = json.dumps(queue, sort_keys=True).encode()
+            assert hashlib.sha256(encoded).hexdigest() == report["open_queue_sha256"]
+            start = time.monotonic()
+            projected = subprocess.run(command + [str(classifier)], input=encoded,
+                                       capture_output=True, check=True, timeout=30)
+            elapsed = time.monotonic() - start
+            observed = json.loads(projected.stdout)
+            assert observed["live_authority"] is False
+            expected = {
+                901: ("Contributor", "Conflict", "Pull"),
+                902: ("Contributor", "ReviewRequested", "Review"),
+                903: ("Unknown", "ExactHeadCheckFailed", "Check"),
+                904: ("Maintainer", "AwaitingReview", "Review"),
+            }
+            actual = {}
+            for row in observed["rows"]:
+                assert row["strict_actor"] == "Unknown"
+                assert row["strict_reason"] == "StackUnknown"
+                assert row["remote_mutation"] is False
+                actual[row["number"]] = (row["controlled_actor"], row["controlled_reason"],
+                                         row["controlled_source"])
+            assert len(observed["rows"]) == len(expected) and actual == expected
+            report["repotidy_classifier"] = {
+                "seconds": elapsed, "input_sha256": report["open_queue_sha256"],
+                "controlled_correct": len(actual), "strict_unknown": len(actual),
+                "rows": observed["rows"], "network_requests": 0,
+                "scope": "synthetic classifier; controlled stack/thread coverage supplied; not equivalent UI timing",
+            }
             report["status"] = "passed"
     except Exception as exc:
         report["status"] = "failed"
