@@ -388,6 +388,18 @@ pub fn rehearse_tree(
         return Err(TreeError::Invalid);
     }
     validate(&manifest)?;
+    // Validation bounds the total payload size before this sum.
+    let expected_bytes = 12
+        + length as u64
+        + manifest
+            .entries
+            .iter()
+            .filter_map(|row| row.artifact.as_ref())
+            .map(|artifact| artifact.bytes)
+            .sum::<u64>();
+    if input.metadata().map_err(|_| TreeError::Io)?.len() != expected_bytes {
+        return Err(TreeError::Invalid);
+    }
     if !crate::private_root::backup_root_allowed(private_scratch) {
         return Err(TreeError::Invalid);
     }
@@ -484,6 +496,36 @@ mod tests {
             ],
         };
         assert_eq!(validate(&manifest), Err(TreeError::Invalid));
+    }
+
+    #[test]
+    fn archive_rehearsal_rejects_length_mismatch_before_extraction() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&scratch).unwrap();
+        fs::write(source.join("artifact"), b"fixture bytes").unwrap();
+        let packed = pack_tree(&source, root.path(), TreeScope::ReleaseAssets).unwrap();
+        let valid = fs::read(packed.path()).unwrap();
+        let archive = root.path().join("tree.bin");
+        let mut extra = valid.clone();
+        extra.push(0);
+        for malformed in [&valid[..valid.len() - 1], extra.as_slice()] {
+            fs::write(&archive, malformed).unwrap();
+            assert!(matches!(
+                rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets),
+                Err(TreeError::Invalid)
+            ));
+            assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+            assert_eq!(fs::read(&archive).unwrap(), malformed);
+        }
+        fs::write(&archive, &valid).unwrap();
+        let restored = rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets).unwrap();
+        assert_eq!(
+            fs::read(restored.path().join("artifact")).unwrap(),
+            b"fixture bytes"
+        );
     }
 
     #[test]
