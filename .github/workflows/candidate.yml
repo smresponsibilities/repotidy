@@ -101,7 +101,8 @@ jobs:
           assert Counter(case["expected_exit"] for case in cases) == {3: 43, 4: 12, 2: 4}
           assert all(case["syscall_entries"] > 0 for case in cases)
           assert all(case[key] == 0 for case in cases for key in
-                     ("network", "spawn", "fs_mutation_attempts", "stdin_reads"))
+                     ("network", "spawn", "fs_mutation_attempts", "stdin_reads", "credential_canary_opens"))
+          assert result["credential_canary_calibration"] == 3
           assert result["positive_control"]["fork_refusal_exit"] == 126
           assert all(result["positive_control"][key] > 0 for key in
                      ("network", "fs_mutation_attempts", "stdin_reads"))
