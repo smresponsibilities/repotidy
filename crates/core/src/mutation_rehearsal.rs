@@ -243,6 +243,192 @@ impl Journal {
     }
 }
 
+/// A local correlation record for an externally attempted operation. It is
+/// neither an approval nor evidence that the external attempt really happened.
+#[derive(Debug, Serialize)]
+pub struct ExternalAttempt {
+    pub scope: crate::inventory::Scope,
+    pub source: RepoId,
+    pub destination: String,
+    pub fork: bool,
+    pub nonce: String,
+    pub attempted_at: u64,
+}
+
+impl ExternalAttempt {
+    pub fn valid_arguments(destination: &str, nonce: &str, attempted_at: u64) -> bool {
+        crate::inventory::valid_path(destination)
+            && hex(nonce, 64)
+            && nonce.bytes().any(|b| b != b'0')
+            && attempted_at > 0
+            && attempted_at <= i64::MAX as u64
+    }
+}
+
+const ASYNC_SCHEMA: &str = "CREATE TABLE external_attempt (
+    nonce TEXT PRIMARY KEY NOT NULL,
+    binding TEXT NOT NULL,
+    target TEXT UNIQUE NOT NULL,
+    generation INTEGER NOT NULL CHECK(generation>0),
+    observation TEXT
+);
+PRAGMA application_id=1381255755;
+PRAGMA user_version=1;";
+
+/// Dedicated local journal; no remote mutation capability. Every refresh is
+/// reserved durably before acquisition and may only commit its own generation.
+pub struct ReconciliationJournal {
+    conn: Connection,
+}
+
+impl ReconciliationJournal {
+    pub fn open(path: &Path) -> Result<Self, JournalError> {
+        if !path.is_absolute() {
+            return Err(JournalError::Invalid);
+        }
+        let mut conn = db_guard::open(path, true, true).map_err(|_| JournalError::Database)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        conn.pragma_update(None, "synchronous", "EXTRA")?;
+        let sync: i64 = conn.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        if sync != 3 {
+            return Err(JournalError::Database);
+        }
+        let expected = Connection::open_in_memory()?;
+        expected.execute_batch(ASYNC_SCHEMA)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: u32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if version == 0 && app == 0 && db_guard::schema_objects(&tx)?.is_empty() {
+            tx.execute_batch(ASYNC_SCHEMA)?;
+        }
+        let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let app: u32 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if version != 1
+            || app != 1381255755
+            || db_guard::schema_objects(&tx)? != db_guard::schema_objects(&expected)?
+        {
+            return Err(JournalError::Invalid);
+        }
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    /// A GET-only refresh, never a retry of the alleged operation. An
+    /// interrupted acquisition leaves a pending generation, not success.
+    pub fn observe(
+        &mut self,
+        provider: &crate::github::Github,
+        attempt: &ExternalAttempt,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Failure::Unavailable)?
+            .as_secs();
+        if attempt.scope != provider.scope()
+            || attempt.scope.selection == 0
+            || attempt.source.host() != "github.com"
+            || !ExternalAttempt::valid_arguments(
+                &attempt.destination,
+                &attempt.nonce,
+                attempt.attempted_at,
+            )
+            || attempt.attempted_at > now
+        {
+            return Err(Failure::InvalidPath);
+        }
+        let binding = serde_json::to_string(attempt).map_err(|_| Failure::Malformed)?;
+        // GitHub names are case insensitive. A competing nonce cannot reuse
+        // the same scope/source/operation/destination correlation slot.
+        let target = serde_json::to_string(&(
+            &attempt.scope,
+            &attempt.source,
+            attempt.fork,
+            attempt.destination.to_ascii_lowercase(),
+        ))
+        .map_err(|_| Failure::Malformed)?;
+        let db_error = |_| Failure::Unavailable;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let existing: Option<(String, String, i64)> = tx
+            .query_row(
+                "SELECT binding,target,generation FROM external_attempt WHERE nonce=?1",
+                [&attempt.nonce],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(db_error)?;
+        let generation = match existing {
+            Some((old, old_target, generation)) if old == binding && old_target == target => {
+                let next = generation.checked_add(1).ok_or(Failure::Malformed)?;
+                if generation < 1 {
+                    return Err(Failure::Malformed);
+                }
+                tx.execute(
+                    "UPDATE external_attempt SET generation=?1,observation=NULL WHERE nonce=?2",
+                    params![next, attempt.nonce],
+                )
+                .map_err(db_error)?;
+                next
+            }
+            Some(_) => return Err(Failure::EvidenceChanged),
+            None => {
+                let occupied: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM external_attempt WHERE target=?1)",
+                        [&target],
+                        |row| row.get(0),
+                    )
+                    .map_err(db_error)?;
+                if occupied {
+                    return Err(Failure::EvidenceChanged);
+                }
+                tx.execute(
+                    "INSERT INTO external_attempt VALUES (?1,?2,?3,1,NULL)",
+                    params![attempt.nonce, binding, target],
+                )
+                .map_err(db_error)?;
+                1
+            }
+        };
+        tx.commit().map_err(db_error)?;
+        let mut report = provider.reconcile_repository_operation(
+            &attempt.source,
+            &attempt.destination,
+            attempt.fork,
+        )?;
+        if report["observed_at_unix"]
+            .as_u64()
+            .is_none_or(|at| at < now)
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let observation = serde_json::to_string(&report).map_err(|_| Failure::Malformed)?;
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE external_attempt SET observation=?1 WHERE nonce=?2 AND binding=?3 AND target=?4 AND generation=?5 AND observation IS NULL",
+                params![observation, attempt.nonce, binding, target, generation],
+            )
+            .map_err(db_error)?;
+        if changed != 1 {
+            return Err(Failure::EvidenceChanged);
+        }
+        report["journal"] = serde_json::json!({
+            "nonce":attempt.nonce,
+            "generation":generation,
+            "external_attempt_at":attempt.attempted_at,
+            "external_attempt_verified":false,
+            "persisted_observation":true,
+            "historical_authority":false,
+            "retry_authorized":false
+        });
+        Ok(report)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

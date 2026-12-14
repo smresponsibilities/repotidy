@@ -4451,6 +4451,65 @@ mod tests {
     }
 
     #[test]
+    fn journaled_async_reconciliation_binds_attempt_and_survives_reopen() {
+        use crate::mutation_rehearsal::{ExternalAttempt, ReconciliationJournal};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("external.db");
+        let missing = (404, String::new(), String::new());
+        let m = mock(vec![actor(), missing.clone(), missing]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let mut attempt = ExternalAttempt {
+            scope: client.scope(),
+            source: RepoId::new("github.com", 42).unwrap(),
+            destination: "target/source".into(),
+            fork: true,
+            nonce: "1".repeat(64),
+            attempted_at: 1,
+        };
+        let mut journal = ReconciliationJournal::open(&path).unwrap();
+        let report = journal.observe(&client, &attempt).unwrap();
+        assert_eq!(report["state"], "unknown_pending_or_not_visible");
+        assert_eq!(report["journal"]["generation"], 1);
+        assert_eq!(report["retry_authorized"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+        drop(journal);
+
+        let result = deep_json(serde_json::json!({
+            "id":43,"full_name":"target/source","fork":true,"parent":{"id":42}
+        }));
+        let m = mock(vec![actor(), result.clone(), result]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let mut journal = ReconciliationJournal::open(&path).unwrap();
+        let report = journal.observe(&client, &attempt).unwrap();
+        assert_eq!(report["state"], "expected_fork_identity_observed");
+        assert_eq!(report["journal"]["generation"], 2);
+        assert_eq!(report["operation_success_proven"], false);
+        assert_eq!(report["journal"]["external_attempt_verified"], false);
+        assert_eq!(report["retry_authorized"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 3);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+
+        let m = mock(vec![actor()]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        attempt.fork = false;
+        assert_eq!(
+            journal.observe(&client, &attempt),
+            Err(Failure::EvidenceChanged)
+        );
+        attempt.fork = true;
+        attempt.nonce = "2".repeat(64);
+        attempt.destination = "TARGET/SOURCE".into();
+        assert_eq!(
+            journal.observe(&client, &attempt),
+            Err(Failure::EvidenceChanged)
+        );
+        attempt.scope.selection += 1;
+        assert_eq!(journal.observe(&client, &attempt), Err(Failure::InvalidPath));
+        assert_eq!(m.handle.join().unwrap().len(), 1);
+    }
+
+    #[test]
     fn async_repository_reconciliation_never_authorizes_retry() {
         let source = RepoId::new("github.com", 42).unwrap();
         let row = |id, path: &str, fork, parent| {

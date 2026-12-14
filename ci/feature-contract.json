@@ -85,6 +85,7 @@
       "github::tests::transfer_preflight_blocks_forks_and_preserves_redirect_collision",
       "github::tests::transfer_preflight_permission_archive_and_destination_matrix",
       "github::tests::async_repository_reconciliation_never_authorizes_retry",
+      "github::tests::journaled_async_reconciliation_binds_attempt_and_survives_reopen",
       "github::tests::transfer_preflight_refuses_malformed_destination_and_changed_evidence"
     ],
     "git_capture": [

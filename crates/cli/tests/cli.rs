@@ -753,6 +753,29 @@ fn repository_reconciliation_validates_before_auth_and_blocks_live_ci() {
         ]);
         assert_eq!(output.status.code(), Some(code));
     }
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("external.db");
+    let nonce = "1".repeat(64);
+    for (attempt, nonce, code) in [
+        ("1", nonce.as_str(), 3),
+        ("0", nonce.as_str(), 4),
+        ("1", "bad", 4),
+    ] {
+        let output = invoke(&[
+            "reconcile-repository",
+            "fork",
+            "42",
+            "target/source",
+            "--journal",
+            db.to_str().unwrap(),
+            nonce,
+            attempt,
+            "--token-stdin",
+            "--json",
+        ]);
+        assert_eq!(output.status.code(), Some(code));
+        assert!(!db.exists());
+    }
 }
 
 #[test]
