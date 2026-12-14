@@ -209,6 +209,15 @@ fn rehearse_impl(
     }
     let bytes = fs::read(&manifest_path).map_err(|_| StreamError::Io)?;
     let manifest = BackupManifest::parse(&bytes, &snapshot).map_err(|_| StreamError::Invalid)?;
+    // Capture requires at least one selected artifact. Authentication alone
+    // must not turn an empty coverage declaration into a rehearsed backup.
+    if !manifest
+        .components
+        .iter()
+        .any(|row| matches!(&row.coverage, Coverage::Declared { .. }))
+    {
+        return Err(StreamError::Invalid);
+    }
     let bound_lfs = manifest.semantic_components.contains(&Component::Lfs);
     let mut expected_lfs = None;
     for row in &manifest.components {
@@ -1703,6 +1712,33 @@ mod tests {
         );
         assert!(rehearse_selected([21; 32], &prior, scratch, load).is_ok());
         assert_eq!(fs::read(source).unwrap(), b"private fixture");
+
+        // An authenticated manifest without any declared artifacts cannot
+        // produce a successful rehearsal, even with exact directory contents.
+        let empty_capture = root.path().join("manifest-only");
+        private_directory(&empty_capture).unwrap();
+        let snapshot = [25; 32];
+        let empty_manifest = BackupManifest::new(snapshot);
+        let bytes = serde_json::to_vec(&empty_manifest).unwrap();
+        assert_eq!(
+            BackupManifest::parse(&bytes, &snapshot).unwrap(),
+            empty_manifest
+        );
+        let input = root.path().join("empty-manifest.json");
+        fs::write(&input, &bytes).unwrap();
+        let id = context(&snapshot, "manifest");
+        let sealed = empty_capture.join("manifest.sealed");
+        seal_file(&input, &sealed, Purpose::Manifest, &id, |key| {
+            save(&id, key)
+        })
+        .unwrap();
+        let original = fs::read(&sealed).unwrap();
+        assert_eq!(
+            rehearse_selected(snapshot, &empty_capture, scratch, load),
+            Err(StreamError::Invalid)
+        );
+        assert_eq!(fs::read(&sealed).unwrap(), original);
+        assert_eq!(fs::read_dir(&empty_capture).unwrap().count(), 1);
     }
 
     #[test]
