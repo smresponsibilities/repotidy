@@ -1526,6 +1526,81 @@ mod tests {
     }
 
     #[test]
+    fn historical_release_queue_refuses_payload_binding_tampering() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("releases.db");
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let (mapping, release, observation) = fixture();
+        let input = ManualInput {
+            schema_version: 1,
+            observed_now: 100,
+            max_age: 20,
+            mapping,
+            release,
+            observation,
+        };
+        let mut store = ReleaseStore::open(&path).unwrap();
+        let original = serde_json::to_value(&input).unwrap();
+        store
+            .record(&scope, &serde_json::to_vec(&input).unwrap())
+            .unwrap();
+        for (section, field, value) in [
+            ("observation", "package", serde_json::json!("Other.Package")),
+            ("observation", "channel", serde_json::json!("scoop")),
+        ] {
+            let mut changed = original.clone();
+            changed[section][field] = value;
+            let bytes = serde_json::to_vec(&changed).unwrap();
+            assert_eq!(
+                store.record(&scope, &bytes),
+                Err(ReleaseStoreError::Invalid)
+            );
+            store
+                .conn
+                .execute(
+                    "UPDATE release_observation SET payload=?1",
+                    [changed.to_string()],
+                )
+                .unwrap();
+            assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
+        }
+        for (field, value) in [
+            ("arch", serde_json::json!("arm64")),
+            ("sha256", serde_json::json!("invalid")),
+        ] {
+            let mut changed = original.clone();
+            changed["release"]["artifact"][field] = value;
+            let bytes = serde_json::to_vec(&changed).unwrap();
+            assert_eq!(
+                store.record(&scope, &bytes),
+                Err(ReleaseStoreError::Invalid)
+            );
+            store
+                .conn
+                .execute(
+                    "UPDATE release_observation SET payload=?1",
+                    [changed.to_string()],
+                )
+                .unwrap();
+            assert_eq!(store.queue(&scope, 100), Err(ReleaseStoreError::Invalid));
+        }
+        store
+            .conn
+            .execute(
+                "UPDATE release_observation SET payload=?1",
+                [original.to_string()],
+            )
+            .unwrap();
+        assert_eq!(
+            store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
+            "drift"
+        );
+    }
+
+    #[test]
     fn release_history_is_scope_bound_idempotent_and_rechecks_freshness() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("releases.db");
