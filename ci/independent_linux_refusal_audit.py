@@ -123,8 +123,10 @@ def main():
         extended += [(observe + token, 3), (observe[:-1] + ["relative.db"] + token, 4)]
         scoop_observe = ["release", "observe-scoop", "fixture/repo", "42", "main", "fixture", "1", "x64", "a" * 64, "--db", journal]
         extended += [(scoop_observe + token, 3), (scoop_observe[:-1] + ["relative.db"] + token, 4)]
+        winget_observe = ["release", "observe-winget", "fixture/repo", "42", "Fixture.Package", "1.0.0", "x64", "a" * 64, "--db", journal]
+        extended += [(winget_observe + token, 3), (winget_observe[:-1] + ["relative.db"] + token, 4)]
         cases.extend(extended)
-        if baseline_count != 32 or len(extended) != 39 or len({tuple(c) for c, _ in cases}) != 71:
+        if baseline_count != 32 or len(extended) != 41 or len({tuple(c) for c, _ in cases}) != 73:
             raise RuntimeError("Unexpected synthetic audit case inventory")
         rows = []
         for command, expected in cases:

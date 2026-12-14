@@ -853,11 +853,111 @@ impl ScoopReleaseEvidence {
     }
 }
 
+/// Expected release mapping; the repository recipe itself is not publication.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WingetReleaseRequest {
+    pub product: RepoId,
+    pub path: String,
+    pub package: String,
+    pub version: String,
+    pub expected: Artifact,
+}
+
+impl WingetReleaseRequest {
+    pub fn valid(&self) -> bool {
+        self.product.host() == "github.com"
+            && crate::inventory::valid_path(&self.path)
+            && crate::winget::valid_package_version(&self.package, &self.version)
+            && self.expected.valid()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WingetReleaseEvidence {
+    scope: crate::inventory::Scope,
+    request: WingetReleaseRequest,
+    observed_at: u64,
+    commit_sha: String,
+    files: Vec<(String, String)>,
+}
+
+impl WingetReleaseEvidence {
+    fn valid(&self) -> bool {
+        let sha = |value: &str| {
+            value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        let mut names = std::collections::BTreeSet::new();
+        valid_scope(&self.scope)
+            && self.request.valid()
+            && self.observed_at > 0
+            && sha(&self.commit_sha)
+            && !self.files.is_empty()
+            && self.files.len() <= 20
+            && self.files.iter().all(|(name, blob)| {
+                !name.is_empty()
+                    && name.len() <= 255
+                    && name.ends_with(".yaml")
+                    && name.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                    })
+                    && names.insert(name.to_ascii_lowercase())
+                    && sha(blob)
+            })
+    }
+
+    fn report(&self, now: u64, live: bool) -> serde_json::Value {
+        let request = &self.request;
+        let mapping = Mapping {
+            product: request.product.clone(),
+            channel: Channel::WinGet,
+            package: request.package.clone(),
+            arch: request.expected.arch,
+            stable_only: false,
+            automatic: false,
+        };
+        let release = Release {
+            product: request.product.clone(),
+            version: request.version.clone(),
+            prerelease: false,
+            artifact: request.expected.clone(),
+        };
+        let observation = Observation {
+            channel: Channel::WinGet,
+            package: request.package.clone(),
+            observed_at: self.observed_at,
+            publication: Publication::Unknown,
+            submission: Submission::Unknown,
+            install: None,
+            auto_wait_until: None,
+            manual_exception: false,
+        };
+        serde_json::json!({
+            "schema_version":1,
+            "scope":if live {"github_authenticated_winget_manifest"} else {"historical_winget_unverified_storage"},
+            "account_scope":self.scope,"product":request.product,"channel":Channel::WinGet,
+            "package":request.package,"repository_path":request.path,
+            "version":request.version,"architecture":request.expected.arch,
+            "as_of":now,"input_as_of":self.observed_at,
+            "decision":evaluate(&mapping,&release,&observation,now,86400),
+            "manifest_assessment":if fresh(self.observed_at,now,86400) {"pinned_files_observed"} else {"stale"},
+            "commit_sha":self.commit_sha,"manifest_files":self.files,
+            "expected_sha256":request.expected.sha256,
+            "manifest_schema_verified":false,"declared_checksum_verified":false,
+            "publication_verified":false,"product_mapping_verified":false,
+            "artifact_bytes_verified":false,"live_authority":false,"installation_verified":false,
+            "submission_authorized":false,"remote_mutation":false,"completeness":"partial"
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum StoredGithubEvidence {
     Release(GithubReleaseEvidence),
     Scoop(ScoopReleaseEvidence),
+    Winget(WingetReleaseEvidence),
 }
 
 impl StoredGithubEvidence {
@@ -871,6 +971,7 @@ impl StoredGithubEvidence {
         let (valid, actual_scope, key, observed_at) = match &self {
             Self::Release(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
             Self::Scoop(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
+            Self::Winget(e) => (e.valid(), &e.scope, wire_key(&e.request)?, e.observed_at),
         };
         if !valid
             || actual_scope != scope
@@ -882,6 +983,7 @@ impl StoredGithubEvidence {
         Ok(match self {
             Self::Release(e) => e.report(now, false),
             Self::Scoop(e) => e.report(now, false),
+            Self::Winget(e) => e.report(now, false),
         })
     }
 }
@@ -1103,6 +1205,61 @@ impl ReleaseStore {
                 evidence.observed_at,
                 &evidence,
             )
+            .map_err(|_| Failure::EvidenceChanged)?;
+        Ok(evidence.report(evidence.observed_at, true))
+    }
+
+    /// Verify exact manifest blobs twice, bound to the selected product.
+    /// YAML is inert: no installer digest, schema, or publication inference.
+    pub fn acquire_winget(
+        path: &std::path::Path,
+        provider: &crate::github::Github,
+        request: &WingetReleaseRequest,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        if !path.is_absolute() || !request.valid() || !valid_scope(&provider.scope()) {
+            return Err(Failure::InvalidPath);
+        }
+        let identity = provider.git_identity(&request.product, &request.path)?;
+        let report = provider.winget_content_report(&request.package, &request.version)?;
+        let after = provider.winget_content_report(&request.package, &request.version)?;
+        let mut before_manifest = report["manifest"].clone();
+        let mut after_manifest = after["manifest"].clone();
+        let before_at = before_manifest["observed_at"].as_u64().ok_or(Failure::Malformed)?;
+        let after_at = after_manifest["observed_at"].as_u64().ok_or(Failure::Malformed)?;
+        before_manifest["observed_at"] = serde_json::Value::Null;
+        after_manifest["observed_at"] = serde_json::Value::Null;
+        if before_at == 0
+            || after_at < before_at
+            || before_manifest != after_manifest
+            || report["files"] != after["files"]
+            || identity != provider.git_identity(&request.product, &request.path)?
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        let files = report["files"].as_array().ok_or(Failure::Malformed)?;
+        let files = files.iter().map(|file| {
+            if file["blob_identity_verified"] != true {
+                return Err(Failure::Malformed);
+            }
+            Ok((
+                file["name"].as_str().ok_or(Failure::Malformed)?.to_owned(),
+                file["git_blob_sha"].as_str().ok_or(Failure::Malformed)?.to_owned(),
+            ))
+        }).collect::<Result<Vec<_>, Failure>>()?;
+        let evidence = WingetReleaseEvidence {
+            scope: provider.scope(),
+            request: request.clone(),
+            observed_at: after_at,
+            commit_sha: report["manifest"]["commit_sha"].as_str().ok_or(Failure::Malformed)?.into(),
+            files,
+        };
+        if !evidence.valid() {
+            return Err(Failure::Malformed);
+        }
+        let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
+        store
+            .record_provider(&evidence.scope, &evidence.request, evidence.observed_at, &evidence)
             .map_err(|_| Failure::EvidenceChanged)?;
         Ok(evidence.report(evidence.observed_at, true))
     }
@@ -2126,6 +2283,54 @@ mod tests {
             store.queue(&scope, 100).unwrap()["rows"][0]["decision"]["state"],
             "drift"
         );
+    }
+
+    #[test]
+    fn winget_history_preserves_pinned_blobs_without_publication_authority() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("winget.db");
+        let mut store = ReleaseStore::open(&path).unwrap();
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let mut evidence = WingetReleaseEvidence {
+            scope: scope.clone(),
+            request: WingetReleaseRequest {
+                product: RepoId::new("github.com", 42).unwrap(),
+                path: "fixture/repo".into(),
+                package: "Fixture.Package".into(),
+                version: "1.0.0".into(),
+                expected: Artifact {
+                    arch: Arch::X64,
+                    sha256: "a".repeat(64),
+                },
+            },
+            observed_at: 100,
+            commit_sha: "b".repeat(40),
+            files: vec![("Fixture.Package.installer.yaml".into(), "c".repeat(40))],
+        };
+        assert!(evidence.valid());
+        store.record_provider(&scope, &evidence.request, 100, &evidence).unwrap();
+        let history = store.queue(&scope, 100).unwrap();
+        let row = &history["rows"][0];
+        assert_eq!(row["scope"], "historical_winget_unverified_storage");
+        assert_eq!(row["manifest_assessment"], "pinned_files_observed");
+        assert_eq!(row["decision"]["reason"], "publication_unknown");
+        assert_eq!(row["publication_verified"], false);
+        assert_eq!(row["declared_checksum_verified"], false);
+        assert_eq!(row["installation_verified"], false);
+        assert_eq!(
+            store.queue(&scope, 86501).unwrap()["rows"][0]["manifest_assessment"],
+            "stale"
+        );
+        evidence.files.push(("fixture.package.installer.yaml".into(), "d".repeat(40)));
+        assert!(!evidence.valid());
+        drop(store);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE github_release_observation SET binding='{}'", []).unwrap();
+        drop(db);
+        assert!(ReleaseStore::open_read_only(&path).unwrap().queue(&scope, 100).is_err());
     }
 
     #[test]
