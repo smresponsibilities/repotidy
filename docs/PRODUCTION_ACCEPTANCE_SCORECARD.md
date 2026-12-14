@@ -402,3 +402,36 @@ Re-inspected [#435 candidate](https://github.com/smresponsibilities/repotidy/act
 [#452](https://github.com/smresponsibilities/repotidy/actions/runs/49248462543) and [#453](https://github.com/smresponsibilities/repotidy/actions/runs/49249082765) candidates passed 317 ordinary Rust tests including cask override and strict Cargo SemVer regressions. [#457](https://github.com/smresponsibilities/repotidy/actions/runs/49249644443) candidate passed 318 (47+245+13+10+2+1) including the padded device-name archive regression, and 59 refusal cases with 4,376 monitored syscall entries. Full native certification incomplete: #439 had 18 successful jobs, #443 16, #452/#453/#457 14 each, with remaining macOS jobs queued at inspection. No failed jobs in those observed snapshots.
 
 `b3655435e69e` adds a pre-extraction exact archive length check against the validated manifest (12-byte header, JSON length, declared file sizes) using opened file metadata. Truncated and trailing-byte fixture archives must return Invalid with an unchanged archive and empty scratch, while the exact archive restores original bytes. Existing streamed checksum and trailing-byte verification remain; this is not a guarantee against concurrent replacement. `4da311d755ab` requires the new regression. Successor runtime evidence pending; 29 PASS, 23 PARTIAL, 6 BLOCKED. No merge or publication.
+
+
+### All 23 partial criteria — execution and remaining evidence (2026-12-14)
+
+Reconciled the first/current 58-row table programmatically (58 unique IDs; 29 PASS / 23 PARTIAL / 6 BLOCKED). This is a checkpoint, not a replacement of criterion definitions. No status promotion without complete scoped evidence. No real account token, remote mutation or production package write used.
+
+| ID | Actual progress or existing evidence reviewed | Remaining closure requirement |
+|---|---|---|
+| 2.4 | Expanded Linux tracer + four independent calibration probes; 4/4 local calibration passed | Run 59 cases on exact successor binary; independently review syscall/credential/environment coverage; live credentials not needed for synthetic refusal evidence |
+| 2.5 | Reviewed all 23 remaining rows; no P0 closure | Close P0 checklist against comparator/pilot and independent security evidence |
+| 3.2 | Expanded syscall tracer and preserved 59 guards | Full cross-command HTTP partial/error and output secret audit against synthetic transport; verify no mutation |
+| 3.3 | Existing scope isolation, golden and warm/cold tests retained | Extend scope-classification fixture and independently authorized account/organization read-only comparison |
+| 5.1 | Certified #412 fixture remains; no new implementation in this pass | Integrated bounded stack/deployment/approval evidence across current and changed PR identities |
+| 5.3 | Existing exact action/actor/source fixtures retained | Execute integrated action matrix including ambiguous and stale observations with GET/fixed-query trace |
+| 5.4 | Actual upstream gh-dash fixture retained | Same task on equivalent open PR queue and native dashboard; human task time/error measurement |
+| 6.4 | Expanded syscall audit; #464 credential setup failure diagnosed, signed Ubuntu-only setup fix authored | Exact-head guard plus independent provider scope/egress audit; no submission |
+| 7.3 | D1/D2 and tombstone evidence reviewed | Consented independent D3 task completion; no invented user |
+| 7.5 | Unpublished notes refreshed from actual #435 native logs and #461/#463/#464 candidate scopes | Owner review, exact final-tree certification, independent artifact evidence if candidate changes |
+| 8.2 | File-handle validation and external Git manifest exclusion candidate tests passed #463/#464 | Full registered-machine enumeration, hostile ancestor/path replacement and broader isolation |
+| 8.4 | Expanded monitored network/metadata/stdin classes; local calibration passed | Exact successor binary audit; authorized read-only trace coverage across subprocesses and providers |
+| 9.1 | Archive forged length, checksum corruption, handle identity and Git-dependency regression evidence #461/#463/#464 | Authentic backup freshness and legacy credential handling; full concurrent replacement remains out of scope |
+| 10.1 | Existing two-product/two-release ledger fixtures retained | Independent real upstream duplicate-absence and human workflow validation |
+| 10.2 | Existing #443 sparse index and #452/#453 cask/SemVer candidate results retained | Read-only live provider comparisons across channel architectures, revision/yank and unavailable results |
+| 10.3 | Rechecked #435 automatic deadline and publication/submission regressions on all four native targets | Authenticated all-channel provider observation ingestion with exact identity/time and idempotence |
+| 10.4 | Rechecked #435 native matrix and prior fixture scope in release notes | Published channel installs after explicit distribution authorization; unsupported targets stay unknown |
+| 10.5 | Existing GoReleaser/manual two-release automation baseline retained | Independent human repeated release task and rework measurements |
+| 11.2 | Existing #412 CLI/TUI/MCP parity evidence retained | Adversarial live and historical cross-interface parity, scope/unknown preservation |
+| 12.1 | Expanded journal tests: revoked permission/PR/backup evidence and cross-target confirmation | Run mandatory fixture; authenticated owner approval and remote permission race still not implemented |
+| 12.2 | Expanded journal tests: crash before uncertain transition, restart, duplicate refusal, terminal-state immutability | Run mandatory fixture; real asynchronous remote reconciliation requires separate authorization |
+| 12.3 | Expanded journal tests: lost backup/restore evidence blocks previously confirmed plan | Run mandatory fixture; independently authenticated recovery evidence bound to any real mutation |
+| 13.3 | Programmatically checked 58 unique current rows and 29/23/6 status counts; all 23 partial IDs reconciled below | Map and execute remaining advertised feature/RT fixtures; independent unintended-write review; never claim safe deletion |
+
+New changes: 1a3afd9/c33f811/0e38d39 (tracer, calibration, CI enforcement); 2eda952 (journal regression); 9aaf45f (signed Ubuntu source selection for credential fixture, no signature bypass); ce68ce8 (unpublished release notes). CI #463 and #464 candidate succeeded; #464 Linux credential fixture hit HTTP 403 from unrelated Microsoft APT source before fixture execution. New exact-head certification pending. Local Rust toolchain and GitHub DNS unavailable. No merge or publication.
