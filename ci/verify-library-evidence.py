@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verifier for the synthetic Git library comparison artifact."""
+"""Offline verifier for the synthetic Git and HTTP library comparison artifacts."""
 import argparse
 import hashlib
 import json
@@ -21,20 +21,25 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def verify(path, expected_zip_hash):
+def read_artifact(path, expected_zip_hash, prefix):
     with open(path, "rb") as source:
         data = source.read(2 * 1024 * 1024 + 1)
     require(len(data) <= 2 * 1024 * 1024, "oversized archive")
     require(sha(data) == expected_zip_hash, "archive hash mismatch")
     import io
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        expected = {PREFIX + ".Cargo.lock", PREFIX + ".json"}
+        expected = {prefix + ".Cargo.lock", prefix + ".json"}
         infos = archive.infolist()
         require(len(infos) == 2 and {i.filename for i in infos} == expected, "unexpected entries")
         require(all(i.file_size <= 1024 * 1024 for i in infos), "oversized entry")
-        lock = archive.read(PREFIX + ".Cargo.lock")
-        report = json.loads(archive.read(PREFIX + ".json"))
+        lock = archive.read(prefix + ".Cargo.lock")
+        report = json.loads(archive.read(prefix + ".json"))
     require(sha(lock) == report["lock_sha256"], "lock hash mismatch")
+    return lock, report
+
+
+def verify(path, expected_zip_hash):
+    lock, report = read_artifact(path, expected_zip_hash, PREFIX)
     require(report["versions"] == {"gix": "0.73.0", "git2": "0.20.2"}, "version mismatch")
     require(report["network_namespace_required"] is True, "isolation not required")
     require(report["product_equivalence"] is False and report["speed_superiority_claimed"] is False,
@@ -67,9 +72,51 @@ def verify(path, expected_zip_hash):
             "scope": "archive integrity and internal consistency only; not a replay"}
 
 
+def verify_http(path, expected_zip_hash):
+    lock, report = read_artifact(path, expected_zip_hash, "http-library-comparison")
+    cases = {
+        "good", "forbidden", "malformed", "duplicate", "rate_limited",
+        "late_duplicate", "zero_id", "oversized_page",
+    }
+    libraries = {"reqwest", "octocrab"}
+    require(report["versions"] == {"reqwest": "0.13.5", "octocrab": "0.44.0"},
+            "version mismatch")
+    require(report["network_namespace_required"] is True, "isolation not required")
+    require(report["product_equivalence"] is False and report["speed_superiority_claimed"] is False,
+            "invalid scope claim")
+    require(report["oracle_calibration_requests"] == 16, "oracle calibration mismatch")
+    for key in ("source_sha256", "binary_sha256"):
+        require(re.fullmatch(r"[0-9a-f]{64}", report[key]) is not None, "invalid digest")
+    rows = report["rows"]
+    expected = {(case, library) for case in cases for library in libraries}
+    require(len(rows) == len(expected)
+            and {(row["case"], row["library"]) for row in rows} == expected,
+            "case/library mismatch")
+    medians = {}
+    requests = 0
+    samples_count = 0
+    for row in rows:
+        samples = row["samples_ns"]
+        require(type(row["requests"]) is int and row["requests"] == 22,
+                "request count mismatch")
+        require(len(samples) == 10 and all(type(n) is int and n > 0 for n in samples),
+                "invalid timings")
+        median = statistics.median(samples)
+        require(median == row["median_ns"], "median mismatch")
+        requests += row["requests"]
+        samples_count += len(samples)
+        medians.setdefault(row["case"], {})[row["library"]] = median
+    return {"archive_sha256": expected_zip_hash, "lock_sha256": sha(lock),
+            "verified_samples": samples_count, "reported_requests": requests,
+            "median_ns": medians,
+            "scope": "archive integrity and internal consistency only; not a replay"}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive")
     parser.add_argument("sha256", help="independently obtained GitHub artifact digest")
+    parser.add_argument("--kind", choices=("git", "http"), default="git")
     args = parser.parse_args()
-    print(json.dumps(verify(args.archive, args.sha256), indent=2))
+    verifier = verify_http if args.kind == "http" else verify
+    print(json.dumps(verifier(args.archive, args.sha256), indent=2))
