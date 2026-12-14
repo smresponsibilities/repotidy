@@ -761,7 +761,52 @@ mod tests {
         assert_eq!(run(&*package.recovery_key).unwrap(), report);
         assert_eq!(report["key_package_reconciled"], true);
         let receipt = &report["recovery_receipt"];
-        assert_eq!(receipt["binding_sha256"].as_str().unwrap().len(), 64);
+        let pin = receipt["binding_sha256"].as_str().unwrap();
+        assert_eq!(pin.len(), 64);
+        for invalid in ["bad", &"00".repeat(32), &"AB".repeat(32)] {
+            assert_eq!(
+                portable_rehearsal_pinned(
+                    snapshot,
+                    &capture,
+                    &scratch,
+                    &git,
+                    &package_path,
+                    invalid,
+                    UnreadableKey,
+                ),
+                Err(StreamError::Invalid)
+            );
+        }
+        // Rewrap exactly the same authenticated records. A valid package for
+        // the same capture must still not satisfy a pin for different bytes.
+        let recovered =
+            RecoveredKeys::bootstrap(&snapshot, &package.ciphertext, &package.recovery_key)
+                .unwrap();
+        let rewrapped = export_keys(&manifest, |id| recovered.load(id)).unwrap();
+        std::fs::write(&package_path, &rewrapped.ciphertext).unwrap();
+        let fresh = run(&*rewrapped.recovery_key).unwrap();
+        assert_eq!(
+            fresh["recovery_receipt"]["manifest_sha256"],
+            receipt["manifest_sha256"]
+        );
+        assert_ne!(
+            fresh["recovery_receipt"]["key_package_sha256"],
+            receipt["key_package_sha256"]
+        );
+        assert_eq!(
+            portable_rehearsal_pinned(
+                snapshot,
+                &capture,
+                &scratch,
+                &git,
+                &package_path,
+                pin,
+                &rewrapped.recovery_key[..],
+            ),
+            Err(StreamError::Authentication)
+        );
+        std::fs::write(&package_path, &package.ciphertext).unwrap();
+        assert_eq!(run(&*package.recovery_key).unwrap(), report);
         assert_eq!(receipt["provider_scope_verified"], false);
         assert_eq!(receipt["capture_freshness_verified"], false);
         assert_eq!(receipt["retention_authorized"], false);
