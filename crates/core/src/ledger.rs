@@ -756,6 +756,9 @@ impl Ledger {
     }
 
     pub fn attach_workspace(&mut self, workspace: &RepoId, upstream: &RepoId) -> Result<()> {
+        if workspace.host() != upstream.host() || workspace == upstream {
+            return Err(LedgerError::Invalid);
+        }
         let key = workspace.provider_id().to_string();
         let parent = upstream.provider_id().to_string();
         let tx = self
@@ -847,16 +850,20 @@ impl Ledger {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut retired = false;
         if let Some(workspace) = workspace {
-            let linked: Option<(String, String)> = tx
+            let linked: Option<(String, String, i64)> = tx
                 .query_row(
-                    "SELECT upstream_host,upstream_id FROM workspace WHERE host=?1 AND id=?2",
+                    "SELECT upstream_host,upstream_id,retired FROM workspace WHERE host=?1 AND id=?2",
                     params![workspace.host(), workspace.provider_id().to_string()],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            if linked != Some((upstream.host().to_owned(), key.clone())) {
-                return Err(LedgerError::Conflict);
+            match linked {
+                Some((host, parent, state)) if host == upstream.host() && parent == key => {
+                    retired = state != 0;
+                }
+                _ => return Err(LedgerError::Conflict),
             }
         }
         let prior: Option<(String,Option<String>,Option<String>)> = tx.query_row(
@@ -872,6 +879,7 @@ impl Ledger {
                         workspace_key.clone(),
                     ) => {}
             Some(_) => return Err(LedgerError::Conflict),
+            None if retired => return Err(LedgerError::Conflict),
             None => {
                 tx.execute(
                     "INSERT INTO contribution VALUES (?1,?2,?3,?4,?5,?6)",
@@ -2038,6 +2046,37 @@ mod tests {
         let action = at::recommend(&pull, 100, 20);
         assert_eq!(action.actor, at::Actor::Unknown);
         assert_eq!(action.reason, at::Reason::IncompleteEvidence);
+    }
+
+    #[test]
+    fn retired_workspace_preserves_idempotent_history_but_refuses_new_links() {
+        let mut ledger = Ledger::in_memory().unwrap();
+        let upstream = id(10);
+        let old = id(30);
+        let new = id(31);
+        ledger
+            .observe_upstream(&upstream, "fixture/upstream")
+            .unwrap();
+        assert!(ledger.attach_workspace(&upstream, &upstream).is_err());
+        ledger.attach_workspace(&old, &upstream).unwrap();
+        ledger
+            .record_contribution(&upstream, 1, &id(20), Some(&old))
+            .unwrap();
+        ledger.retire_workspace(&old).unwrap();
+        ledger
+            .record_contribution(&upstream, 1, &id(20), Some(&old))
+            .unwrap();
+        assert!(ledger
+            .record_contribution(&upstream, 2, &id(21), Some(&old))
+            .is_err());
+        ledger.attach_workspace(&new, &upstream).unwrap();
+        ledger
+            .record_contribution(&upstream, 2, &id(21), Some(&new))
+            .unwrap();
+        assert!(ledger
+            .record_contribution(&upstream, 1, &id(20), Some(&new))
+            .is_err());
+        assert!(ledger.attach_workspace(&old, &upstream).is_err());
     }
 
     #[test]
