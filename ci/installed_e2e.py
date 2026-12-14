@@ -681,6 +681,38 @@ def installed_cli(binary, name, out):
             assert not output.strip()
             assert corrupt_db.read_bytes() == corrupted_bytes
         assert release_db.read_bytes() == original_release_db
+        # A corrupt row must fail its entire queue, but cannot poison other
+        # actor/selection scopes or modify any persisted history.
+        mixed_db = root / "release-corrupt-mixed.db"
+        for actor, selection, version in (("1", "2", "1.0"), ("1", "2", "1.1"),
+                                          ("2", "2", "1.0"), ("1", "3", "1.0")):
+            fixture = json.loads(json.dumps(release_input))
+            fixture["release"]["version"] = version
+            run(f"mixed_record_{actor}_{selection}_{version}",
+                ["release", "record", "--db", mixed_db, "--actor", actor,
+                 "--selection", selection, "--stdin", "--json"], 2, json.dumps(fixture))
+        conn = sqlite3.connect(mixed_db)
+        try:
+            conn.execute("UPDATE release_observation SET payload=? WHERE actor=? "
+                         "AND selection=? AND version=?", ("{bad", "1", "2", "1.1"))
+            conn.commit()
+        finally:
+            conn.close()
+        mixed_bytes = mixed_db.read_bytes()
+        for actor, selection, expected_exit, expected_rows in (
+            ("1", "2", 5, None), ("2", "2", 2, 1), ("1", "3", 2, 1), ("3", "2", 2, 0),
+        ):
+            output = run(f"mixed_queue_{actor}_{selection}",
+                         ["release", "queue", "--db", mixed_db, "--actor", actor,
+                          "--selection", selection, "--json"], expected_exit)
+            if expected_rows is None:
+                assert not output.strip()
+            else:
+                result = json.loads(output)
+                assert len(result["rows"]) == expected_rows
+                assert result["submission_authorized"] is False
+                assert result["remote_mutation"] is False
+            assert mixed_db.read_bytes() == mixed_bytes
         # Inject explicitly synthetic untrusted stored provider evidence, not
         # actual authentication. The authenticated acquisition tests are Rust
         # mock transports; this checks installed interface/storage parity.
