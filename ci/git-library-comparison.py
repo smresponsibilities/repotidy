@@ -174,7 +174,9 @@ def main():
         rows = []
         for name, path, expected in cases:
             # Require an empty network namespace rather than assuming no egress.
-            result = run(["sudo", "-n", "unshare", "--net", "--", "env", "-i",
+            result = run(["sudo", "-n", "unshare", "--net", "--",
+                          "setpriv", "--reuid", str(os.getuid()), "--regid", str(os.getgid()),
+                          "--clear-groups", "--", "env", "-i",
                           *[f"{key}={value}" for key, value in runtime_env.items()],
                           str(binary), str(path), *expected],
                          cwd=root, env=runtime_env)
