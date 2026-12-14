@@ -3686,8 +3686,7 @@ mod tests {
             ("closed", true, true, "parent_not_observed", true),
             ("open", false, true, "parent_not_observed", false),
         ] {
-            let mut parent: serde_json::Value =
-                serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+            let mut parent: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
             parent["state"] = state.into();
             parent["merged"] = merged.into();
             parent["draft"] = (state == "open").into();
@@ -3697,8 +3696,7 @@ mod tests {
             if !deleted {
                 parent["head"]["repo"] = serde_json::json!({"id":41});
             }
-            let mut child: serde_json::Value =
-                serde_json::from_str(&pr_detail(8, 9).2).unwrap();
+            let mut child: serde_json::Value = serde_json::from_str(&pr_detail(8, 9).2).unwrap();
             child["state"] = "open".into();
             child["merged"] = false.into();
             child["draft"] = true.into();
