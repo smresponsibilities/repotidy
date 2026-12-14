@@ -3631,6 +3631,121 @@ mod tests {
     }
 
     #[test]
+    fn attention_queue_preserves_observed_failure_without_policy_authority() {
+        let mut body: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        let open = deep_json(body);
+        for (head, action, warning, count) in [
+            ("a".repeat(40), "observed_head_check_failed", "forbidden", 8),
+            ("b".repeat(40), "insufficient_evidence", "malformed", 6),
+        ] {
+            let mut responses = vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                open.clone(),
+                evidence_check(&head, "failure"),
+                evidence_status(),
+                evidence_reviews(vec![]),
+            ];
+            if count == 8 {
+                responses.extend([open.clone(), (403, String::new(), String::new())]);
+            }
+            let m = mock(responses);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client.attention_queue(10);
+            let row = &report["rows"][0];
+            assert_eq!(row["action"], action);
+            assert_eq!(row["actor"], "unknown");
+            assert_eq!(row["warnings"][0], warning);
+            assert_eq!(row["required_head_checks"], "unknown");
+            assert_eq!(row["merge_authorized"], false);
+            let source = if count == 8 { "check" } else { "pull" };
+            assert_eq!(row["action_source"], source);
+            let projection = crate::pull_evidence::historical_attention(
+                &client.scope(),
+                &serde_json::to_vec(&report).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(projection["rows"][0]["historical_action"], action);
+            assert_eq!(projection["rows"][0]["historical_action_source"], source);
+            assert_eq!(projection["rows"][0]["current_actor"], "unknown");
+            assert_eq!(projection["live_authority"], false);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), count);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            assert!(!report.to_string().contains("fixture-only"));
+        }
+    }
+
+    #[test]
+    fn attention_queue_integrates_observed_stack_and_lifecycle_drift() {
+        for (state, merged, deleted, expected, search_failure) in [
+            ("open", false, false, "observed_exact_dependency", false),
+            ("closed", false, false, "parent_not_observed", true),
+            ("closed", true, true, "parent_not_observed", true),
+            ("open", false, true, "parent_not_observed", false),
+        ] {
+            let mut parent: serde_json::Value =
+                serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+            parent["state"] = state.into();
+            parent["merged"] = merged.into();
+            parent["draft"] = (state == "open").into();
+            parent["base"]["ref"] = "main".into();
+            parent["base"]["sha"] = "b".repeat(40).into();
+            parent["head"]["ref"] = "parent".into();
+            if !deleted {
+                parent["head"]["repo"] = serde_json::json!({"id":41});
+            }
+            let mut child: serde_json::Value =
+                serde_json::from_str(&pr_detail(8, 9).2).unwrap();
+            child["state"] = "open".into();
+            child["merged"] = false.into();
+            child["draft"] = true.into();
+            child["base"]["ref"] = "parent".into();
+            child["base"]["sha"] = "a".repeat(40).into();
+            child["head"]["ref"] = "child".into();
+            child["head"]["sha"] = "c".repeat(40).into();
+            child["head"]["repo"] = serde_json::json!({"id":41});
+            let m = mock(vec![
+                pr_actor(),
+                search_page(2, false, vec![search_item(7), search_item(8)]),
+                deep_json(parent),
+                deep_json(child),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client.attention_queue(10);
+            assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                report["rows"][0]["action"],
+                if merged {
+                    "merged"
+                } else if state == "closed" {
+                    "closed_unmerged"
+                } else {
+                    "draft"
+                }
+            );
+            assert_eq!(report["rows"][1]["action"], "draft");
+            assert_eq!(report["search_failure"].is_string(), search_failure);
+            let edge = report["stack_graph"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["pull_id"] == 508)
+                .unwrap();
+            assert_eq!(edge["status"], expected);
+            assert_eq!(edge["absence_proven"], false);
+            assert_eq!(edge["merge_authorized"], false);
+            assert_eq!(report["absence_proven"], false);
+            assert_eq!(report["remote_mutation"], false);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn attention_queue_preserves_unknown_when_policy_unavailable() {
         let head = "a".repeat(40);
         let mut open = pr_detail(7, 9);
