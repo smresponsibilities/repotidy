@@ -48,6 +48,10 @@ pub struct Plan {
     expires_at: u64,
 }
 
+fn target_key(plan: &Plan) -> String {
+    format!("{}:{}", plan.target.host(), plan.target.provider_id())
+}
+
 fn hex(s: &str, length: usize) -> bool {
     s.len() == length
         && s.bytes()
@@ -68,6 +72,7 @@ impl Plan {
             .filter(|hash| hex(hash, 64))
             .ok_or(JournalError::Blocked)?;
         if now == 0
+            || decision.target.host() != "github.com"
             || !hex(nonce, 64)
             || nonce.bytes().all(|b| b == b'0')
             || expires_at <= now
@@ -162,7 +167,7 @@ impl Journal {
         {
             return Err(JournalError::Blocked);
         }
-        let target = format!("{}:{}", plan.target.host(), plan.target.provider_id());
+        let target = target_key(plan);
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -186,8 +191,8 @@ impl Journal {
         Ok(self
             .conn
             .query_row(
-                "SELECT state FROM rehearsal WHERE nonce=?1 AND plan=?2",
-                params![plan.nonce, plan.digest()],
+                "SELECT state FROM rehearsal WHERE nonce=?1 AND plan=?2 AND target=?3",
+                params![plan.nonce, plan.digest(), target_key(plan)],
                 |row| row.get(0),
             )
             .optional()?)
@@ -221,8 +226,8 @@ impl Journal {
 
     fn transition(&mut self, plan: &Plan, before: &str, after: &str) -> Result<(), JournalError> {
         let changed = self.conn.execute(
-            "UPDATE rehearsal SET state=?1 WHERE nonce=?2 AND plan=?3 AND state=?4",
-            params![after, plan.nonce, plan.digest(), before],
+            "UPDATE rehearsal SET state=?1 WHERE nonce=?2 AND plan=?3 AND state=?4 AND target=?5",
+            params![after, plan.nonce, plan.digest(), before, target_key(plan)],
         )?;
         if changed != 1 {
             return Err(JournalError::Blocked);
@@ -313,6 +318,37 @@ mod tests {
             Err(JournalError::Replay)
         );
         assert_eq!(journal.state(winner).unwrap().as_deref(), Some("uncertain"));
+    }
+
+    #[test]
+    fn uncertain_rehearsal_refuses_persisted_target_drift() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal.db");
+        let input = fixture();
+        let decision = evaluate(&input, 20);
+        let plan = Plan::prepare(&decision, Action::Archive, &"1".repeat(64), 20, 90).unwrap();
+        let mut journal = Journal::open(&path).unwrap();
+        journal
+            .begin(&plan, &decision, &input, &plan.confirmation(), 21)
+            .unwrap();
+        journal.mark_uncertain(&plan).unwrap();
+        journal
+            .conn
+            .execute("UPDATE rehearsal SET target='github.com:8'", [])
+            .unwrap();
+        assert_eq!(journal.state(&plan).unwrap(), None);
+        assert_eq!(
+            journal.reconcile_fixture(&plan, &input.target, Some(true)),
+            Err(JournalError::Blocked)
+        );
+        journal
+            .conn
+            .execute("UPDATE rehearsal SET target='github.com:7'", [])
+            .unwrap();
+        assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("uncertain"));
+        journal
+            .reconcile_fixture(&plan, &input.target, Some(true))
+            .unwrap();
     }
 
     #[test]
