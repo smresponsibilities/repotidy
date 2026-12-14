@@ -42,6 +42,7 @@ async fn main() {
     let reqwest = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .timeout(Duration::from_secs(5))
         .build().unwrap();
     let octocrab = octocrab::Octocrab::builder()
@@ -63,9 +64,13 @@ async fn main() {
             }).await.ok().flatten();
             let Some(rows) = rows else { status = "partial"; break; };
             let count = rows.len();
-            if count > 100 || rows.iter().any(|row| row.id == 0 || !ids.insert(row.id)) {
+            let mut page_ids = BTreeSet::new();
+            if count > 100 || rows.iter().any(|row| {
+                row.id == 0 || ids.contains(&row.id) || !page_ids.insert(row.id)
+            }) {
                 status = "partial"; break;
             }
+            ids.extend(page_ids);
             if count < 100 { break; }
             if page == 3 { status = "partial"; }
         }
@@ -79,7 +84,10 @@ async fn main() {
 }
 '''
 
-SCENARIOS = ("good", "forbidden", "malformed", "duplicate")
+SCENARIOS = (
+    "good", "forbidden", "malformed", "duplicate", "rate_limited",
+    "late_duplicate", "zero_id", "oversized_page",
+)
 
 
 def run(args, cwd, env, timeout=90):
@@ -113,12 +121,16 @@ def isolated(binary, report_path):
                 status = 200
                 body = json.dumps([{"id": i} for i in range(1, 101)]).encode()
             elif self.path == f"/{scenario}/user/repos?per_page=100&page=2":
-                status = 403 if scenario == "forbidden" else 200
+                status = {"forbidden": 403, "rate_limited": 429}.get(scenario, 200)
                 body = {
                     "good": b'[{"id":101}]',
                     "forbidden": b'{"message":"Forbidden"}',
                     "malformed": b'not-json',
                     "duplicate": b'[{"id":1}]',
+                    "rate_limited": b'{"message":"Rate limited"}',
+                    "late_duplicate": b'[{"id":101},{"id":1}]',
+                    "zero_id": b'[{"id":101},{"id":0}]',
+                    "oversized_page": json.dumps([{"id": i} for i in range(101, 202)]).encode(),
                 }[scenario]
             else:
                 raise AssertionError("unplanned request")
@@ -144,18 +156,25 @@ def isolated(binary, report_path):
                         if page == 1:
                             assert response.status == 200
                             assert json.loads(body) == [{"id": i} for i in range(1, 101)]
-                        elif scenario == "forbidden":
-                            assert response.status == 403
+                        elif scenario in ("forbidden", "rate_limited"):
+                            assert response.status == (403 if scenario == "forbidden" else 429)
                         elif scenario == "malformed":
                             assert response.status == 200 and body == b"not-json"
                         else:
                             assert response.status == 200
-                            assert json.loads(body) == [{"id": 101 if scenario == "good" else 1}]
+                            expected_ids = {
+                                "good": [101],
+                                "duplicate": [1],
+                                "late_duplicate": [101, 1],
+                                "zero_id": [101, 0],
+                                "oversized_page": list(range(101, 202)),
+                            }[scenario]
+                            assert json.loads(body) == [{"id": i} for i in expected_ids]
                 finally:
                     client.close()
-            assert len(trace) == 8
+            assert len(trace) == 2 * len(SCENARIOS)
             if binary is None:
-                print("HTTP oracle calibrated: eight independent requests")
+                print("HTTP oracle calibrated: 16 independent requests")
                 return
             for scenario in SCENARIOS:
                 for library in ("reqwest", "octocrab"):
@@ -214,13 +233,13 @@ def main():
             "compiler": run(["rustc", "+1.90.0", "-vV"], root, build_env),
             "source_sha256": sha(SOURCE.encode()), "lock_sha256": sha(lock),
             "binary_sha256": sha(binary.read_bytes()), "rows": rows,
-            "network_namespace_required": True, "oracle_calibration_requests": 8,
+            "network_namespace_required": True, "oracle_calibration_requests": 2 * len(SCENARIOS),
             "product_equivalence": False,
             "speed_superiority_claimed": False,
         }
         (destination / "http-library-comparison.json").write_text(
             json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        print("four cases per client, 80 timed observations and 176 verified GETs")
+        print("eight cases per client, 160 timed observations and 352 verified GETs")
 
 
 if __name__ == "__main__":
