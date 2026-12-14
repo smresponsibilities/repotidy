@@ -3849,6 +3849,55 @@ mod tests {
     }
 
     #[test]
+    fn attention_queue_revalidates_mergeability_without_inferring_actor() {
+        for (before, after, expected) in [
+            (Some(false), Some(false), "automatic_merge_unavailable"),
+            (Some(false), None, "insufficient_evidence"),
+            (None, Some(false), "insufficient_evidence"),
+            (Some(false), Some(true), "insufficient_evidence"),
+        ] {
+            let mut initial: serde_json::Value =
+                serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+            initial["state"] = "open".into();
+            initial["merged"] = false.into();
+            initial["mergeable"] = serde_json::json!(before);
+            let mut final_row = initial.clone();
+            final_row["mergeable"] = serde_json::json!(after);
+            let m = mock(vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                deep_json(initial),
+                evidence_check(&"a".repeat(40), "success"),
+                evidence_status(),
+                evidence_reviews(vec![]),
+                deep_json(final_row),
+                (403, String::new(), String::new()),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client.attention_queue(10);
+            let row = &report["rows"][0];
+            assert_eq!(row["action"], expected);
+            assert_eq!(row["actor"], "unknown");
+            assert_eq!(row["merge_authorized"], false);
+            let source = if before == Some(false) && after == Some(false) {
+                "mergeability"
+            } else {
+                "pull"
+            };
+            assert_eq!(row["action_source"], source);
+            let projection = crate::pull_evidence::historical_attention(
+                &client.scope(),
+                &serde_json::to_vec(&report).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(projection["rows"][0]["historical_action"], expected);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 8);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn attention_queue_preserves_unknown_when_policy_unavailable() {
         let head = "a".repeat(40);
         let mut open = pr_detail(7, 9);
