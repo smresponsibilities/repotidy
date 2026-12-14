@@ -940,6 +940,40 @@ mod remote_tests {
     use super::*;
 
     #[test]
+    fn real_git_failed_clone_and_revision_preserve_step_and_exit_status() {
+        let root = tempfile::tempdir().unwrap();
+        let scratch = fs::canonicalize(root.path()).unwrap();
+        let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+            .find(|p| p.is_file())
+            .unwrap();
+        File::create(scratch.join("empty-config")).unwrap();
+        fs::create_dir(scratch.join("hooks")).unwrap();
+        let runner = Runner {
+            git: fs::canonicalize(git).unwrap(),
+            scratch: scratch.clone(),
+            deadline: Instant::now() + Duration::from_secs(60),
+            max_bundle: 64 * 1024 * 1024,
+        };
+        let absent = git_path(&scratch.join("absent")).unwrap();
+        let destination = scratch.join("never-cloned.git");
+        let dest = git_path(&destination).unwrap();
+        assert!(matches!(
+            runner.run(&scratch, &["clone", "--mirror", &absent, &dest], None),
+            Err(CaptureError::GitFailed(GitStep::Clone, Some(code))) if code != 0
+        ));
+        assert!(!destination.exists());
+        let source = scratch.join("empty-repo");
+        fs::create_dir(&source).unwrap();
+        runner.run(&source, &["init", "-q"], None).unwrap();
+        assert!(matches!(
+            runner.run(&source, &["rev-parse", "--verify", "HEAD"], None),
+            Err(CaptureError::GitFailed(GitStep::Revision, Some(code))) if code != 0
+        ));
+        assert!(source.join(".git").is_dir());
+    }
+
+    #[test]
     fn selected_remote_mirror_roundtrips_refs_and_head_without_source() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
         let root = tempfile::tempdir().unwrap();

@@ -2090,6 +2090,10 @@ fn rehearse_bundle(git: &Path, capture: &Path, scratch: &Path) -> Outcome {
             println!("{report}");
             Outcome::Partial
         }
+        Err(repotidy_core::git_capture::CaptureError::GitFailed(step, code)) => {
+            eprintln!("Git rehearsal failed at {step:?}; exit status: {code:?}");
+            Outcome::Operational
+        }
         Err(_) => Outcome::Operational,
     }
 }
