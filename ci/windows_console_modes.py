@@ -16,6 +16,13 @@ def worker(binary, result):
     import msvcrt
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
+    ]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
     kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     kernel.GetConsoleMode.restype = wintypes.BOOL
     kernel.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
@@ -42,6 +49,23 @@ def worker(binary, result):
         if not ok:
             raise ctypes.WinError(ctypes.get_last_error())
 
+    def console_file(name):
+        # Both handles need GENERIC_READ for GetConsoleMode; the input
+        # handle also needs GENERIC_WRITE for injected keys and flushing.
+        handle = kernel.CreateFileW(name, 0xC0000000, 3, None, 3, 0, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+        except BaseException:
+            kernel.CloseHandle(handle)
+            raise
+        try:
+            return os.fdopen(fd, "r+b", buffering=0)
+        except BaseException:
+            os.close(fd)
+            raise
+
     def mode(handle):
         value = wintypes.DWORD()
         check(kernel.GetConsoleMode(handle, ctypes.byref(value)))
@@ -59,16 +83,16 @@ def worker(binary, result):
         env = {k: os.environ[k] for k in ("SystemRoot", "PATH") if k in os.environ}
         env.update(HOME=tmp, USERPROFILE=tmp, TEMP=tmp, TMP=tmp,
                    TERM="xterm-256color", GITHUB_ACTIONS="true")
-        with open("CONIN$", "rb", buffering=0) as inp, open("CONOUT$", "wb", buffering=0) as out:
+        with console_file("CONIN$") as inp, console_file("CONOUT$") as out:
             ih = msvcrt.get_osfhandle(inp.fileno())
             oh = msvcrt.get_osfhandle(out.fileno())
             original_in, original_out = mode(ih), mode(oh)
             # Match an ordinary cooked console with VT output already enabled.
             # No assertion about restoring a legacy non-VT output mode.
-            check(kernel.SetConsoleMode(ih, original_in | 7))
-            check(kernel.SetConsoleMode(oh, original_out | 5))
-            before = (mode(ih), mode(oh))
             try:
+                check(kernel.SetConsoleMode(ih, original_in | 7))
+                check(kernel.SetConsoleMode(oh, original_out | 5))
+                before = (mode(ih), mode(oh))
                 for name, key, vk, control in (("quit", "q", 0x51, 0),
                                                 ("interrupt", "\x03", 0x43, 8)):
                     check(kernel.FlushConsoleInputBuffer(ih))
@@ -95,8 +119,10 @@ def worker(binary, result):
                             child.kill()
                             child.wait(timeout=5)
             finally:
-                check(kernel.SetConsoleMode(ih, original_in))
-                check(kernel.SetConsoleMode(oh, original_out))
+                # Attempt both restorations even when one fails.
+                restored_in = kernel.SetConsoleMode(ih, original_in)
+                restored_out = kernel.SetConsoleMode(oh, original_out)
+                assert restored_in and restored_out, "fixture console restoration failed"
         assert not list(Path(tmp).iterdir())
     result.write_text(json.dumps({"results": rows}, indent=2), encoding="utf-8")
 
