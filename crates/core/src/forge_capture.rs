@@ -1558,9 +1558,19 @@ impl Github {
         if before.full_name != after.full_name {
             return Err(Failure::EvidenceChanged);
         }
+        let observed_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Failure::Unavailable)?
+            .as_secs();
+        if observed_at == 0 {
+            return Err(Failure::Unavailable);
+        }
         Ok(serde_json::json!({
             "schema_version": 1,
             "scope": "github_release_metadata",
+            "account_scope": self.scope(),
+            "observed_at_unix": observed_at,
+            "source": "github_authenticated_release_metadata",
             "completeness": "partial",
             "repository": repo,
             "repository_path": path,
