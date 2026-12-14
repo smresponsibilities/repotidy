@@ -1174,7 +1174,10 @@ mod historical_attention_tests {
         let mut second = report["rows"][0].clone();
         second["pull"]["provider_pr_id"] = 72.into();
         let mut duplicate = report.clone();
-        duplicate["rows"].as_array_mut().unwrap().push(second.clone());
+        duplicate["rows"]
+            .as_array_mut()
+            .unwrap()
+            .push(second.clone());
         assert_eq!(parse(&duplicate), Err(Failure::Malformed));
         second["pull"]["number"] = 8.into();
         duplicate["rows"][1] = second.clone();
