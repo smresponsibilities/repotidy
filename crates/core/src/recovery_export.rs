@@ -249,7 +249,26 @@ pub fn portable_rehearsal_report(
     if !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
         return Err(StreamError::Invalid);
     }
-    crate::private_root::require_backup_root(scratch)?;
+    // Refuse invalid capture or scratch paths before consuming the wrapping key.
+    for path in [capture, scratch] {
+        let meta = std::fs::symlink_metadata(path).map_err(|_| StreamError::Io)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(StreamError::Invalid);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(StreamError::Invalid);
+            }
+        }
+    }
+    let capture_dir = std::fs::canonicalize(capture).map_err(|_| StreamError::Io)?;
+    let scratch_dir = std::fs::canonicalize(scratch).map_err(|_| StreamError::Io)?;
+    if scratch_dir.starts_with(&capture_dir) {
+        return Err(StreamError::Invalid);
+    }
+    crate::private_root::require_backup_root(&scratch_dir)?;
     let package = read_package(package)?;
     let key = read_wrapping_key(key_reader)?;
     let recovered = RecoveredKeys::bootstrap(&snapshot, &package, &key)?;
@@ -796,6 +815,25 @@ mod tests {
             ),
             Err(StreamError::Invalid)
         );
+        let nested = capture.join("nested-scratch");
+        std::fs::create_dir(&nested).unwrap();
+        for (invalid_capture, invalid_scratch) in [
+            (root.path().join("missing-capture"), scratch.clone()),
+            (package_path.clone(), scratch.clone()),
+            (capture.clone(), capture.clone()),
+            (capture.clone(), nested.clone()),
+        ] {
+            assert!(portable_rehearsal_report(
+                snapshot,
+                &invalid_capture,
+                &invalid_scratch,
+                &git,
+                &package_path,
+                UnreadableKey,
+            )
+            .is_err());
+        }
+        std::fs::remove_dir(nested).unwrap();
         assert_eq!(run(&[0; 32]), Err(StreamError::Invalid));
         assert!(run(&[0; 31]).is_err());
         let mut extra = package.recovery_key.to_vec();
