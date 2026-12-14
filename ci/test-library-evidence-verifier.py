@@ -56,5 +56,84 @@ class EvidenceVerifierTests(unittest.TestCase):
                             verifier.read_artifact(path, digest, prefix)
 
 
+    def full_report(self, kind, lock):
+        report = {
+            "lock_sha256": verifier.sha(lock), "source_sha256": "a" * 64,
+            "binary_sha256": "b" * 64, "network_namespace_required": True,
+            "product_equivalence": False, "speed_superiority_claimed": False,
+        }
+        if kind == "git":
+            report.update(versions={"gix": "0.73.0", "git2": "0.20.2"},
+                          fixture_sha256_before_and_after="c" * 64)
+            report["rows"] = [
+                {"case": case, "all_results_match": True,
+                 "git_cli_oracle": ["-", "-"] if case in ("broken", "unborn") else ["a" * 40, "b" * 40],
+                 "samples_ns": {lib: [1] * 30 for lib in ("gix", "git2")},
+                 "median_ns": {lib: 1 for lib in ("gix", "git2")}}
+                for case in ("symbolic", "detached", "packed", "broken", "bare", "unborn")
+            ]
+        else:
+            report.update(versions={"reqwest": "0.13.5", "octocrab": "0.44.0"},
+                          oracle_calibration_requests=16)
+            report["rows"] = [
+                {"case": case, "library": lib, "requests": 22,
+                 "samples_ns": [1] * 10, "median_ns": 1}
+                for case in ("good", "forbidden", "malformed", "duplicate", "rate_limited",
+                             "late_duplicate", "zero_id", "oversized_page")
+                for lib in ("reqwest", "octocrab")
+            ]
+        return report
+
+    def test_full_archive_contracts(self):
+        lock = b"synthetic lock bytes"
+        for kind in ("git", "http"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "full.zip"
+                prefix = kind + "-library-comparison"
+                check = verifier.verify if kind == "git" else verifier.verify_http
+
+                def write(report):
+                    with zipfile.ZipFile(path, "w") as archive:
+                        archive.writestr(prefix + ".Cargo.lock", lock)
+                        archive.writestr(prefix + ".json", json.dumps(report))
+                    return verifier.sha(path.read_bytes())
+
+                report = self.full_report(kind, lock)
+                digest = write(report)
+                result = check(path, digest)
+                self.assertEqual(result["verified_samples"], 360 if kind == "git" else 160)
+                self.assertEqual(result["lock_sha256"], verifier.sha(lock))
+                if kind == "http":
+                    self.assertEqual(result["reported_requests"], 352)
+                with self.assertRaisesRegex(ValueError, "archive hash mismatch"):
+                    check(path, "0" * 64)
+                mutations = [
+                    ("lock", lambda r: r.update(lock_sha256="0" * 64)),
+                    ("scope", lambda r: r.update(product_equivalence=True)),
+                    ("isolation", lambda r: r.update(network_namespace_required=False)),
+                    ("duplicate row", lambda r: r["rows"].__setitem__(1, r["rows"][0])),
+                    ("missing row", lambda r: r["rows"].pop()),
+                ]
+                if kind == "git":
+                    mutations.extend([
+                        ("boolean median", lambda r: r["rows"][0]["median_ns"].update(gix=True)),
+                        ("boolean sample", lambda r: r["rows"][0]["samples_ns"]["gix"].__setitem__(0, True)),
+                        ("oracle", lambda r: r["rows"][0].update(all_results_match=False)),
+                    ])
+                else:
+                    mutations.extend([
+                        ("boolean median", lambda r: r["rows"][0].update(median_ns=True)),
+                        ("boolean sample", lambda r: r["rows"][0]["samples_ns"].__setitem__(0, True)),
+                        ("requests", lambda r: r["rows"][0].update(requests=22.0)),
+                        ("calibration", lambda r: r.update(oracle_calibration_requests=16.0)),
+                    ])
+                for name, mutate in mutations:
+                    with self.subTest(kind=kind, mutation=name):
+                        report = self.full_report(kind, lock)
+                        mutate(report)
+                        with self.assertRaises(ValueError):
+                            check(path, write(report))
+
+
 if __name__ == "__main__":
     unittest.main()
