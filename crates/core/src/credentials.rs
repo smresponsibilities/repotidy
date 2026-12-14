@@ -362,12 +362,19 @@ mod tests {
     #[test]
     fn profile_writer_lock_excludes_other_process_and_releases_on_exit() {
         const CHILD: &str = "REPOTIDY_TEST_PROFILE_LOCK_CHILD";
+        // The child must be allowed to finish its bounded ACL preflight.
+        // Keep contention and immediate-reacquisition assertions unchanged.
+        #[cfg(windows)]
+        let child_timeout = crate::private_root::ACL_PREFLIGHT_TIMEOUT_SECS + 15;
+        #[cfg(not(windows))]
+        let child_timeout = 30;
         if let Some(path) = std::env::var_os(CHILD) {
             let path = std::path::Path::new(&path);
             if std::env::var_os("REPOTIDY_TEST_PROFILE_LOCK_HOLDER").is_some() {
                 let _guard = lock_in_profile(path).unwrap();
                 std::fs::write(path.join("holder-ready"), b"locked").unwrap();
-                std::thread::sleep(std::time::Duration::from_secs(90));
+                // Parent may wait for readiness and perform its own ACL check.
+                std::thread::sleep(std::time::Duration::from_secs(child_timeout * 3));
                 panic!("holder was not terminated");
             }
             assert!(matches!(
@@ -387,7 +394,7 @@ mod tests {
             .env(CHILD, root.path())
             .spawn()
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(child_timeout);
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 assert!(status.success());
@@ -417,7 +424,7 @@ mod tests {
             .env("REPOTIDY_TEST_PROFILE_LOCK_HOLDER", "1")
             .spawn()
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(child_timeout);
         let ready = loop {
             if root.path().join("holder-ready").is_file() {
                 break true;

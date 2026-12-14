@@ -84,6 +84,9 @@ fn encoded_script(script: &str) -> String {
 }
 
 #[cfg(windows)]
+pub(crate) const ACL_PREFLIGHT_TIMEOUT_SECS: u64 = 60;
+
+#[cfg(windows)]
 fn run_script(path: &Path, script: &str) -> bool {
     use std::os::windows::fs::MetadataExt;
     use std::process::{Command, Stdio};
@@ -154,7 +157,7 @@ fn run_script(path: &Path, script: &str) -> bool {
     };
     // Cold Windows PowerShell startup can exceed 15 seconds on loaded CI
     // runners. Keep the fail-closed deadline bounded without changing ACL rules.
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(ACL_PREFLIGHT_TIMEOUT_SECS);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
