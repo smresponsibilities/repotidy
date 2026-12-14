@@ -104,6 +104,7 @@
       "github::tests::authored_pull_identity_conflicts_preserve_prior_observation",
       "github::tests::renamed_identity_and_cancellation_have_bounded_http_traces",
       "github::tests::persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows",
+      "github::tests::persisted_cache_scope_switch_and_interruption_do_not_reuse_other_rows",
       "github::tests::static_graphql_owner_and_org_scopes_preserve_identity_and_partial_errors",
       "github::tests::organization_memberships_and_nested_repository_pages_preserve_partial_scope",
       "github::tests::successful_last_quota_response_is_preserved_and_stops_further_requests"
@@ -111,6 +112,7 @@
     "inventory": [
       "inventory_sizes_and_exact_cursor_trace",
       "scope_switch_and_wrong_host_do_not_mix_observations",
+      "path_collision_and_invalid_scope_never_turn_partial_into_complete",
       "checkpoint_replays_prefix_and_continues_without_repeating_requests",
       "checkpoint_never_resumes_provider_failure_or_invalid_cursor"
     ],
