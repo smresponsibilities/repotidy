@@ -144,6 +144,56 @@ pub fn crate_report(name: &str, version: &str) -> Result<Value, Failure> {
     crate_summary(&bytes, name, version)
 }
 
+fn cask_variations(data: &Value) -> Result<Vec<Value>, Failure> {
+    let variations = match &data["variations"] {
+        Value::Null => return Ok(Vec::new()),
+        Value::Object(variations) => variations,
+        _ => return Err(Failure::Malformed),
+    };
+    if variations.len() > 128 {
+        return Err(Failure::Oversized);
+    }
+    let mut rows = Vec::new();
+    for (platform, variation) in variations {
+        if platform.is_empty()
+            || platform.len() > 64
+            || !platform
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(Failure::Malformed);
+        }
+        let fields = variation.as_object().ok_or(Failure::Malformed)?;
+        let version = match fields.get("version") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(version))
+                if !version.is_empty()
+                    && version.trim() == version
+                    && version.len() <= 128
+                    && !version.chars().any(char::is_control) =>
+            {
+                Some(version.as_str())
+            }
+            _ => return Err(Failure::Malformed),
+        };
+        let checksum = match fields.get("sha256") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(hash)) if sha256(hash) => Some(hash.as_str()),
+            Some(Value::String(hash)) if hash == "no_check" => None,
+            _ => return Err(Failure::Malformed),
+        };
+        rows.push(json!({
+            "platform":platform,
+            "version_override_present":fields.contains_key("version"),
+            "declared_version_override":version,
+            "checksum_override_present":fields.contains_key("sha256"),
+            "declared_checksum_override":checksum,
+            "artifact_bytes_verified":false
+        }));
+    }
+    Ok(rows)
+}
+
 fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> {
     let data: Value = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
     let (identity, version, tap) = match kind {
@@ -218,6 +268,11 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
         Value::String(hash) if kind == "cask" && hash == "no_check" => None,
         _ => return Err(Failure::Malformed),
     };
+    let variations = if kind == "cask" {
+        cask_variations(&data)?
+    } else {
+        Vec::new()
+    };
     Ok(json!({
         "schema_version":1,
         "completeness":"partial",
@@ -232,6 +287,7 @@ fn brew_summary(bytes: &[u8], kind: &str, name: &str) -> Result<Value, Failure> 
         "deprecated":data["deprecated"].as_bool(),
         "declared_source_sha256":declared_checksum,
         "bottles":bottles,
+        "declared_platform_variations":variations,
         "platform_variations_resolved":false,
         "artifact_bytes_verified":false,
         "installation_verified":false,
