@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
+import time
 from coverage_contract import evaluate_contract, rt_case_contract
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -622,20 +623,41 @@ def installed_cli(binary, name, out):
         provider_fixture = {"scope":scope,"request":request,"observed_at":101,
                             "commit_sha":"b"*40,
                             "files":[["Fixture.Winget.installer.yaml","c"*40]]}
+        crate_request = {"product":{"host":"github.com","provider_id":42},
+                         "package":"fixture-crate","version":"1.0.0","expected_sha256":"a"*64}
+        crate_at = int(time.time())
+        crate_fixture = {"scope":scope,"request":crate_request,"observed_at":crate_at,
+                         "declared_sha256":"a"*64,"yanked":True}
         conn = sqlite3.connect(release_db)
         try:
             conn.execute("INSERT INTO github_release_observation VALUES (?,?,?,?)",
                          (compact(scope),compact(request),101,compact(provider_fixture)))
+            conn.execute("INSERT INTO github_release_observation VALUES (?,?,?,?)",
+                         (compact(scope),compact(crate_request),crate_at,compact(crate_fixture)))
             conn.commit()
         finally:
             conn.close()
         queue = json.loads(run("release_queue_mixed",["release","queue","--db",release_db,"--actor","1","--selection","2","--json"],2))
-        assert len(queue["rows"]) == 2
-        assert queue["rows"][0]["scope"] == "historical_winget_unverified_storage"
-        assert queue["rows"][0]["decision"]["state"] == "unknown"
-        assert queue["rows"][0]["live_authority"] is False
-        assert queue["rows"][0]["publication_verified"] is False
+        assert len(queue["rows"]) == 3
+        crate_row, winget_row, manual_row = queue["rows"]
+        assert crate_row["scope"] == "historical_crate_unverified_storage"
+        assert crate_row["decision"]["state"] == "blocked"
+        assert crate_row["decision"]["reason"] == "yanked_version"
+        assert crate_row["decision"]["next_action"] == "review_yanked_version"
+        assert crate_row["architecture"] is None
+        assert crate_row["yanked"] is True
+        assert crate_row["account_scope_authenticated"] is False
+        assert winget_row["scope"] == "historical_winget_unverified_storage"
+        assert winget_row["decision"]["state"] == "unknown"
+        assert manual_row["scope"] == "manual_unverified_input"
+        for row in queue["rows"]:
+            assert row["live_authority"] is False
+            assert row["installation_verified"] is False
+            assert row["submission_authorized"] is False
+        assert crate_row["publication_verified"] is False
+        assert winget_row["publication_verified"] is False
         release_screen = run("tui_release_mixed",["tui","--db",db,"--actor","1","--selection","2","--releases",release_db,"--view","releases","--render","100","18"],2)
+        assert "HISTORICAL blocked crates_io fixture-crate | 1.0.0 / yanked_version" in release_screen
         assert "HISTORICAL unknown win_get Fixture.Winget" in release_screen
         assert "HISTORICAL unknown win_get Fixture.Package" in release_screen
         selected_mcp = ["mcp","--db",db,"--actor","1","--selection","2",
@@ -662,8 +684,8 @@ def installed_cli(binary, name, out):
         selected_queue = evidence[1]["result"]["structuredContent"]
         # The independent CLI and MCP sessions may start in different seconds.
         assert selected_queue["scope"] == queue["scope"]
-        assert selected_queue["rows"][:2] == [
-            dict(row, as_of=selected_queue["as_of"]) for row in queue["rows"][:2]
+        assert selected_queue["rows"] == [
+            dict(row, as_of=selected_queue["as_of"]) for row in queue["rows"]
         ]
         assert selected_queue["submission_authorized"] is False
         assert evidence[2]["error"]["code"] == -32602

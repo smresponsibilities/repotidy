@@ -140,6 +140,7 @@ pub enum Reason {
     PublicationUnknown,
     ArtifactUnknown,
     ChecksumMismatch,
+    YankedVersion,
     InstallationMissingOrStale,
     InstallationFailed,
     ExactInstallationVerified,
@@ -184,6 +185,7 @@ pub enum NextAction {
     None,
     ReviewBinding,
     ReviewArtifact,
+    ReviewYankedVersion,
     RefreshEvidence,
     ReviewManualException,
     VerifyPublication,
@@ -207,6 +209,7 @@ impl Reason {
             Self::PrereleaseExcluded | Self::ExactInstallationVerified => NextAction::None,
             Self::StaleObservation => NextAction::RefreshEvidence,
             Self::ManualException => NextAction::ReviewManualException,
+            Self::YankedVersion => NextAction::ReviewYankedVersion,
             Self::PublicationUnknown | Self::ArtifactUnknown | Self::MergedNotPublished => {
                 NextAction::VerifyPublication
             }
@@ -1142,11 +1145,29 @@ impl CrateReleaseEvidence {
         // The archive declaration does not establish a build architecture,
         // product ownership, an installation or an authorized submission.
         let decision = if !current {
-            (State::Unknown, Reason::StaleObservation, EvidenceSource::Observation)
+            (
+                State::Unknown,
+                Reason::StaleObservation,
+                EvidenceSource::Observation,
+            )
+        } else if self.yanked {
+            (
+                State::Blocked,
+                Reason::YankedVersion,
+                EvidenceSource::Publication,
+            )
         } else if !matches {
-            (State::Blocked, Reason::ChecksumMismatch, EvidenceSource::Publication)
+            (
+                State::Blocked,
+                Reason::ChecksumMismatch,
+                EvidenceSource::Publication,
+            )
         } else {
-            (State::Unknown, Reason::PublicationUnknown, EvidenceSource::Publication)
+            (
+                State::Unknown,
+                Reason::PublicationUnknown,
+                EvidenceSource::Publication,
+            )
         };
         serde_json::json!({
             "schema_version":1,
@@ -2730,7 +2751,19 @@ mod tests {
         assert!(store.record_provider(&scope, &request, 100, &evidence).is_err());
         evidence.observed_at = 101;
         store.record_provider(&scope, &request, 101, &evidence).unwrap();
-        assert_eq!(store.queue(&scope, 101).unwrap()["rows"][0]["registry_assessment"], "yanked");
+        let yanked = store.queue(&scope, 101).unwrap();
+        let row = &yanked["rows"][0];
+        assert_eq!(row["registry_assessment"], "yanked");
+        assert_eq!(row["decision"]["state"], "blocked");
+        assert_eq!(row["decision"]["reason"], "yanked_version");
+        assert_eq!(row["decision"]["next_action"], "review_yanked_version");
+        evidence.declared_sha256 = "b".repeat(64);
+        let both = evidence.report(101, false);
+        assert_eq!(both["decision"]["reason"], "yanked_version");
+        assert_eq!(both["declared_checksum_matches"], false);
+        let stale = evidence.report(86502, false);
+        assert_eq!(stale["decision"]["reason"], "stale_observation");
+        assert_eq!(stale["yanked"], true);
         evidence.yanked = false;
         evidence.declared_sha256 = "b".repeat(64);
         evidence.observed_at = 102;

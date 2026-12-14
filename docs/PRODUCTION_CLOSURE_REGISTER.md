@@ -466,3 +466,8 @@ Expanded the pinned GoReleaser/manual two-version fixture to feed the four indep
 - 676ecaf isolates manual and GoReleaser execution in a network namespace after public hash-pinned acquisition, verifies the execution environment and records binary/archive digests. No runtime result yet.
 - d09b1ea/9e6f68f extend the pinned gh-dash synthetic queue from four to eight distinct PR states (draft, running checks, unknown mergeability, approved). Completed versus running check evidence is distinguished. Strict classification retains unknown stack coverage (draft retains unknown intent); counterfactual controlled results require separately supplied coverage. Actual competitor rendering and Rust classifier runtime pending; no human timing or full product equivalence claimed.
 - CI #555 candidate and security audit succeeded; downstream native matrix incomplete. No compound promotion, merge, publication or remote mutation.
+
+
+### Crates.io yank action and installed interface parity (10.3 / 11.2)
+
+A fresh yanked source archive now has a distinct blocked/yanked_version decision and review_yanked_version follow-up, with checksum mismatch still visible when both conditions occur. Stale records remain unknown, with historical yank state retained. Installed CI checks mixed manual, WinGet and crates.io history, exact CLI/MCP row parity, explicit TUI yank reason, scope isolation and unchanged database hashes. New runtime checks pending; no live account authority, actual archive installation or acceptance promotion.
