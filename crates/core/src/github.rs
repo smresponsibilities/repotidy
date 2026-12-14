@@ -3631,6 +3631,61 @@ mod tests {
     }
 
     #[test]
+    fn attention_queue_preserves_current_review_but_not_stale_or_external_review() {
+        let mut body: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+        body["state"] = "open".into();
+        body["merged"] = false.into();
+        let open = deep_json(body);
+        let head = "a".repeat(40);
+        for (review_head, reviewer, association, expected) in [
+            (head.clone(), 99, "MEMBER", "review_requested"),
+            ("b".repeat(40), 99, "MEMBER", "insufficient_evidence"),
+            (head.clone(), 99, "NONE", "insufficient_evidence"),
+            (head.clone(), 9, "MEMBER", "insufficient_evidence"),
+        ] {
+            let mut review = evidence_review(1, "CHANGES_REQUESTED", &review_head);
+            review["user"]["id"] = reviewer.into();
+            review["author_association"] = association.into();
+            let m = mock(vec![
+                pr_actor(),
+                search_page(1, false, vec![search_item(7)]),
+                open.clone(),
+                evidence_check(&head, "success"),
+                evidence_status(),
+                evidence_reviews(vec![review]),
+                open.clone(),
+                (403, String::new(), String::new()),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client.attention_queue(10);
+            let row = &report["rows"][0];
+            assert_eq!(row["action"], expected);
+            let (actor, source) = if expected == "review_requested" {
+                ("contributor", "review")
+            } else {
+                ("unknown", "pull")
+            };
+            assert_eq!(row["actor"], actor);
+            assert_eq!(row["action_source"], source);
+            assert_eq!(row["contributor_addressee_known"], false);
+            assert_eq!(row["required_head_checks"], "unknown");
+            assert_eq!(row["merge_authorized"], false);
+            assert_eq!(row["warnings"][0], "forbidden");
+            let projection = crate::pull_evidence::historical_attention(
+                &client.scope(),
+                &serde_json::to_vec(&report).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(projection["rows"][0]["historical_action"], expected);
+            assert_eq!(projection["rows"][0]["historical_action_source"], source);
+            assert_eq!(projection["rows"][0]["current_actor"], "unknown");
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 8);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn attention_queue_preserves_observed_failure_without_policy_authority() {
         let mut body: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
         body["state"] = "open".into();
