@@ -603,9 +603,15 @@ mod tests {
             &packages[1].recovery_key[..],
         )
         .unwrap();
-        assert_eq!(matched["recovery_receipt"]["expected_binding_matched"], true);
+        assert_eq!(
+            matched["recovery_receipt"]["expected_binding_matched"],
+            true
+        );
         assert_eq!(matched["retention_authorized"], false);
-        assert_eq!(matched["recovery_receipt"]["provider_scope_verified"], false);
+        assert_eq!(
+            matched["recovery_receipt"]["provider_scope_verified"],
+            false
+        );
         assert_ne!(receipts[0]["binding_sha256"], receipts[1]["binding_sha256"]);
         assert_ne!(
             receipts[0]["manifest_sha256"],
