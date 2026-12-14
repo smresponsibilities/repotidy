@@ -201,6 +201,7 @@
       "retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale",
       "retention::tests::manual_preview_never_issues_plan_even_for_all_passes",
       "retention::tests::every_hard_protection_and_pull_or_obligation_change_invalidates_plan",
+      "retention::tests::restore_evidence_cannot_reuse_capture_identity_or_predate_capture",
       "retention::tests::backup_and_restore_expiry_or_binding_change_invalidates_prior_plan"
     ],
     "semantic_backup": [
@@ -226,6 +227,7 @@
       "tui::tests::refresh_rejects_old_wrong_scope_and_partial_observations",
       "tui::tests::focus_refresh_requires_regain_cooldown_idle_and_has_session_cap",
       "tui::tests::resize_preserves_historical_selection_filter_and_focus",
+      "tui::tests::attention_renderer_refuses_other_scope_and_asserted_authority",
       "tui::tests::historical_attention_keeps_unknown_visible_during_search",
       "tui::tests::contrast_palettes_preserve_content_selection_and_unknowns",
       "tui::tests::compact_terminal_keeps_authority_and_actor_warnings_visible",
@@ -259,6 +261,7 @@
       "mcp::tests::knowledge_tool_pins_index_without_disclosing_recipe_bodies"
     ],
     "mutation_rehearsal": [
+      "mutation_rehearsal::tests::uncertain_rehearsal_refuses_persisted_target_drift",
       "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry",
       "mutation_rehearsal::tests::concurrent_rehearsal_initialization_and_target_claim_are_serialized"
     ],
