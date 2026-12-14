@@ -1,6 +1,6 @@
 import copy
 import unittest
-from coverage_contract import evaluate_contract, validate_contract
+from coverage_contract import evaluate_contract, validate_contract, rt_case_contract
 
 
 class ContractTests(unittest.TestCase):
@@ -29,6 +29,30 @@ class ContractTests(unittest.TestCase):
         passed, rows = evaluate_contract(self.contract, self.modules, grouped)
         self.assertIn("tests::one", passed)
         self.assertEqual(rows["lib"]["missing"], [])
+
+    def test_diagnostic_and_failed_status_cannot_satisfy_contract(self):
+        log = ("test tests::one ... ok\ntest tests::one ... FAILED\n"
+               "successes:\n---- other stdout ----\ntest lifecycle ... ok\n"
+               "test result: FAILED.\n")
+        passed, rows = evaluate_contract(self.contract, self.modules, log)
+        self.assertNotIn("tests::one", passed)
+        self.assertNotIn("lifecycle", passed)
+        self.assertEqual(rows["lib"]["missing"], ["tests::one"])
+
+    def test_original_rt_cases_require_exact_pass_and_never_promote_partial(self):
+        cases = [f"RT-C{i:02}" for i in range(1, 22)] + [f"RT-U{i:02}" for i in range(1, 34)]
+        lines = [f"| {case} | Fixture | `tests::one` | PARTIAL | Limit |" for case in cases]
+        lines[0] = lines[0].replace("PARTIAL", "PASS")
+        result = rt_case_contract("\n".join(lines), {"tests::one"})
+        self.assertEqual(len(result), 54)
+        self.assertEqual(result["RT-C01"]["required_missing"], [])
+        self.assertEqual(result["RT-C02"]["original_case_status"], "PARTIAL")
+        self.assertEqual(rt_case_contract("\n".join(lines), set())["RT-C01"]["required_missing"],
+                         ["tests::one"])
+        with self.assertRaises(ValueError):
+            rt_case_contract("\n".join(lines[:-1]), set())
+        with self.assertRaises(ValueError):
+            rt_case_contract("\n".join([lines[0], *lines]), set())
 
     def test_empty_duplicate_invalid_and_removed_mappings(self):
         for value in ([], ["tests::one", "tests::one"], [""], [None], "tests::one"):
