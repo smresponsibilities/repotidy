@@ -1675,6 +1675,47 @@ mod tests {
         assert_eq!(m.handle.join().unwrap().len(), 3);
     }
 
+    #[test]
+    fn authored_pull_identity_conflicts_preserve_prior_observation() {
+        for kind in ["provider_id", "repository_id", "repository_path", "case_only"] {
+            let mut item = search_item(8);
+            let mut second = pr_detail(8, 9);
+            let mut detail: serde_json::Value = serde_json::from_str(&second.2).unwrap();
+            match kind {
+                "provider_id" => detail["id"] = 507.into(),
+                "repository_id" => detail["base"]["repo"]["id"] = 42.into(),
+                "repository_path" => {
+                    item["repository_url"] =
+                        "https://api.github.com/repos/upstream/renamed".into();
+                    detail["base"]["repo"]["full_name"] = "upstream/renamed".into();
+                }
+                "case_only" => detail["base"]["repo"]["full_name"] = "Upstream/Project".into(),
+                _ => unreachable!(),
+            }
+            second.2 = detail.to_string();
+            let m = mock(vec![
+                pr_actor(),
+                search_page(2, false, vec![search_item(7), item]),
+                pr_detail(7, 9),
+                second,
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let result = client.authored_pulls(2, 100);
+            assert_eq!(result.pulls[0].provider_pr_id, 507);
+            if kind == "case_only" {
+                assert!(result.complete());
+                assert_eq!(result.pulls.len(), 2);
+            } else {
+                assert!(!result.complete());
+                assert_eq!(result.failure, Some(Failure::DuplicateIdentity));
+                assert_eq!(result.pulls.len(), 1);
+            }
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 4);
+            assert!(trace.iter().all(|request| request.starts_with("GET ")));
+        }
+    }
+
     fn winget_ref() -> (u16, String, String) {
         (200,String::new(),serde_json::json!({"ref":"refs/heads/master","object":{"type":"commit","sha":"a".repeat(40)}}).to_string())
     }
