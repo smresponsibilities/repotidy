@@ -22,6 +22,7 @@ publish = false
 [dependencies]
 reqwest = { version = "=0.13.5", default-features = false, features = ["json"] }
 octocrab = { version = "=0.44.0", default-features = false, features = ["default-client", "rustls", "rustls-ring"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -37,6 +38,9 @@ struct Row { id: u64 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    // Cargo feature unification can enable multiple crypto providers.
+    // Select one explicitly before constructing either client.
+    rustls::crypto::ring::default_provider().install_default().unwrap();
     let args: Vec<_> = std::env::args().collect();
     let (base, library, scenario) = (&args[1], &args[2], &args[3]);
     let reqwest = reqwest::Client::builder()
@@ -233,7 +237,8 @@ def main():
             "compiler": run(["rustc", "+1.90.0", "-vV"], root, build_env),
             "source_sha256": sha(SOURCE.encode()), "lock_sha256": sha(lock),
             "binary_sha256": sha(binary.read_bytes()), "rows": rows,
-            "network_namespace_required": True, "oracle_calibration_requests": 2 * len(SCENARIOS),
+            "network_namespace_required": True, "tls_provider": "ring",
+            "oracle_calibration_requests": 2 * len(SCENARIOS),
             "product_equivalence": False,
             "speed_superiority_claimed": False,
         }
