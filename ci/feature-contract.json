@@ -55,6 +55,7 @@
     ],
     "discovery": [
       "discovery::tests::opt_in_marker_discovery_never_reads_git_file",
+      "discovery::tests::registered_machine_report_never_scans_unavailable_machine_roots",
       "discovery::tests::unavailable_registered_protection_root_never_claims_coverage",
       "discovery::tests::relative_or_linked_registered_protection_refuses_all_traversal"
     ],

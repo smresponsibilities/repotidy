@@ -74,6 +74,120 @@ impl Discovery {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisteredMachine {
+    id: String,
+    roots: Vec<PathBuf>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisteredDiscovery {
+    schema_version: u32,
+    selected_machine: String,
+    machines: Vec<RegisteredMachine>,
+    max_depth: usize,
+    max_entries: usize,
+}
+
+/// Enumerate an explicitly supplied registry without contacting any machine.
+/// Selection is caller-asserted, not authenticated host identity. Only roots
+/// of that one selected local machine are touched; all others remain unknown.
+pub fn registered_report(bytes: &[u8]) -> Option<serde_json::Value> {
+    if bytes.len() > 64 * 1024 {
+        return None;
+    }
+    let input: RegisteredDiscovery = serde_json::from_slice(bytes).ok()?;
+    if input.schema_version != 1
+        || input.machines.is_empty()
+        || input.machines.len() > 64
+        || input.max_depth > 32
+        || !(1..=100_000).contains(&input.max_entries)
+    {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    for machine in &input.machines {
+        if machine.id.is_empty()
+            || machine.id.len() > 64
+            || !machine
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || !ids.insert(machine.id.as_str())
+            || machine.roots.len() > 16
+        {
+            return None;
+        }
+        let mut roots = BTreeSet::new();
+        for path in &machine.roots {
+            if !path.is_absolute()
+                || path.parent().is_none()
+                || !roots.insert(path)
+                || path
+                    .to_str()
+                    .is_none_or(|text| text.len() > 4096 || text.chars().any(char::is_control))
+            {
+                return None;
+            }
+        }
+    }
+    if !ids.contains(input.selected_machine.as_str()) {
+        return None;
+    }
+    let mut remaining = input.max_entries;
+    let mut rows = Vec::new();
+    for machine in &input.machines {
+        if machine.id != input.selected_machine {
+            rows.push(serde_json::json!({
+                "machine_id":machine.id,
+                "state":"not_observed",
+                "declared_root_count":machine.roots.len(),
+                "roots":[],
+                "host_identity_verified":false,
+                "marker_coverage_complete":false
+            }));
+            continue;
+        }
+        let mut roots = Vec::new();
+        let mut complete = !machine.roots.is_empty();
+        for path in &machine.roots {
+            if remaining == 0 {
+                complete = false;
+                roots.push(serde_json::json!({"state":"budget_exhausted"}));
+                continue;
+            }
+            let result = discover(path, &[], input.max_depth, remaining);
+            remaining = remaining.saturating_sub(result.visited);
+            complete &= result.complete();
+            roots.push(result.json());
+        }
+        rows.push(serde_json::json!({
+            "machine_id":machine.id,
+            "state":"selected_local_marker_observation",
+            "declared_root_count":machine.roots.len(),
+            "roots":roots,
+            "host_identity_verified":false,
+            "marker_coverage_complete":complete
+        }));
+    }
+    Some(serde_json::json!({
+        "schema_version":1,
+        "scope":"caller_declared_machine_registry",
+        "completeness":"partial",
+        "selected_machine":input.selected_machine,
+        "machines":rows,
+        "registered_machine_count":input.machines.len(),
+        "unobserved_machine_count":input.machines.len()-1,
+        "visited":input.max_entries-remaining,
+        "registry_completeness_verified":false,
+        "registered_machine_coverage_verified":false,
+        "retention_authorized":false,
+        "remote_mutation":false
+    }))
+}
+
 fn linked(meta: &Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
@@ -314,6 +428,37 @@ mod tests {
             assert_eq!(result.visited, 0);
             assert!(result.candidates.is_empty());
         }
+    }
+
+    #[test]
+    fn registered_machine_report_never_scans_unavailable_machine_roots() {
+        let root = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(root.path()).unwrap();
+        let local = base.join("local");
+        let remote = base.join("remote-sentinel");
+        fs::create_dir_all(local.join(".git")).unwrap();
+        fs::create_dir_all(remote.join(".git")).unwrap();
+        let mut input = serde_json::json!({
+            "schema_version":1,"selected_machine":"desktop",
+            "machines":[
+                {"id":"desktop","roots":[local]},
+                {"id":"laptop","roots":[remote]}
+            ],
+            "max_depth":4,"max_entries":100
+        });
+        let report = registered_report(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(report["unobserved_machine_count"], 1);
+        assert_eq!(report["machines"][0]["marker_coverage_complete"], true);
+        assert_eq!(report["machines"][1]["state"], "not_observed");
+        assert_eq!(report["machines"][1]["roots"], serde_json::json!([]));
+        assert_eq!(report["registered_machine_coverage_verified"], false);
+        assert_eq!(report["retention_authorized"], false);
+        assert!(!report.to_string().contains("remote-sentinel"));
+        input["machines"][0]["roots"] = serde_json::json!([base.join("missing")]);
+        let report = registered_report(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(report["machines"][0]["marker_coverage_complete"], false);
+        input["machines"][1]["id"] = "desktop".into();
+        assert!(registered_report(&serde_json::to_vec(&input).unwrap()).is_none());
     }
 
     #[test]
