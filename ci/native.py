@@ -111,7 +111,37 @@ try:
         report.unlink()
         installed.unlink()
         assert not installed.exists()
-    packages = [package]
+    # Independently compile the second fixture version from an isolated copy
+    # of the same source, changing only the workspace and lock version fields.
+    # Preserve the exact candidate executable for the remaining native checks.
+    upgrade_binary = out / ("upgrade-" + name)
+    with tempfile.TemporaryDirectory(prefix="repotidy-version-build-") as tmp:
+        workspace = Path(tmp)
+        shutil.copytree("crates", workspace / "crates")
+        manifest = Path("Cargo.toml").read_text(encoding="utf-8")
+        assert manifest.count('version = "0.1.0"') == 1
+        (workspace / "Cargo.toml").write_text(
+            manifest.replace('version = "0.1.0"', 'version = "0.1.1"'), encoding="utf-8")
+        lock = lock_blob.decode("utf-8")
+        for crate in ("repotidy", "repotidy-core"):
+            old = f'name = "{crate}"\nversion = "0.1.0"'
+            assert lock.count(old) == 1
+            lock = lock.replace(old, old.replace("0.1.0", "0.1.1"))
+        (workspace / "Cargo.lock").write_bytes(lock.encode("utf-8"))
+        saved = workspace / name
+        shutil.copy2(binary, saved)
+        try:
+            run("build-upgrade-fixture", ["cargo", "build", "--workspace", "--release",
+                "--locked", "--offline", "--manifest-path", workspace / "Cargo.toml",
+                "--target-dir", Path("target").resolve()])
+            shutil.copy2(binary, upgrade_binary)
+        finally:
+            shutil.copy2(saved, binary)
+        assert digest(binary) == digest(saved)
+        assert digest(upgrade_binary) != digest(binary)
+        assert run("upgrade-fixture-version", [upgrade_binary.resolve(), "--version"]).strip() == "repotidy 0.1.1"
+        assert run("base-fixture-version", [binary.resolve(), "--version"]).strip() == "repotidy 0.1.0"
+    packages = [package, upgrade_binary]
     upgrade_versions = []
     if os.environ["EXPECTED_TARGET"] == "x86_64-unknown-linux-gnu":
         # Only the disposable hosted runner: actual Debian package lifecycle.
@@ -129,6 +159,7 @@ try:
             control = staging/"DEBIAN/control"
             control.write_text(control.read_text(encoding="utf-8").replace(
                 "Version: 0.1.0\n", "Version: 0.1.1\n"), encoding="utf-8")
+            shutil.copy2(upgrade_binary, staging / "usr/bin/repotidy")
             run("deb-build-upgrade",["dpkg-deb","--build","--root-owner-group",staging,upgraded])
             packages.extend([deb, upgraded])
             try:
@@ -140,7 +171,8 @@ try:
                 run("deb-doctor",["/usr/bin/repotidy","doctor","--json"],2)
                 run("deb-upgrade",["sudo","dpkg","-i",upgraded])
                 assert run("deb-upgraded-receipt",["dpkg-query","-W","-f=${Status}\t${Version}","repotidy-ci-fixture"]).strip() == "install ok installed\t0.1.1"
-                assert digest("/usr/bin/repotidy")==digest(binary)
+                assert digest("/usr/bin/repotidy")==digest(upgrade_binary)
+                assert run("deb-upgraded-version", ["/usr/bin/repotidy", "--version"]).strip() == "repotidy 0.1.1"
                 installed_cli("/usr/bin/repotidy", "deb-upgrade", out)
                 # Exercise an actual package-manager downgrade in the disposable VM.
                 run("deb-rollback",["sudo","dpkg","-i",deb])
@@ -163,6 +195,7 @@ try:
             run("pkg-build",["pkgbuild","--root",staging,"--identifier",receipt,"--version","0.1.0","--install-location",installed.parent,pkg])
             import plistlib
             upgraded = out/f"repotidy-ci-fixture-{os.environ['EXPECTED_ARCH']}-upgrade.pkg"
+            shutil.copy2(upgrade_binary, staging / "repotidy")
             run("pkg-build-upgrade",["pkgbuild","--root",staging,"--identifier",receipt,"--version","0.1.1","--install-location",installed.parent,upgraded])
             packages.extend([pkg, upgraded])
             try:
@@ -176,10 +209,11 @@ try:
                 run("pkg-upgrade",["sudo","installer","-pkg",upgraded,"-target","/"])
                 second_receipt = plistlib.loads(run("pkg-upgraded-receipt",["pkgutil","--pkg-info-plist",receipt]).encode("utf-8"))
                 assert second_receipt["pkg-version"] == "0.1.1"
-                assert digest(installed)==digest(binary)
+                assert digest(installed)==digest(upgrade_binary)
+                assert run("pkg-upgraded-version", [installed, "--version"]).strip() == "repotidy 0.1.1"
                 installed_cli(installed, "pkg-upgrade", out)
                 # Explicit removal and reinstallation of the prior package.
-                # No claim of an atomic downgrade or a prior executable.
+                # No claim of an atomic downgrade or a published prior release.
                 run("pkg-rollback-remove",["sudo","rm","--",installed])
                 run("pkg-rollback-dir",["sudo","rmdir",installed.parent])
                 run("pkg-rollback-forget",["sudo","pkgutil","--forget",receipt])
@@ -231,7 +265,7 @@ try:
             run("msi-candle",[candle,"-nologo","-arch","x64",f"-dBinaryPath={binary.resolve()}","-dFixtureVersion=0.1.0","-out",obj,"ci/package-fixture.wxs"])
             run("msi-light",[light,"-nologo","-out",msi,obj])
             upgrade_obj=Path(root)/"upgrade.wixobj"
-            run("msi-candle-upgrade",[candle,"-nologo","-arch","x64",f"-dBinaryPath={binary.resolve()}","-dFixtureVersion=0.1.1","-out",upgrade_obj,"ci/package-fixture.wxs"])
+            run("msi-candle-upgrade",[candle,"-nologo","-arch","x64",f"-dBinaryPath={upgrade_binary.resolve()}","-dFixtureVersion=0.1.1","-out",upgrade_obj,"ci/package-fixture.wxs"])
             run("msi-light-upgrade",[light,"-nologo","-out",upgraded,upgrade_obj])
             packages.extend([msi, upgraded])
             try:
@@ -243,7 +277,8 @@ try:
                 run("msi-doctor",[installed,"doctor","--json"],2)
                 run("msi-upgrade",["msiexec.exe","/i",upgraded,"/qn","/norestart","/l*v",(out/"msi-upgrade-verbose.log").resolve()])
                 assert installed_msi_versions("msi-upgraded") == ["0.1.1"]
-                assert digest(installed)==digest(binary)
+                assert digest(installed)==digest(upgrade_binary)
+                assert run("msi-upgraded-version", [installed, "--version"]).strip() == "repotidy 0.1.1"
                 installed_cli(installed, "msi-upgrade", out)
                 # WiX intentionally refuses in-place downgrade. Exercise
                 # the supported uninstall-newer/install-older path instead.
@@ -297,7 +332,8 @@ try:
         "package_versions": upgrade_versions,
         "rollback": "0.1.1 to 0.1.0 package receipt and installed journey; native DEB downgrade or PKG/MSI remove-reinstall",
         "install": "portable ZIP plus native DEB, PKG or MSI fixture install/upgrade/launch/remove; unsigned, not release",
-        "upgrade_scope": "package metadata version changes; both packages contain the same exact candidate executable"
+        "upgrade_binary_sha256": digest(upgrade_binary),
+        "upgrade_scope": "distinct locally compiled 0.1.1 workspace-version fixture; no historical release or publication"
     }
     (out / "build.json").write_text(json.dumps(build, indent=2), encoding="utf-8")
     print(json.dumps(build, indent=2), flush=True)
