@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct PullEvidence {
     pub check: Observation<Check>,
     pub review: Observation<Review>,
+    pub mergeability: Option<Observation<bool>>,
     pub observed_checks: usize,
     pub observed_reviews: usize,
     pub required_checks_known: bool,
@@ -232,6 +233,14 @@ impl Github {
                 head: pr.head_sha.clone(),
                 observed_at,
             },
+            mergeability: after
+                .mergeable
+                .filter(|value| Some(*value) == pr.mergeable)
+                .map(|value| Observation {
+                    value,
+                    head: pr.head_sha.clone(),
+                    observed_at,
+                }),
             observed_checks: checks.check_runs.len() + statuses.statuses.len(),
             observed_reviews: reviews.len(),
             required_checks_known: false,
@@ -508,10 +517,15 @@ impl Github {
                 PrState::Open => {
                     let mut observed_check = None;
                     let mut observed_review = None;
+                    let mut observed_mergeability = None;
                     let evidence = self.exact_head_evidence(pr).and_then(|evidence| {
                         observed_check = Some((evidence.check.value, evidence.check.observed_at));
                         observed_review =
                             Some((evidence.review.value, evidence.review.observed_at));
+                        observed_mergeability = evidence
+                            .mergeability
+                            .as_ref()
+                            .map(|row| (row.value, row.observed_at));
                         self.required_head_evidence(pr)
                             .map(|policy| (evidence, policy))
                     });
@@ -592,6 +606,15 @@ impl Github {
                                 }
                             }
                             warnings.push(failure);
+                        }
+                    }
+                    if action == "insufficient_evidence"
+                        && !warnings.iter().any(|failure| *failure != Failure::Forbidden)
+                    {
+                        if let Some((false, at)) = observed_mergeability {
+                            action = "automatic_merge_unavailable";
+                            action_source = "mergeability";
+                            action_observed_at = at;
                         }
                     }
                 }
@@ -760,11 +783,13 @@ pub fn historical_attention(
                         | "observed_head_check_failed"
                         | "observed_head_check_running"
                         | "observed_head_deployment_waiting"
+                        | "automatic_merge_unavailable"
                 )
             })
             .ok_or(Failure::Malformed)?;
         let (expected_source, expected_actor) = match action {
             "review_requested" => ("review", "contributor"),
+            "automatic_merge_unavailable" => ("mergeability", "unknown"),
             "required_head_check_failed" => ("required_head_policy", "unknown"),
             "observed_head_check_failed" => ("check", "unknown"),
             "observed_head_check_running" => ("check", "automation"),
@@ -784,7 +809,9 @@ pub fn historical_attention(
         // deployment waiting actions have no legacy exception.
         if matches!(
             action,
-            "observed_head_deployment_waiting" | "observed_head_check_failed"
+            "observed_head_deployment_waiting"
+                | "observed_head_check_failed"
+                | "automatic_merge_unavailable"
         ) || row.get("action_source").is_some()
             || row.get("action_observed_at_unix").is_some()
         {
@@ -1250,6 +1277,7 @@ mod deployment_wait_tests {
             ("observed_head_check_running", "check", "automation"),
             ("observed_head_check_failed", "check", "unknown"),
             ("observed_head_deployment_waiting", "check", "unknown"),
+            ("automatic_merge_unavailable", "mergeability", "unknown"),
         ] {
             let mut report = serde_json::json!({
                 "schema_version":1,"scope":scope,"completeness":"partial",
@@ -1301,7 +1329,9 @@ mod deployment_wait_tests {
                 .remove("action_observed_at_unix");
             if matches!(
                 action,
-                "observed_head_deployment_waiting" | "observed_head_check_failed"
+                "observed_head_deployment_waiting"
+                | "observed_head_check_failed"
+                | "automatic_merge_unavailable"
             ) {
                 assert_eq!(parse(&missing_source), Err(Failure::Malformed));
             } else {
