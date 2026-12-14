@@ -281,6 +281,12 @@ pub struct ReconciliationJournal {
     conn: Connection,
 }
 
+struct RefreshClaim {
+    binding: String,
+    target: String,
+    generation: i64,
+}
+
 impl ReconciliationJournal {
     pub fn open(path: &Path) -> Result<Self, JournalError> {
         if !path.is_absolute() {
@@ -337,6 +343,26 @@ impl ReconciliationJournal {
         {
             return Err(Failure::InvalidPath);
         }
+        let claim = self.reserve(attempt)?;
+        let report = provider.reconcile_repository_operation(
+            &attempt.source,
+            &attempt.destination,
+            attempt.fork,
+        )?;
+        if report["observed_at_unix"]
+            .as_u64()
+            .is_none_or(|at| at < now)
+        {
+            return Err(Failure::EvidenceChanged);
+        }
+        self.complete(attempt, &claim, report)
+    }
+
+    fn reserve(
+        &mut self,
+        attempt: &ExternalAttempt,
+    ) -> Result<RefreshClaim, crate::inventory::Failure> {
+        use crate::inventory::Failure;
         let binding = serde_json::to_string(attempt).map_err(|_| Failure::Malformed)?;
         // GitHub names are case insensitive. A competing nonce cannot reuse
         // the same scope/source/operation/destination correlation slot.
@@ -399,31 +425,34 @@ impl ReconciliationJournal {
             }
         };
         tx.commit().map_err(db_error)?;
-        let mut report = provider.reconcile_repository_operation(
-            &attempt.source,
-            &attempt.destination,
-            attempt.fork,
-        )?;
-        if report["observed_at_unix"]
-            .as_u64()
-            .is_none_or(|at| at < now)
-        {
-            return Err(Failure::EvidenceChanged);
-        }
+        Ok(RefreshClaim {
+            binding,
+            target,
+            generation,
+        })
+    }
+
+    fn complete(
+        &mut self,
+        attempt: &ExternalAttempt,
+        claim: &RefreshClaim,
+        mut report: serde_json::Value,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
         let observation = serde_json::to_string(&report).map_err(|_| Failure::Malformed)?;
         let changed = self
             .conn
             .execute(
                 "UPDATE external_attempt SET observation=?1 WHERE nonce=?2 AND binding=?3 AND target=?4 AND generation=?5 AND observation IS NULL",
-                params![observation, attempt.nonce, binding, target, generation],
+                params![observation, attempt.nonce, claim.binding, claim.target, claim.generation],
             )
-            .map_err(db_error)?;
+            .map_err(|_| Failure::Unavailable)?;
         if changed != 1 {
             return Err(Failure::EvidenceChanged);
         }
         report["journal"] = serde_json::json!({
             "nonce":attempt.nonce,
-            "generation":generation,
+            "generation":claim.generation,
             "external_attempt_at":attempt.attempted_at,
             "external_attempt_verified":false,
             "persisted_observation":true,
@@ -438,6 +467,68 @@ impl ReconciliationJournal {
 mod tests {
     use super::*;
     use crate::retention::{evaluate, Evidence, Verdict, GATES};
+
+    #[test]
+    fn competing_external_refreshes_only_commit_the_latest_generation() {
+        use crate::inventory::{Failure, Scope};
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("external.db");
+        let attempt = ExternalAttempt {
+            scope: Scope {
+                actor: RepoId::new("github.com", 9).unwrap(),
+                selection: 1,
+            },
+            source: RepoId::new("github.com", 42).unwrap(),
+            destination: "target/source".into(),
+            fork: false,
+            nonce: "a".repeat(64),
+            attempted_at: 1,
+        };
+        let mut first = ReconciliationJournal::open(&db).unwrap();
+        let mut second = ReconciliationJournal::open(&db).unwrap();
+        let old = first.reserve(&attempt).unwrap();
+        let new = second.reserve(&attempt).unwrap();
+        assert_eq!((old.generation, new.generation), (1, 2));
+        let stale = serde_json::json!({"state":"old"});
+        let fresh = serde_json::json!({"state":"new"});
+        assert_eq!(
+            first.complete(&attempt, &old, stale.clone()),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(
+            second.complete(&attempt, &new, fresh.clone()).unwrap()["journal"]["generation"],
+            2
+        );
+        assert_eq!(
+            first.complete(&attempt, &old, stale),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(
+            second.complete(&attempt, &new, fresh.clone()),
+            Err(Failure::EvidenceChanged)
+        );
+        let persisted: String = first
+            .conn
+            .query_row("SELECT observation FROM external_attempt", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&persisted).unwrap(),
+            fresh
+        );
+        let mut collision = ExternalAttempt {
+            destination: "TARGET/SOURCE".into(),
+            nonce: "b".repeat(64),
+            ..attempt
+        };
+        assert!(matches!(
+            first.reserve(&collision),
+            Err(Failure::EvidenceChanged)
+        ));
+        collision.destination = "target/other".into();
+        assert_eq!(first.reserve(&collision).unwrap().generation, 1);
+    }
     use std::collections::BTreeSet;
 
     fn fixture() -> Input {
