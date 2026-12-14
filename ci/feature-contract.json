@@ -87,6 +87,7 @@
       "github::tests::transfer_preflight_permission_archive_and_destination_matrix",
       "github::tests::async_repository_reconciliation_never_authorizes_retry",
       "github::tests::journaled_async_reconciliation_binds_attempt_and_survives_reopen",
+      "github::tests::journaled_async_interrupted_refresh_remains_pending_and_rejects_tampering",
       "github::tests::transfer_preflight_refuses_malformed_destination_and_changed_evidence"
     ],
     "git_capture": [

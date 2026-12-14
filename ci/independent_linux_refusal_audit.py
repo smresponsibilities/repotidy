@@ -110,8 +110,17 @@ def main():
             (["reconcile-repository", "fork", "0", "target/source"] + token, 4),
             (["reconcile-repository", "transfer", "42", "../source"] + token, 4),
         ]
+        journal = str(fixture / "missing-external.db")
+        extended += [
+            (["reconcile-repository", kind, "42", "target/source", "--journal", journal, "1" * 64, "1"] + token, 3)
+            for kind in ("fork", "transfer")
+        ]
+        extended += [
+            (["reconcile-repository", "fork", "42", "target/source", "--journal", journal, "bad", "1"] + token, 4),
+            (["reconcile-repository", "transfer", "42", "target/source", "--journal", "relative.db", "1" * 64, "1"] + token, 4),
+        ]
         cases.extend(extended)
-        if baseline_count != 32 or len(extended) != 31 or len({tuple(c) for c, _ in cases}) != 63:
+        if baseline_count != 32 or len(extended) != 35 or len({tuple(c) for c, _ in cases}) != 67:
             raise RuntimeError("Unexpected synthetic audit case inventory")
         rows = []
         for command, expected in cases:

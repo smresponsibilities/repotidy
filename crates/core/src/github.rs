@@ -4512,6 +4512,71 @@ mod tests {
     }
 
     #[test]
+    fn journaled_async_interrupted_refresh_remains_pending_and_rejects_tampering() {
+        use crate::mutation_rehearsal::{ExternalAttempt, ReconciliationJournal};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("external.db");
+        let visible = deep_json(serde_json::json!({
+            "id":42,"full_name":"target/source","fork":false
+        }));
+        let missing = (404, String::new(), String::new());
+        let m = mock(vec![actor(), visible.clone(), missing]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let attempt = ExternalAttempt {
+            scope: client.scope(),
+            source: RepoId::new("github.com", 42).unwrap(),
+            destination: "target/source".into(),
+            fork: false,
+            nonce: "3".repeat(64),
+            attempted_at: 1,
+        };
+        let mut journal = ReconciliationJournal::open(&path).unwrap();
+        assert_eq!(
+            journal.observe(&client, &attempt),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+        drop(journal);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let pending: (i64, bool) = db
+            .query_row(
+                "SELECT generation,observation IS NULL FROM external_attempt",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(pending, (1, true));
+        drop(db);
+
+        let m = mock(vec![actor(), visible.clone(), visible]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let mut journal = ReconciliationJournal::open(&path).unwrap();
+        let report = journal.observe(&client, &attempt).unwrap();
+        assert_eq!(report["journal"]["generation"], 2);
+        assert_eq!(report["state"], "expected_transfer_identity_observed");
+        assert_eq!(report["operation_success_proven"], false);
+        assert_eq!(report["retry_authorized"], false);
+        assert_eq!(m.handle.join().unwrap().len(), 3);
+        drop(journal);
+
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE external_attempt SET binding=hex(zeroblob(1048576))",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        let m = mock(vec![actor()]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let mut journal = ReconciliationJournal::open(&path).unwrap();
+        assert_eq!(
+            journal.observe(&client, &attempt),
+            Err(Failure::EvidenceChanged)
+        );
+        assert_eq!(m.handle.join().unwrap().len(), 1);
+    }
+
+    #[test]
     fn async_repository_reconciliation_never_authorizes_retry() {
         let source = RepoId::new("github.com", 42).unwrap();
         let row = |id, path: &str, fork, parent| {

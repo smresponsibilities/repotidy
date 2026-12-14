@@ -352,16 +352,21 @@ impl ReconciliationJournal {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        let existing: Option<(String, String, i64)> = tx
+        // Compare stored bindings in SQLite instead of allocating hostile
+        // database text in Rust. Only an exact byte match may resume.
+        let existing: Option<(bool, i64)> = tx
             .query_row(
-                "SELECT binding,target,generation FROM external_attempt WHERE nonce=?1",
-                [&attempt.nonce],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                "SELECT typeof(binding)='text' AND typeof(target)='text'
+                 AND CAST(binding AS BLOB)=CAST(?2 AS BLOB)
+                 AND CAST(target AS BLOB)=CAST(?3 AS BLOB),generation
+                 FROM external_attempt WHERE nonce=?1",
+                params![attempt.nonce, binding, target],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(db_error)?;
         let generation = match existing {
-            Some((old, old_target, generation)) if old == binding && old_target == target => {
+            Some((true, generation)) => {
                 let next = generation.checked_add(1).ok_or(Failure::Malformed)?;
                 if generation < 1 {
                     return Err(Failure::Malformed);
