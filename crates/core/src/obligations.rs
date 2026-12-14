@@ -885,9 +885,7 @@ struct WingetReleaseEvidence {
 
 impl WingetReleaseEvidence {
     fn valid(&self) -> bool {
-        let sha = |value: &str| {
-            value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
-        };
+        let sha = |value: &str| value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit());
         let mut names = std::collections::BTreeSet::new();
         valid_scope(&self.scope)
             && self.request.valid()
@@ -899,9 +897,9 @@ impl WingetReleaseEvidence {
                 !name.is_empty()
                     && name.len() <= 255
                     && name.ends_with(".yaml")
-                    && name.bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
-                    })
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
                     && names.insert(name.to_ascii_lowercase())
                     && sha(blob)
             })
@@ -1225,8 +1223,12 @@ impl ReleaseStore {
         let after = provider.winget_content_report(&request.package, &request.version)?;
         let mut before_manifest = report["manifest"].clone();
         let mut after_manifest = after["manifest"].clone();
-        let before_at = before_manifest["observed_at"].as_u64().ok_or(Failure::Malformed)?;
-        let after_at = after_manifest["observed_at"].as_u64().ok_or(Failure::Malformed)?;
+        let before_at = before_manifest["observed_at"]
+            .as_u64()
+            .ok_or(Failure::Malformed)?;
+        let after_at = after_manifest["observed_at"]
+            .as_u64()
+            .ok_or(Failure::Malformed)?;
         before_manifest["observed_at"] = serde_json::Value::Null;
         after_manifest["observed_at"] = serde_json::Value::Null;
         if before_at == 0
@@ -1238,20 +1240,29 @@ impl ReleaseStore {
             return Err(Failure::EvidenceChanged);
         }
         let files = report["files"].as_array().ok_or(Failure::Malformed)?;
-        let files = files.iter().map(|file| {
-            if file["blob_identity_verified"] != true {
-                return Err(Failure::Malformed);
-            }
-            Ok((
-                file["name"].as_str().ok_or(Failure::Malformed)?.to_owned(),
-                file["git_blob_sha"].as_str().ok_or(Failure::Malformed)?.to_owned(),
-            ))
-        }).collect::<Result<Vec<_>, Failure>>()?;
+        let files = files
+            .iter()
+            .map(|file| {
+                if file["blob_identity_verified"] != true {
+                    return Err(Failure::Malformed);
+                }
+                Ok((
+                    file["name"].as_str().ok_or(Failure::Malformed)?.to_owned(),
+                    file["git_blob_sha"]
+                        .as_str()
+                        .ok_or(Failure::Malformed)?
+                        .to_owned(),
+                ))
+            })
+            .collect::<Result<Vec<_>, Failure>>()?;
         let evidence = WingetReleaseEvidence {
             scope: provider.scope(),
             request: request.clone(),
             observed_at: after_at,
-            commit_sha: report["manifest"]["commit_sha"].as_str().ok_or(Failure::Malformed)?.into(),
+            commit_sha: report["manifest"]["commit_sha"]
+                .as_str()
+                .ok_or(Failure::Malformed)?
+                .into(),
             files,
         };
         if !evidence.valid() {
@@ -1259,7 +1270,12 @@ impl ReleaseStore {
         }
         let mut store = Self::open(path).map_err(|_| Failure::Unavailable)?;
         store
-            .record_provider(&evidence.scope, &evidence.request, evidence.observed_at, &evidence)
+            .record_provider(
+                &evidence.scope,
+                &evidence.request,
+                evidence.observed_at,
+                &evidence,
+            )
             .map_err(|_| Failure::EvidenceChanged)?;
         Ok(evidence.report(evidence.observed_at, true))
     }
@@ -2311,7 +2327,9 @@ mod tests {
             files: vec![("Fixture.Package.installer.yaml".into(), "c".repeat(40))],
         };
         assert!(evidence.valid());
-        store.record_provider(&scope, &evidence.request, 100, &evidence).unwrap();
+        store
+            .record_provider(&scope, &evidence.request, 100, &evidence)
+            .unwrap();
         let history = store.queue(&scope, 100).unwrap();
         let row = &history["rows"][0];
         assert_eq!(row["scope"], "historical_winget_unverified_storage");
@@ -2324,13 +2342,19 @@ mod tests {
             store.queue(&scope, 86501).unwrap()["rows"][0]["manifest_assessment"],
             "stale"
         );
-        evidence.files.push(("fixture.package.installer.yaml".into(), "d".repeat(40)));
+        evidence
+            .files
+            .push(("fixture.package.installer.yaml".into(), "d".repeat(40)));
         assert!(!evidence.valid());
         drop(store);
         let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute("UPDATE github_release_observation SET binding='{}'", []).unwrap();
+        db.execute("UPDATE github_release_observation SET binding='{}'", [])
+            .unwrap();
         drop(db);
-        assert!(ReleaseStore::open_read_only(&path).unwrap().queue(&scope, 100).is_err());
+        assert!(ReleaseStore::open_read_only(&path)
+            .unwrap()
+            .queue(&scope, 100)
+            .is_err());
     }
 
     #[test]
