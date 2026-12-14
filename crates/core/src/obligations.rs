@@ -1192,6 +1192,154 @@ mod tests {
     }
 
     #[test]
+    fn publication_and_submission_followups_preserve_exact_decisions_across_channels() {
+        for channel in [
+            Channel::Scoop,
+            Channel::Homebrew,
+            Channel::WinGet,
+            Channel::CratesIo,
+        ] {
+            let (mut mapping, release, mut observation) = fixture();
+            mapping.channel = channel;
+            mapping.automatic = true;
+            observation.channel = channel;
+            observation.auto_wait_until = Some(120);
+            for (submission, state, reason, source, action) in [
+                (
+                    Submission::Unknown,
+                    State::Unknown,
+                    Reason::SubmissionCoverageUnknown,
+                    EvidenceSource::Submission,
+                    NextAction::RefreshSubmissionCoverage,
+                ),
+                (
+                    Submission::Present {
+                        version: release.version.clone(),
+                        artifact: release.artifact.clone(),
+                        state: SubmissionState::Open,
+                    },
+                    State::AwaitingMaintainer,
+                    Reason::ExistingSubmission,
+                    EvidenceSource::Submission,
+                    NextAction::InspectExistingSubmission,
+                ),
+                (
+                    Submission::Present {
+                        version: release.version.clone(),
+                        artifact: release.artifact.clone(),
+                        state: SubmissionState::Merged,
+                    },
+                    State::MergedUnpublished,
+                    Reason::MergedNotPublished,
+                    EvidenceSource::PublicationAndSubmission,
+                    NextAction::VerifyPublication,
+                ),
+                (
+                    Submission::Present {
+                        version: release.version.clone(),
+                        artifact: release.artifact.clone(),
+                        state: SubmissionState::Rejected,
+                    },
+                    State::Blocked,
+                    Reason::PreviousRejection,
+                    EvidenceSource::Submission,
+                    NextAction::ReviewRejection,
+                ),
+                (
+                    Submission::Present {
+                        version: release.version.clone(),
+                        artifact: Artifact {
+                            arch: release.artifact.arch,
+                            sha256: "b".repeat(64),
+                        },
+                        state: SubmissionState::Open,
+                    },
+                    State::Blocked,
+                    Reason::ConflictingSubmission,
+                    EvidenceSource::Submission,
+                    NextAction::InvestigateSubmissionConflict,
+                ),
+            ] {
+                observation.submission = submission;
+                assert_eq!(
+                    evaluate(&mapping, &release, &observation, 100, 20),
+                    Decision {
+                        state,
+                        reason,
+                        actor: Actor::Unknown,
+                        source,
+                        next_action: action,
+                        observed_at: 95,
+                    }
+                );
+                observation.publication = Publication::Unknown;
+                assert_eq!(
+                    evaluate(&mapping, &release, &observation, 100, 20),
+                    Decision {
+                        state: State::Unknown,
+                        reason: Reason::PublicationUnknown,
+                        actor: Actor::Unknown,
+                        source: EvidenceSource::Publication,
+                        next_action: NextAction::VerifyPublication,
+                        observed_at: 95,
+                    }
+                );
+                observation.publication = Publication::Absent;
+            }
+            observation.publication = Publication::Published {
+                version: release.version.clone(),
+                artifact: Some(release.artifact.clone()),
+            };
+            for (succeeded, state, reason, actor, action) in [
+                (
+                    true,
+                    State::Verified,
+                    Reason::ExactInstallationVerified,
+                    Actor::None,
+                    NextAction::None,
+                ),
+                (
+                    false,
+                    State::InstallFailed,
+                    Reason::InstallationFailed,
+                    Actor::Unknown,
+                    NextAction::InvestigateInstallFailure,
+                ),
+            ] {
+                observation.install = Some(Installation {
+                    version: release.version.clone(),
+                    artifact: release.artifact.clone(),
+                    observed_at: 98,
+                    succeeded,
+                });
+                assert_eq!(
+                    evaluate(&mapping, &release, &observation, 100, 20),
+                    Decision {
+                        state,
+                        reason,
+                        actor,
+                        source: EvidenceSource::Installation,
+                        next_action: action,
+                        observed_at: 98,
+                    }
+                );
+            }
+            observation.install.as_mut().unwrap().observed_at = 79;
+            assert_eq!(
+                evaluate(&mapping, &release, &observation, 100, 20),
+                Decision {
+                    state: State::PublishedUnverified,
+                    reason: Reason::InstallationMissingOrStale,
+                    actor: Actor::Contributor,
+                    source: EvidenceSource::Installation,
+                    next_action: NextAction::VerifyInstallation,
+                    observed_at: 95,
+                }
+            );
+        }
+    }
+
+    #[test]
     fn exact_release_followup_source_action_and_time_remain_non_authoritative() {
         let (mut mapping, mut release, mut observation) = fixture();
         let decision = |mapping: &Mapping, release: &Release, observation: &Observation| {
