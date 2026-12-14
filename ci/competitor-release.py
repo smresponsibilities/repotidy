@@ -33,12 +33,25 @@ def compare(report):
             "GOCACHE": str(root / "cache"), "GOMODCACHE": str(root / "modules"),
             "GIT_ALLOW_PROTOCOL": "file",
         }
+        # Public, hash-pinned tool acquisition is the only network-enabled phase.
+        def download(*args):
+            return subprocess.run(args, cwd=root, env=env, check=True,
+                                  capture_output=True, text=True, timeout=180).stdout
+
+        namespace = ["sudo", "-n", "unshare", "--net", "--", "setpriv",
+                     "--reuid=" + str(os.getuid()), "--regid=" + str(os.getgid()),
+                     "--clear-groups", "--", "env", "-i"]
+
+        def offline_command(args, extra=None):
+            selected = {**env, **(extra or {})}
+            return namespace + [key + "=" + value for key, value in selected.items()] + list(args)
+
         def run(*args, cwd=root, extra=None):
-            return subprocess.run(args, cwd=cwd, env={**env, **(extra or {})},
+            return subprocess.run(offline_command(args, extra), cwd=cwd, env=env,
                                   check=True, capture_output=True, text=True, timeout=180).stdout
         base = "https://github.com/goreleaser/goreleaser/releases/download/" + VERSION + "/"
         for name in ("checksums.txt", ASSET):
-            run("curl", "--fail", "--silent", "--show-error", "--location",
+            download("curl", "--fail", "--silent", "--show-error", "--location",
                 "--proto", "=https", "--proto-redir", "=https", "--max-time", "90",
                 "--max-filesize", "100000000", "--output", str(root / name), base + name)
         assert sha(root / "checksums.txt") == CHECKSUMS_SHA
@@ -52,6 +65,18 @@ def compare(report):
             assert len(members) == 1 and members[0].isfile() and members[0].size < 200_000_000
             tool.write_bytes(archive.extractfile(members[0]).read())
         tool.chmod(0o700)
+        probe_code = (
+            "import os,socket; "
+            "assert {name for _,name in socket.if_nameindex()} == {'lo'}; "
+            "assert os.getuid() == " + str(os.getuid()) + "; "
+            "assert os.getgid() == " + str(os.getgid()) + "; "
+            "assert not any(k in os.environ for k in "
+            "('GH_TOKEN','GITHUB_TOKEN','GH_ENTERPRISE_TOKEN','SSH_AUTH_SOCK'))"
+        )
+        run("python3", "-c", probe_code)
+        report["execution_network_namespace_verified"] = True
+        report["execution_credentials_inherited"] = False
+        report["tool_binary_sha256"] = sha(tool)
         version_output = run(str(tool), "--version")
         assert VERSION[1:] in version_output
         rows = report["rows"]
@@ -106,7 +131,7 @@ checksum:
                     )
                     failure_started = time.monotonic()
                     failed = subprocess.run(
-                        failure_command, cwd=project, env={**env, **method_env},
+                        offline_command(failure_command, method_env), cwd=project, env=env,
                         capture_output=True, text=True, timeout=180,
                     )
                     failure_seconds = time.monotonic() - failure_started
@@ -170,6 +195,7 @@ checksum:
                 rows.append({"method": method, "version": version, "seconds": elapsed,
                              "packaging_operations": operations, "archive_bytes": package.stat().st_size,
                              "checksum_verified": True, "binary_version_verified": True,
+                             "archive_sha256": sha(package), "binary_sha256": sha(probe),
                              "archive_name": package.name, "archive_contents": contents})
                 if prior_package is None:
                     retained = root / (method + "-retained")
@@ -198,7 +224,7 @@ def main():
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     evidence = Path("evidence")
     evidence.mkdir(exist_ok=True)
-    report = {"scope": "synthetic Go packaging and compiler-failure recovery only; no registry, signing, RepoTidy timing or human time comparison",
+    report = {"scope": "synthetic Go packaging and compiler-failure recovery in isolated execution; public pinned tool acquisition precedes isolation; no registry, signing, RepoTidy timing or human time comparison",
               "rows": []}
     try:
         compare(report)
