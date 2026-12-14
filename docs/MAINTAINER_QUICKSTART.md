@@ -61,3 +61,16 @@ All 21 jobs in [CI #480](https://github.com/smresponsibilities/repotidy/actions/
 | Browser screenshots | [16743655623](https://github.com/smresponsibilities/repotidy/actions/runs/49270840547/artifacts/16743655623) | `eda2af98e1eec0ea0e330495b2f6e564ad4d35db8d725235b162a709a04a003e` |
 
 Native jobs report rollback from fixture 0.1.1 to 0.1.0: native DEB downgrade or PKG/MSI removal/reinstallation. These are package/receipt fixture checks, not two-distinct-binary upgrade guarantees. Browser job passed and uploaded screenshots; no independent visual audit or screenshot-byte verification claimed. Native artifacts expire December 28, 2026; verify availability before using. No public installation instructions, signing, notarization or production release authorization is implied.
+
+## Inventory classification and coverage contract
+
+| Explicit acquisition or historical view | Scope and interpretation |
+|---|---|
+| REST scan | Credential-visible owner affiliation, not all collaborators or organizations; stable provider ID, not path, is identity. Fork/archived flags are provider classifications, not deletion eligibility. |
+| Static personal GraphQL | Credential-visible owned personal repositories only. |
+| Explicit organization GraphQL | Selected login and stable organization ID must agree with the provider; credential-visible owned repositories only. |
+| Organization enumeration | Bounded credential-visible memberships plus separate repository connections; any discovery or nested failure makes aggregate partial. |
+| Persisted conditional cache | Same host, actor, selection, origin, API version and credential binding; every reused page needs provider 304. Not an offline authorization or atomic snapshot. |
+| Historical snapshots and groups | Stored observations only; missing or changed rows do not establish deletion or current availability. |
+
+All report families label incomplete coverage; an accepted prefix survives later failure, and a known fork/archived flag is not a retention decision. Cold and warm fixture acquisition each use two HTTP requests (identity plus one page); a warm 304 saves payload retrieval, not proven request count. Switching selection loads zero other-scope pages, and a failed refresh neither emits old cached rows as fresh evidence nor replaces the previous valid cache. Credential slot with a different actor is rejected. Exact historical JSON, organization scope and cache failure assertions passed individually in [candidate job 151740930743](https://github.com/smresponsibilities/repotidy/actions/runs/49314566052/job/151740930743); that run failed unrelated ledger tests, so it is not aggregate certification. No live private-account enumeration is claimed.
