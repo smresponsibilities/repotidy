@@ -336,9 +336,73 @@ mod tests {
         assert!(journal
             .begin(&plan, &decision, &input, &plan.confirmation(), 90)
             .is_err());
+        // Revocation, reopened PRs and lost backup evidence must block the
+        // same previously confirmed plan without creating a journal row.
+        for gate in [
+            crate::retention::Gate::PermissionCoverage,
+            crate::retention::Gate::AllHeadPulls,
+            crate::retention::Gate::BackupManifest,
+            crate::retention::Gate::RestoreVerified,
+        ] {
+            for verdict in [Verdict::Unknown, Verdict::Fail] {
+                let mut changed = input.clone();
+                changed
+                    .evidence
+                    .iter_mut()
+                    .find(|row| row.gate == gate)
+                    .unwrap()
+                    .verdict = verdict;
+                assert_eq!(
+                    journal.begin(&plan, &decision, &changed, &plan.confirmation(), 21),
+                    Err(JournalError::Blocked)
+                );
+                assert_eq!(journal.state(&plan).unwrap(), None);
+            }
+        }
+        let mut reopened = input.clone();
+        reopened
+            .protections
+            .insert(crate::retention::Protection::ActivePull);
+        assert_eq!(
+            journal.begin(&plan, &decision, &reopened, &plan.confirmation(), 21),
+            Err(JournalError::Blocked)
+        );
+        let mut wrong_target = input.clone();
+        wrong_target.target = RepoId::new("github.com", 8).unwrap();
+        for evidence in &mut wrong_target.evidence {
+            evidence.target = wrong_target.target.clone();
+        }
+        let wrong_decision = evaluate(&wrong_target, 20);
+        let wrong_plan =
+            Plan::prepare(&wrong_decision, Action::Archive, &"3".repeat(64), 20, 90).unwrap();
+        assert_eq!(
+            journal.begin(
+                &wrong_plan,
+                &wrong_decision,
+                &wrong_target,
+                &plan.confirmation(),
+                21
+            ),
+            Err(JournalError::Blocked)
+        );
+        assert_eq!(journal.state(&wrong_plan).unwrap(), None);
+        assert_eq!(journal.state(&plan).unwrap(), None);
         journal
             .begin(&plan, &decision, &input, &plan.confirmation(), 21)
             .unwrap();
+        // A crash before marking the response uncertain still reserves the
+        // target. Reopening the database must not allow a second attempt.
+        drop(journal);
+        let mut journal = Journal::open(&path).unwrap();
+        assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("pending"));
+        assert_eq!(
+            journal.begin(&other, &decision, &input, &other.confirmation(), 22),
+            Err(JournalError::Replay)
+        );
+        assert_eq!(
+            journal.reconcile_fixture(&plan, &input.target, Some(true)),
+            Err(JournalError::Blocked)
+        );
         journal.mark_uncertain(&plan).unwrap();
         drop(journal);
         let mut journal = Journal::open(&path).unwrap();
@@ -357,6 +421,12 @@ mod tests {
         journal
             .reconcile_fixture(&plan, &input.target, Some(true))
             .unwrap();
+        assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("succeeded"));
+        assert_eq!(
+            journal.reconcile_fixture(&plan, &input.target, Some(false)),
+            Err(JournalError::Blocked)
+        );
+        assert_eq!(journal.mark_uncertain(&plan), Err(JournalError::Blocked));
         assert_eq!(journal.state(&plan).unwrap().as_deref(), Some("succeeded"));
         assert_eq!(
             journal.begin(&plan, &decision, &input, &plan.confirmation(), 22),
