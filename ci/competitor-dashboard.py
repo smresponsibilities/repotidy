@@ -30,12 +30,16 @@ def open_queue(fixture):
         (902, "Fixture changes", "CHANGES_REQUESTED", "MERGEABLE", "BLOCKED", "SUCCESS"),
         (903, "Fixture CI failure", "APPROVED", "MERGEABLE", "BLOCKED", "FAILURE"),
         (904, "Fixture review wait", "REVIEW_REQUIRED", "MERGEABLE", "BLOCKED", "SUCCESS"),
+        (905, "Fixture draft", "REVIEW_REQUIRED", "MERGEABLE", "BLOCKED", "SUCCESS"),
+        (906, "Fixture running checks", "APPROVED", "MERGEABLE", "BLOCKED", None),
+        (907, "Fixture unknown mergeability", "APPROVED", "UNKNOWN", "UNKNOWN", "SUCCESS"),
+        (908, "Fixture approved", "APPROVED", "MERGEABLE", "CLEAN", "SUCCESS"),
     ):
         row = copy.deepcopy(template)
         row.update(number=number, title=title, state="OPEN", reviewDecision=review,
                    mergeable=mergeable, mergeStateStatus=merge_state,
                    url=f"https://github.com/dlvhdr/gh-dash/pull/{number}",
-                   headRefName=f"fixture-{number}", isDraft=False)
+                   headRefName=f"fixture-{number}", isDraft=number == 905)
         row["headRef"]["name"] = row["headRefName"]
         reviews = row["reviews"]
         if review == "REVIEW_REQUIRED":
@@ -44,6 +48,7 @@ def open_queue(fixture):
             reviews["nodes"][0]["state"] = review
         contexts = row["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
         contexts["nodes"][0]["conclusion"] = conclusion
+        contexts["nodes"][0]["status"] = "IN_PROGRESS" if conclusion is None else "COMPLETED"
         rows.append(row)
     search.update(nodes=rows, issueCount=len(rows),
                   pageInfo={"hasNextPage": False, "startCursor": "fixture-start",
@@ -181,11 +186,15 @@ def main():
                 902: ("Contributor", "ReviewRequested", "Review"),
                 903: ("Unknown", "ExactHeadCheckFailed", "Check"),
                 904: ("Maintainer", "AwaitingReview", "Review"),
+                905: ("Unknown", "Draft", "Pull"),
+                906: ("Automation", "ExactHeadCheckRunning", "Check"),
+                907: ("Unknown", "ConflictUnknown", "Pull"),
+                908: ("None", "Approved", "Review"),
             }
             actual = {}
             for row in observed["rows"]:
                 assert row["strict_actor"] == "Unknown"
-                assert row["strict_reason"] == "StackUnknown"
+                assert row["strict_reason"] == ("Draft" if row["number"] == 905 else "StackUnknown")
                 assert row["remote_mutation"] is False
                 actual[row["number"]] = (row["controlled_actor"], row["controlled_reason"],
                                          row["controlled_source"])
