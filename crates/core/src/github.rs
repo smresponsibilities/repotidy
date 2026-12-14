@@ -3659,6 +3659,85 @@ mod tests {
     }
 
     #[test]
+    fn attention_queue_reopened_stack_preserves_deployment_and_action_provenance() {
+        let mut parent: serde_json::Value = serde_json::from_str(&pr_detail(7, 9).2).unwrap();
+        parent["state"] = "open".into();
+        parent["merged"] = false.into();
+        parent["draft"] = true.into();
+        parent["base"]["ref"] = "main".into();
+        parent["base"]["sha"] = "b".repeat(40).into();
+        parent["head"]["ref"] = "parent".into();
+        parent["head"]["repo"] = serde_json::json!({"id":41});
+        let mut child: serde_json::Value = serde_json::from_str(&pr_detail(8, 9).2).unwrap();
+        child["state"] = "open".into();
+        child["merged"] = false.into();
+        child["draft"] = false.into();
+        child["base"]["ref"] = "parent".into();
+        child["base"]["sha"] = "a".repeat(40).into();
+        child["head"]["ref"] = "child".into();
+        child["head"]["sha"] = "c".repeat(40).into();
+        child["head"]["repo"] = serde_json::json!({"id":41});
+        let waiting = deep_json(serde_json::json!({
+            "total_count":1,"check_runs":[{"id":1,"head_sha":"c".repeat(40),
+            "status":"waiting","conclusion":null}]
+        }));
+        for reopened in [false, true] {
+            let mut current = parent.clone();
+            if !reopened {
+                current["state"] = "closed".into();
+                current["draft"] = false.into();
+            }
+            let m = mock(vec![
+                pr_actor(),
+                search_page(2, false, vec![search_item(7), search_item(8)]),
+                deep_json(current),
+                deep_json(child.clone()),
+                waiting.clone(),
+                evidence_status(),
+                evidence_reviews(vec![]),
+                deep_json(child.clone()),
+                (403, String::new(), String::new()),
+            ]);
+            let client = Github::connect_at("fixture-only", m.base).unwrap();
+            let report = client.attention_queue(10);
+            let row = &report["rows"][1];
+            assert_eq!(row["action"], "observed_head_deployment_waiting");
+            assert_eq!(row["actor"], "unknown");
+            assert_eq!(row["action_source"], "check");
+            assert_eq!(row["deployment_approver_known"], false);
+            assert_eq!(row["merge_authorized"], false);
+            let edge = report["stack_graph"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["pull_id"] == 508)
+                .unwrap();
+            assert_eq!(
+                edge["status"],
+                if reopened {
+                    "observed_exact_dependency"
+                } else {
+                    "parent_not_observed"
+                }
+            );
+            assert_eq!(edge["merge_authorized"], false);
+            let historical = crate::pull_evidence::historical_attention(
+                &client.scope(),
+                &serde_json::to_vec(&report).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                historical["rows"][1]["historical_action"],
+                "observed_head_deployment_waiting"
+            );
+            assert_eq!(historical["rows"][1]["merge_authorized"], false);
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 9);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
     fn attention_queue_preserves_deployment_wait_without_approver_or_merge_authority() {
         let mut open = pr_detail(7, 9);
         let mut body: serde_json::Value = serde_json::from_str(&open.2).unwrap();
@@ -4253,6 +4332,148 @@ mod tests {
         let trace = m.handle.join().unwrap();
         assert_eq!(trace.len(), 6);
         assert!(trace[3].contains(&format!("?ref={commit}")));
+    }
+
+    #[test]
+    fn authenticated_brew_recipe_history_preserves_overlap_and_rejects_drift() {
+        use crate::obligations::{Arch, Artifact, BrewReleaseRequest, ReleaseStore};
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("release.db");
+        let commit = "a".repeat(40);
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let product = deep_json(serde_json::json!({
+            "id":43,"full_name":"fixture/product","has_wiki":false
+        }));
+        let tap = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/homebrew-tap","has_wiki":false
+        }));
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+        }));
+        let pulls = deep_json(serde_json::json!([{
+            "id":71,"number":7,"state":"open",
+            "head":{"sha":"b".repeat(40),"ref":"fixture-update"},
+            "base":{"sha":commit,"ref":"main"}
+        }]));
+        let request = BrewReleaseRequest {
+            product: RepoId::new("github.com", 43).unwrap(),
+            path: "fixture/product".into(),
+            tap: RepoId::new("github.com", 42).unwrap(),
+            tap_path: "fixture/homebrew-tap".into(),
+            branch: "main".into(),
+            file: "Formula/fixture.rb".into(),
+            version: "1.0.0".into(),
+            expected: Artifact {
+                arch: Arch::Arm64,
+                sha256: "a".repeat(64),
+            },
+        };
+        for drift in [false, true] {
+            let after = if drift {
+                deep_json(serde_json::json!({
+                    "id":44,"full_name":"fixture/product","has_wiki":false
+                }))
+            } else {
+                product.clone()
+            };
+            let m = mock(vec![
+                actor(),
+                product.clone(),
+                tap.clone(),
+                reference.clone(),
+                deep_json(serde_json::json!({
+                    "path":"Formula/fixture.rb","sha":blob,"type":"file"
+                })),
+                deep_json(serde_json::json!({
+                    "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+                })),
+                pulls.clone(),
+                deep_json(serde_json::json!([{
+                    "filename":"Formula/new.rb","previous_filename":"Formula/fixture.rb"
+                }])),
+                pulls.clone(),
+                reference.clone(),
+                tap.clone(),
+                after,
+            ]);
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let path = if drift {
+                root.path().join("drift.db")
+            } else {
+                db.clone()
+            };
+            let result = ReleaseStore::acquire_brew(&path, &provider, &request);
+            if drift {
+                assert_eq!(result, Err(Failure::EvidenceChanged));
+                assert!(!path.exists());
+            } else {
+                let report = result.unwrap();
+                assert_eq!(report["recipe_assessment"], "overlap_review_required");
+                assert_eq!(report["publication_verified"], false);
+                let at = report["input_as_of"].as_u64().unwrap();
+                let store = ReleaseStore::open_read_only(&path).unwrap();
+                let rows = store.queue(&provider.scope(), at).unwrap();
+                assert_eq!(rows["rows"][0]["decision"], report["decision"]);
+                assert_eq!(rows["rows"][0]["live_authority"], false);
+            }
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 12);
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+        }
+    }
+
+    #[test]
+    fn authenticated_winget_history_rechecks_blobs_and_never_infers_publication() {
+        use crate::obligations::{Arch, Artifact, ReleaseStore, WingetReleaseRequest};
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("release.db");
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/product","has_wiki":false
+        }));
+        let entries = deep_json(serde_json::json!([{
+            "name":"Microsoft.WindowsTerminal.installer.yaml",
+            "path":"manifests/m/Microsoft/WindowsTerminal/1.2.3/Microsoft.WindowsTerminal.installer.yaml",
+            "type":"file","sha":blob
+        }]));
+        let bytes = deep_json(serde_json::json!({
+            "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+        }));
+        let request = WingetReleaseRequest {
+            product: RepoId::new("github.com", 42).unwrap(),
+            path: "fixture/product".into(),
+            package: "Microsoft.WindowsTerminal".into(),
+            version: "1.2.3".into(),
+            expected: Artifact {
+                arch: Arch::X64,
+                sha256: "a".repeat(64),
+            },
+        };
+        let m = mock(vec![
+            actor(),
+            identity.clone(),
+            winget_ref(),
+            entries.clone(),
+            bytes.clone(),
+            winget_ref(),
+            entries,
+            bytes,
+            identity,
+        ]);
+        let provider = Github::connect_at("fixture-only", m.base).unwrap();
+        let report = ReleaseStore::acquire_winget(&db, &provider, &request).unwrap();
+        assert_eq!(report["manifest_assessment"], "pinned_files_observed");
+        assert_eq!(report["manifest_schema_verified"], false);
+        assert_eq!(report["publication_verified"], false);
+        assert_eq!(report["declared_checksum_verified"], false);
+        let store = ReleaseStore::open_read_only(&db).unwrap();
+        let at = report["input_as_of"].as_u64().unwrap();
+        let history = store.queue(&provider.scope(), at).unwrap();
+        assert_eq!(history["rows"][0]["decision"], report["decision"]);
+        assert_eq!(history["rows"][0]["live_authority"], false);
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace.len(), 9);
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
     }
 
     #[test]
