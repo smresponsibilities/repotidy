@@ -135,3 +135,5 @@ These successor regressions are required by the feature contract but are not cer
 RT-U20 successor: the real SSH-signed commit preservation fixture is now mandatory on all supported native targets, with explicit signing executable selection and an empty-trust-file negative control. Earlier Linux success does not certify the new cross-platform fixture; native execution remains pending.
 
 Windows terminal successor: a separate real-console fixture records GetConsoleMode input/output before, during and after ordinary quit and Ctrl+C. Its baseline is cooked input with VT output already enabled; it does not certify legacy non-VT mode or arbitrary custom console modes. Execution pending.
+
+Credential successor: session-token writes require exact readback from a freshly bound native entry while holding the existing profile writer lock. Missing, invalid, changed or unreadable values fail closed without automatic deletion, overwrite, or secret diagnostics. The synthetic readback regression is mandatory; native execution remains pending.

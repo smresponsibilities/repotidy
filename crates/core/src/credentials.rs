@@ -52,6 +52,18 @@ impl SessionToken {
     }
 }
 
+// Verify the selected slot without including either secret in diagnostics.
+fn verify_session_readback(
+    expected: &SessionToken,
+    actual: Result<SessionToken, CredentialError>,
+) -> Result<(), CredentialError> {
+    let actual = actual.map_err(|_| CredentialError::Unavailable)?;
+    if actual.expose().as_bytes() != expected.expose().as_bytes() {
+        return Err(CredentialError::Unavailable);
+    }
+    Ok(())
+}
+
 /// Stable account and credential selection, never an account login or token.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CredentialSlot {
@@ -307,7 +319,10 @@ mod native {
             }
             entry
                 .set_secret(token.expose().as_bytes())
-                .map_err(map_error)
+                .map_err(map_error)?;
+            // Read a freshly bound entry while the writer lock is held.
+            // Failed verification never authorizes deletion or overwrite.
+            verify_session_readback(token, self.load(slot))
         }
         pub fn remove(&self, slot: &CredentialSlot) -> Result<(), CredentialError> {
             let entry = self.entry(slot)?;
@@ -326,6 +341,42 @@ pub use native::NativeStore;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_readback_requires_exact_secret_without_disclosing_it() {
+        let expected = SessionToken::from_reader(b"fixture-only".as_slice()).unwrap();
+        assert_eq!(
+            verify_session_readback(
+                &expected,
+                SessionToken::from_stored(b"fixture-only".to_vec())
+            ),
+            Ok(())
+        );
+        for bytes in [
+            b"fixture-onl".as_slice(),
+            b"fixture-only-extra",
+            b"Fixture-only",
+            b"",
+            b"fixture-only\n",
+            b"\xff",
+        ] {
+            assert_eq!(
+                verify_session_readback(&expected, SessionToken::from_stored(bytes.to_vec())),
+                Err(CredentialError::Unavailable)
+            );
+        }
+        for error in [
+            CredentialError::Missing,
+            CredentialError::Locked,
+            CredentialError::Invalid,
+            CredentialError::Unavailable,
+        ] {
+            assert_eq!(
+                verify_session_readback(&expected, Err(error)),
+                Err(CredentialError::Unavailable)
+            );
+        }
+    }
+
     #[test]
     fn bounded_input_and_newline_handling() {
         for bytes in [
