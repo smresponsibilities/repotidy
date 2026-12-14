@@ -1554,7 +1554,11 @@ mod tests {
             actor(),
             (200, "ETag: \"fixture-v2\"\r\n".into(), rows(2, 1)),
             actor(),
-            (503, String::new(), "fixture-only-secret-body".into()),
+            (
+                503,
+                "X-Fixture-Expect-Conditional: yes\r\n".into(),
+                "fixture-only-secret-body".into(),
+            ),
             actor(),
             (
                 304,
