@@ -1,4 +1,4 @@
-//! Offline comparison of the same four synthetic gh-dash rows, not live advice.
+//! Offline comparison of the same synthetic gh-dash rows, not live advice.
 use repotidy_core::attention::{recommend, Actor, Check, Observation, Pull, Review, Stack, State};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -11,7 +11,7 @@ fn main() {
         .unwrap();
     let fixture: Value = serde_json::from_slice(&bytes).unwrap();
     let rows = fixture["data"]["search"]["nodes"].as_array().unwrap();
-    assert_eq!(rows.len(), 4);
+    assert!(matches!(rows.len(), 4 | 8));
     let mut results = Vec::new();
     for row in rows {
         let head = "a".repeat(40);
@@ -21,12 +21,12 @@ fn main() {
             "APPROVED" => Review::Approved,
             _ => Review::Unknown,
         };
-        let check = match row["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
-            ["nodes"][0]["conclusion"]
-            .as_str()
-        {
-            Some("SUCCESS") => Check::Passed,
-            Some("FAILURE") => Check::Failed(Actor::Unknown),
+        let context = &row["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+            ["nodes"][0];
+        let check = match (context["status"].as_str(), context["conclusion"].as_str()) {
+            (Some("COMPLETED"), Some("SUCCESS")) => Check::Passed,
+            (Some("COMPLETED"), Some("FAILURE")) => Check::Failed(Actor::Unknown),
+            (Some("IN_PROGRESS" | "QUEUED"), None) => Check::Running,
             _ => Check::Unknown,
         };
         let mut pull = Pull {
