@@ -194,6 +194,9 @@ pub fn verify_bundle_evidence(
     if git_checks != [true, true] {
         return Err(BackupError::Incomplete);
     }
+    if expected.bytes == 0 {
+        return Err(BackupError::InvalidDigest);
+    }
     verify_artifact(artifact, expected, max_bytes)?;
     let before = parse_refs(source_before)?;
     if before != parse_refs(source_after)? || before != parse_refs(restored)? {
@@ -283,6 +286,16 @@ impl CaptureManifest {
     }
 
     fn validate(&self) -> Result<(), BackupError> {
+        let artifact = &self.evidence.artifact;
+        if artifact.bytes == 0
+            || artifact.sha256.len() != 64
+            || !artifact
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return Err(BackupError::InvalidDigest);
+        }
         if self.schema_version != 1
             || !self.evidence.git_objects_verified
             || self.evidence.complete_backup
@@ -467,6 +480,76 @@ mod tests {
         assert_eq!(parse_refs(mixed.as_bytes()), Err(BackupError::InvalidRef));
         let nested_dot = format!("refs/heads/a./b {}\n", "a".repeat(40));
         assert_eq!(parse_refs(nested_dot.as_bytes()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn capture_manifest_rejects_invalid_bundle_digest_before_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("bundle");
+        let manifest_path = root.path().join("manifest.json");
+        std::fs::write(&path, b"fixture").unwrap();
+        let head = "a".repeat(40);
+        let refs = format!("refs/heads/main {head}\n");
+        let evidence = verify_bundle_evidence(
+            &path,
+            &hash_artifact(&path, 100).unwrap(),
+            100,
+            refs.as_bytes(),
+            refs.as_bytes(),
+            refs.as_bytes(),
+            [true, true],
+        )
+        .unwrap();
+        let manifest =
+            CaptureManifest::new(evidence, refs.as_bytes(), b"refs/heads/main", &head).unwrap();
+        let write = |value: &CaptureManifest| {
+            std::fs::write(&manifest_path, serde_json::to_vec(value).unwrap()).unwrap();
+        };
+        write(&manifest);
+        assert_eq!(CaptureManifest::read(&manifest_path).unwrap(), manifest);
+        for artifact in [
+            ArtifactDigest {
+                bytes: 0,
+                sha256: "a".repeat(64),
+            },
+            ArtifactDigest {
+                bytes: 7,
+                sha256: "a".repeat(63),
+            },
+            ArtifactDigest {
+                bytes: 7,
+                sha256: "A".repeat(64),
+            },
+            ArtifactDigest {
+                bytes: 7,
+                sha256: "g".repeat(64),
+            },
+        ] {
+            let mut invalid = manifest.clone();
+            invalid.evidence.artifact = artifact;
+            write(&invalid);
+            assert_eq!(
+                CaptureManifest::read(&manifest_path),
+                Err(BackupError::InvalidDigest)
+            );
+            assert_eq!(
+                invalid.verify_restored(refs.as_bytes(), b"refs/heads/main", &head),
+                Err(BackupError::InvalidDigest)
+            );
+        }
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(
+            verify_bundle_evidence(
+                &path,
+                &hash_artifact(&path, 100).unwrap(),
+                100,
+                refs.as_bytes(),
+                refs.as_bytes(),
+                refs.as_bytes(),
+                [true, true],
+            ),
+            Err(BackupError::InvalidDigest)
+        );
     }
 
     #[test]
