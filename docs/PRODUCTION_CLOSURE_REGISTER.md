@@ -1,0 +1,298 @@
+# Production closure register — 2026-12-14
+
+Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 29 non-PASS rows without rewriting their requirements. Historical source/evidence SHA refers to the scorecard, not the new commit or current certification. No owner action is assumed completed. [Canonical scorecard](PRODUCTION_ACCEPTANCE_SCORECARD.md).
+
+## Current execution
+
+[CI #480](https://github.com/smresponsibilities/repotidy/actions/runs/49270840547): observed 19 successful jobs, ARM application credential job in progress at recheck; aggregate not yet certified. Linux candidate explicitly passed strict formatting/lint/locked tests, ext4 fault recovery, installed CLI, refusal audit, TUI lifecycle, offline Cargo install and MCP SDK. New competitor harnesses pending actual CI; local Go primitive is not GoReleaser execution. No production release, merge, real credentials in fixtures, or remote mutation.
+
+## 2.4 — PARTIAL
+
+- Requirement: No access to real account tokens; HTTP trace proves no remote writes. Publish limitations and evidence grade.
+- Implementation: `crates/cli/tests/cli.rs`; `crates/core/src/github.rs`
+- Existing executable evidence: `live_scan_is_blocked_in_ci_without_reading_credentials`; `github::tests::exact_get_trace_and_101_rows`; `github::tests::transport_refuses_cross_origin_before_sending_credentials`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Synthetic-only account guards and read-only HTTP traces pass; full independent secret/egress review not complete.
+- Owner/external dependency: Independent reviewer for full security review; synthetic tests need no owner.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 2.5 — PARTIAL
+
+- Requirement: Complete separate P0 evidence checklist before claiming P0 closed; no unsafe test merely to unblock.
+- Implementation: `crates/core/src/lib.rs`
+- Existing executable evidence: `tests::every_unknown_or_failure_blocks`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: P0 competitor coverage and independent human/demand evidence remain open.
+- Owner/external dependency: Consented pilot only where P0 explicitly requires human evidence; machine checklist first.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 3.2 — PARTIAL
+
+- Requirement: Successful page followed by error remains partial; positive protection retained; no auth secret leakage, no mutation operations available in read binary.
+- Implementation: `crates/core/tests/inventory.rs`; `crates/core/src/retention.rs`; `crates/cli/tests/cli.rs`
+- Existing executable evidence: `interruption_preserves_observed_rows`; `retention::tests::hard_and_positive_protection_win_over_partial_evidence`; `live_scan_is_blocked_in_ci_without_reading_credentials`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Positive evidence survives partial scans; complete cross-command secret/write audit not yet independently certified.
+- Owner/external dependency: No owner needed for synthetic error/secret coverage.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 3.3 — PARTIAL
+
+- Requirement: Explain classification and coverage per scope; stable JSON golden, account switching isolation, cold/warm request counts.
+- Implementation: `crates/core/tests/inventory.rs`; `crates/core/src/github.rs`
+- Existing executable evidence: `scope_switch_and_wrong_host_do_not_mix_observations`; `github::tests::persisted_conditional_cache_reopens_and_tampering_cannot_supply_rows`; `snapshots::tests::historical_inventory_and_rename_json_golden`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Exact historical JSON golden, scope isolation and cold/warm request counts pass; broader live classification/account coverage remains.
+- Owner/external dependency: Owner consent for real scoped account/org comparison only; synthetic coverage first.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 5.1 — PARTIAL
+
+- Requirement: Fixtures: open/merged/closed/reopened, missing head, other-author PR, stale check for old SHA, unresolved review thread, pending deployment/approval, stacked PR dependency and ambiguous actor.
+- Implementation: `crates/core/src/attention.rs`; `crates/core/src/github.rs`; `crates/core/src/pulls.rs`
+- Existing executable evidence: `attention::tests::closed_reopened_draft_and_workflow_approval`; `attention::tests::stale_and_old_head_never_assign_wrong_actor`; `github::tests::authored_external_pr_survives_deleted_head_repository`; `pulls::stack_tests::observed_stack_reports_exact_edges_drift_ambiguity_and_cycles`; `attention::tests::review_threads_and_waiting`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#372 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49095631078/job/151021880019); [#412 full certification](https://github.com/smresponsibilities/repotidy/actions/runs/49104045483); revision: 8257c0b109c6; 4ad33d27ede3; e276c66054cd
+- Remaining limitation: Exact-head deployment waiting and seven PR identity drift fixtures passed in certified #412. Full integrated stack/deployment enumeration remains incomplete.
+- Owner/external dependency: No owner needed for fixture integration.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 5.3 — PARTIAL
+
+- Requirement: Exact action and source for all known synthetic cases; unknown shown for ambiguous intent. JSON schema and no write trace.
+- Implementation: `crates/core/src/github.rs`
+- Existing executable evidence: `github::tests::attention_queue_preserves_unknown_when_policy_unavailable`; `github::tests::evidence_exact_head_failure_and_request_are_not_guessed_ownership`; `github::tests::attention_queue_invalidates_recommendations_on_late_thread_drift`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#372 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49095631078/job/151021880019); [#386 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49099491338/job/151034103426); [#412 full certification](https://github.com/smresponsibilities/repotidy/actions/runs/49104045483); revision: 8257c0b109c6; 4ad33d27ede3; a3c033c74051; e276c66054cd
+- Remaining limitation: Eight historical action/source/actor mappings, late-thread invalidation, missing-provenance refusal and seven identity drift cases passed in certified #412. Full integrated live action matrix remains incomplete.
+- Owner/external dependency: No owner needed for fixture integration.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 5.4 — PARTIAL
+
+- Requirement: Compare task against native GitHub dashboard and gh-dash, record observed time/error separately; no superiority claim before data.
+- Implementation: `ci/competitor-dashboard.py`
+- Existing executable evidence: `python ci/competitor-dashboard.py` / pinned upstream `TestFullOutput`
+- Historical evidence: [gh-dash](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150533387479); revision: 8257c0b109c6
+- Remaining limitation: Actual gh-dash upstream fixture passed. No equivalent open queue from its five merged rows; human native GitHub comparison not run.
+- Owner/external dependency: Consented human comparator task, after machine parity.
+- Batch result: New `ci/competitor-dashboard.py` commit [24c2654](https://github.com/smresponsibilities/repotidy/commit/24c2654734ea3b937c39165d5bf70b4907c57d86): four synthetic open PRs (conflict, changes, CI failure, review wait), actual pinned gh-dash test instrumentation, mock search counts, runtime, title assertion. CI execution pending; no same-fixture RepoTidy/GitHub dashboard comparison or action correctness yet.
+
+## 6.4 — PARTIAL
+
+- Requirement: No write requests or token scope escalation; no real package submission. Native WinGet validation on disposable runner later E09/E12.
+- Implementation: `crates/core/src/github.rs`; `crates/cli/tests/cli.rs`
+- Existing executable evidence: `github::tests::policy_get_only_preserves_app_binding_and_permission_failure`; `new_live_commands_are_blocked_in_ci`; `python ci/native.py` / `installed_cli`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48962723970/job/150595412000); [Windows](https://github.com/smresponsibilities/repotidy/actions/runs/48962723970/job/150596919542); revision: 27dbc3a6428c
+- Remaining limitation: Read-only mock guards and native WinGet local manifest validation, actual install, launch and uninstall passed. No real submission; independent full provider egress/scope review remains.
+- Owner/external dependency: No owner needed for read-only public provider checks or synthetic traces.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 7.2 — BLOCKED
+
+- Requirement: Real anonymized consented pilot results or explicit blocked/not run; no invented users.
+- Implementation: External/documentation gate
+- Existing executable evidence: No executable acceptance evidence
+- Historical evidence: None; revision: —
+- Remaining limitation: No consented participants or real-account pilot. Do not invent results.
+- Owner/external dependency: Recruit consenting participants; obtain permission for anonymized metrics and defined account scope; publish no private data.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 7.3 — PARTIAL
+
+- Requirement: D1/D2/D3 differentiation acceptance from FEATURE_FEASIBILITY_MATRIX; second release and fork tombstone workflow.
+- Implementation: `crates/core/src/ledger.rs`; `crates/core/src/obligations.rs`
+- Existing executable evidence: `ledger::tests::two_products_reuse_upstream_without_losing_events_on_retirement`; `obligations::tests::manual_report_and_repeat_release_never_authorize`; `ledger::tests::integrated_two_product_repeat_release_and_attention_fixture`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Integrated D1/D2 and attention cases pass; independent user D3 task completion not measured.
+- Owner/external dependency: Consented D3 human task after machine workflows.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 7.4 — BLOCKED
+
+- Requirement: Review go/no-go against thresholds, report unknown and limitations; product owner decides public alpha.
+- Implementation: `crates/cli/tests/cli.rs`
+- Existing executable evidence: `partial_demo_never_authorizes`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Owner decision required; no release authorization.
+- Owner/external dependency: Owner explicitly records read-only alpha go/no-go against thresholds after reviewing limits, evidence and unresolved security gates.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 7.5 — PARTIAL
+
+- Requirement: Release notes accurately separate tested features and roadmap.
+- Implementation: External/documentation gate
+- Existing executable evidence: Draft notes review (not executable)
+- Historical evidence: [Draft notes](CANDIDATE_RELEASE_NOTES.md); revision: f4b97ac231e9; 50ad6529a064
+- Remaining limitation: Unpublished draft notes refreshed with certified #425 exact branch and native counts, compact warnings, and scoped limitations; independent #335 artifact audit remains separate. Owner review pending.
+- Owner/external dependency: No owner needed to document verified vs planned; approval of distribution separate.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 8.2 — PARTIAL
+
+- Requirement: RT-C01–07, C11–15 and RT-U14–21 mapped to fixtures; other-author PR, missing cursor, unique tag/branch, locked worktree, signed log, malicious config, partial clone and unavailable registered machine.
+- Implementation: `crates/core/src/github.rs`; `crates/core/tests/git_fixture.rs`; `crates/core/src/backup.rs`
+- Existing executable evidence: `github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage`; `locked_worktree_and_untracked_bundle_exclusion`; `backup::tests::changed_unique_tag_and_failed_restore_are_blocked`; `signed_commit_bundle_preserves_signature_and_exact_ref`; `unique_branch_and_tag_survive_capture_but_single_branch_is_local_only`; `real_partial_clone_and_promisor_config_refuse_complete_capture`; `discovery::tests::unavailable_registered_protection_root_never_claims_coverage`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#372 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49095631078/job/151021880019); revision: 8257c0b109c6; 4ad33d27ede3
+- Remaining limitation: Ten local config refusal scenarios and clean positive control passed in #372; full registered-machine enumeration and hostile-repository isolation remain incomplete.
+- Owner/external dependency: Owner authorizes specific registered machine access where applicable; disposable fixtures first.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 8.4 — PARTIAL
+
+- Requirement: Read-only process and HTTP trace; no remote/local mutation, no hidden pruning or fetch.
+- Implementation: `crates/core/src/discovery.rs`; `crates/core/src/git_evidence.rs`; `crates/core/src/github.rs`
+- Existing executable evidence: `discovery::tests::opt_in_marker_discovery_never_reads_git_file`; `git_evidence::tests::imported_porcelain_reports_never_authorize_retention`; `github::tests::exact_get_trace_and_101_rows`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Read-only marker scan and fixed GET/GraphQL tests pass; full independent process/egress trace incomplete.
+- Owner/external dependency: Independent reviewer; no real token for synthetic traces.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 9.1 — PARTIAL
+
+- Requirement: RT-C08–10, C19–20: same-day collision, missing LFS/assets, bad key, stale backup, privacy and credential absence.
+- Implementation: `crates/core/src/backup_stream.rs`; `crates/core/src/backup_manifest.rs`; `crates/core/src/recovery_export.rs`
+- Existing executable evidence: `backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure`; `backup_manifest::tests::partial_capture_keeps_every_missing_component_visible`; `recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#372 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49095631078/job/151021880019); revision: 8257c0b109c6; 4ad33d27ede3
+- Remaining limitation: Portable eight-component key recovery and stale backup/restore gate binding passed in #372. Authentic freshness and legacy credential handling remain incomplete.
+- Owner/external dependency: No owner needed for synthetic loss, freshness and migration tests.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 10.1 — PARTIAL
+
+- Requirement: D1/D2: two products and two releases, same upstream recipe; changed upstream rule and duplicate existing PR stop proposal.
+- Implementation: `crates/core/src/ledger.rs`; `crates/core/src/obligations.rs`
+- Existing executable evidence: `ledger::tests::two_products_reuse_upstream_without_losing_events_on_retirement`; `ledger::tests::rule_recheck_tracks_relevant_changes_and_never_authorizes_submission`; `obligations::tests::duplicate_ambiguity_and_rejection_block_new_submission`; `ledger::tests::integrated_two_product_repeat_release_and_attention_fixture`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: D1/D2 synthetic integrated flow and rule invalidation passed; real upstream duplicate absence and human workflow not certified.
+- Owner/external dependency: No owner needed for public read-only comparisons; consent for human task.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 10.2 — PARTIAL
+
+- Requirement: Scoop autoupdate lag and false-current manifest, Homebrew tap vs core/cask and revision, crates yank, partial channel query and mismatched installer hash.
+- Implementation: `crates/core/src/registry.rs`; `crates/core/src/github.rs`; `crates/core/src/winget.rs`
+- Existing executable evidence: `registry::tests::registry_exact_identity_yank_revision_and_checksum_metadata`; `github::tests::scoop_pinned_blob_rejects_mismatched_bytes`; `winget::tests::multi_release_binding_rejects_cross_release_and_checksum_drift`; `registry::tests::registry_refuses_malformed_metadata_instead_of_reporting_missing_fields`; `registry::tests::crate_index_refuses_ambiguous_build_metadata_and_unknown_schema`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#372 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49095631078/job/151021880019); [#392 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49100319997/job/151036705399); [#443 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49246634252/job/151506099206); revision: 8257c0b109c6; 4ad33d27ede3; 10e93ae09e3e; 47cad856889a
+- Remaining limitation: Four-channel false-current, digest mismatch and updater wait regression passed in #372; 14 malformed Homebrew inputs and two unknown-metadata controls passed in fully certified #392. Live provider comparisons remain incomplete. Sparse index identity/schema regression passed in #443 candidate.
+- Owner/external dependency: No owner needed for public GET metadata.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 10.3 — PARTIAL
+
+- Requirement: Per-channel state distinguishes submitted, merged, published, install-tested, unknown; exact actor and reason; repeated sync idempotent.
+- Implementation: `crates/core/src/obligations.rs`
+- Existing executable evidence: `obligations::tests::release_history_is_scope_bound_idempotent_and_rechecks_freshness`; `obligations::tests::version_drift_is_distinct_from_submission_and_publication`; `obligations::tests::exact_release_followup_source_action_and_time_remain_non_authoritative`; `obligations::tests::historical_release_evidence_cannot_mature_after_its_recorded_time`; `obligations::tests::automatic_deadline_and_exception_precedence_is_channel_independent`; `obligations::tests::publication_and_submission_followups_preserve_exact_decisions_across_channels`; `obligations::tests::historical_release_queue_refuses_payload_binding_tampering`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#402 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49103055381/job/151045341083); [#432 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49123867532); [#435 full native certification](https://github.com/smresponsibilities/repotidy/actions/runs/49216128446); [#443 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49246634252/job/151506099206); revision: 8257c0b109c6; fb90e4f3dd80; 5912de2db241; a0ace94db1f9; 47cad856889a
+- Remaining limitation: 112 exact decisions and historical chronology/idempotent retry passed in fully certified #435. #432 artifact retry succeeded. Authenticated all-channel provider observation ingestion remains incomplete. Historical payload binding regression passed in #443 candidate.
+- Owner/external dependency: No owner needed for synthetic authentication transport; scoped real credential use requires separate consent.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 10.4 — PARTIAL
+
+- Requirement: Native tool output and artifact provenance where runnable; unknown for unsupported platform; no production package write.
+- Implementation: `crates/core/src/github.rs`
+- Existing executable evidence: `github::tests::release_asset_verifies_local_bytes_and_checksum_list_against_provider`; `python ci/native.py` / `installed_cli`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48962723970/job/150595412000); [Windows](https://github.com/smresponsibilities/repotidy/actions/runs/48962723970/job/150596919542); [Intel](https://github.com/smresponsibilities/repotidy/actions/runs/48962723970/job/150596919535); [ARM](https://github.com/smresponsibilities/repotidy/actions/runs/48962723970/job/150596919621); revision: 27dbc3a6428c
+- Remaining limitation: Actual local Scoop/WinGet on Windows, Homebrew on Intel and ARM macOS, offline Cargo-source install and native packages passed. Unsigned local fixtures only; published registry/channel installation and unsupported targets not certified.
+- Owner/external dependency: Owner approval only for publishing; existing public read-only installs and disposable local lifecycle testing independent.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 10.5 — PARTIAL
+
+- Requirement: Compare task against actual GoReleaser + manual workflow; report measured repeat-task rework.
+- Implementation: `ci/competitor-release.py`
+- Existing executable evidence: `python ci/competitor-release.py`; `repeat_release_workflow`
+- Historical evidence: [GoReleaser](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150533387519); [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Pinned actual GoReleaser passes both releases, local repeat workflow measured; human repeated release rework not measured.
+- Owner/external dependency: Consented participant rework/time after machine failure recovery.
+- Batch result: New `ci/competitor-release.py` commit [62f273f](https://github.com/smresponsibilities/repotidy/commit/62f273f66999bedb3984a49e7ab819967ee721dd): identical committed compile failure for both methods, refusal/no archive, retained prior checksum, correct retry and config reuse, measured failed and retry runtimes. Independent local Go primitive smoke: undefined symbol reproduced, old binary SHA verified, corrected binary reports 1.0.1. Actual expanded GoReleaser CI pending.
+
+## 11.2 — PARTIAL
+
+- Requirement: TUI/CLI/MCP output semantic parity, unknown preserved, author filter presentation only, no permission bypass or arbitrary GraphQL.
+- Implementation: `crates/core/src/tui.rs`; `crates/core/src/mcp.rs`; `crates/core/src/pull_evidence.rs`
+- Existing executable evidence: `tui::tests::terminal_buffer_navigation_search_and_unknowns`; `mcp::tests::fixed_tools_reject_mutation_and_scope_override`; `pull_evidence::thread_binding_tests::saved_attention_view_never_discards_unknown_or_changes_coverage`; `mcp::tests::historical_changes_matches_snapshot_and_preserves_unknown`; `mcp::tests::supplemental_tools_refuse_unselected_and_cross_scope_evidence`; `mcp::tests::knowledge_tool_pins_index_without_disclosing_recipe_bodies`; `mcp::tests::journal_tool_pins_untrusted_markers_without_scope_or_restore_authority`; candidate official MCP SDK stdio step
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); [#372 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49095631078/job/151021880019); [#412 full certification](https://github.com/smresponsibilities/repotidy/actions/runs/49104045483); revision: 8257c0b109c6; 4ad33d27ede3; e276c66054cd
+- Remaining limitation: Installed CLI/TUI/MCP parity, historical hostile/missing provenance refusal and late-drift regression passed in certified #412. Broader adversarial cross-interface live matrix remains incomplete.
+- Owner/external dependency: No owner needed for hostile historical/interface fixtures.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 12.1 — PARTIAL
+
+- Requirement: Changed ref/reopened PR/permission revoked/expired digest blocks; approval cannot be reused across target/action.
+- Implementation: `crates/core/src/mutation_rehearsal.rs`; `crates/core/src/retention.rs`
+- Existing executable evidence: `mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry`; `retention::tests::wrong_target_head_or_revision_evidence_cannot_be_reused`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Synthetic exact-target/action/digest/replay guards pass; authenticated owner approval and remote permission race not implemented.
+- Owner/external dependency: Owner approval architecture and synthetic transport independent; real operation consent separate.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 12.2 — PARTIAL
+
+- Requirement: Interrupted response and async fork/transfer reconcile; no blind duplicate.
+- Implementation: `crates/core/src/mutation_rehearsal.rs`
+- Existing executable evidence: `mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry`; `mutation_rehearsal::tests::concurrent_rehearsal_initialization_and_target_claim_are_serialized`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Concurrent claims and uncertain journal retry blocked; actual asynchronous remote reconciliation absent.
+- Owner/external dependency: Synthetic asynchronous and restart fixtures independent; real remote operations require separate authorization.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 12.3 — PARTIAL
+
+- Requirement: Independent backup/restore proof exact scope before destructive action; known unrecoverable metadata disclosed, unknown blocks.
+- Implementation: `crates/core/src/retention.rs`; `crates/core/src/backup_transaction.rs`
+- Existing executable evidence: `retention::tests::each_gate_independently_blocks_for_unknown_fail_missing_or_stale`; `backup_transaction::tests::independent_rehearsal_checks_ledger_and_missing_coverage`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Independent selected recovery evidence and fail-closed retention tests pass; no authenticated production destructive action path.
+- Owner/external dependency: Synthetic exact-scope independent recovery proofs first; production action approval separate.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 12.4 — BLOCKED
+
+- Requirement: Authorized disposable remote tests demonstrate intended operation and postcondition or mark blocked; no fake green from dry-run.
+- Implementation: External/documentation gate
+- Existing executable evidence: No executable acceptance evidence
+- Historical evidence: None; revision: —
+- Remaining limitation: Disposable remote mutation requires separate authorization and infrastructure.
+- Owner/external dependency: Explicit authorization naming disposable remote repo/account, exact operations and scope, backup/restore proof, short-lived least-privilege permission, revocation and cleanup plan. Never use production repos.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 12.5 — BLOCKED
+
+- Requirement: Security review and owner decision required before shipping mutation; read-only alpha/release remains independent.
+- Implementation: External/documentation gate
+- Existing executable evidence: No executable acceptance evidence
+- Historical evidence: None; revision: —
+- Remaining limitation: Independent security review and owner mutation go/no-go absent.
+- Owner/external dependency: Independent security review with findings resolved or explicitly accepted; separate owner go/no-go for mutations; read-only alpha unaffected.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 13.2 — BLOCKED
+
+- Requirement: Signed/checksummed artifacts and provenance appropriate to release; scan failures explicit.
+- Implementation: CI artifact/SBOM workflows
+- Existing executable evidence: No executable acceptance evidence
+- Historical evidence: [security](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150533387744); [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: Dependency audit/SBOM/checksums pass; production signing/notarization and independent security review blocked.
+- Owner/external dependency: Owner-approved signing identities/secure signing infrastructure and release policy; Apple Developer ID/notarization and stapling where applicable, Windows trusted signing with timestamp, signed provenance/checksums; verify signatures independently. No signing secrets in CI logs.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 13.3 — PARTIAL
+
+- Requirement: All advertised features have tests, RT-C/RT-U mapping and pass/fail/unknown scorecard. No false safe deletion; zero unintended writes.
+- Implementation: `crates/core/src/lib.rs`; `crates/core/src/retention.rs`
+- Existing executable evidence: `tests::every_unknown_or_failure_blocks`; `retention::tests::manual_preview_never_issues_plan_even_for_all_passes`
+- Historical evidence: [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090); revision: 8257c0b109c6
+- Remaining limitation: All modules mapped and 54 RT cases mapped; not all advertised/roadmap cases directly executed. No safe-delete claim.
+- Owner/external dependency: No owner needed for direct feature/RT regression mapping; independent unintended-write review remains.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
+## 13.5 — BLOCKED
+
+- Requirement: Owner authorizes publishing or external distribution PR separately.
+- Implementation: External/documentation gate
+- Existing executable evidence: No executable acceptance evidence
+- Historical evidence: None; revision: —
+- Remaining limitation: Owner publication/external distribution approval absent.
+- Owner/external dependency: Explicit approval of exact release tag/tree/artifact digests, package targets and external distribution PRs; no implied approval.
+- Batch result: No new implementation or certification for this criterion in this batch.
+
