@@ -284,6 +284,13 @@ impl Dashboard {
         let Ok(changes) = snapshot.changes_since(&self.snapshot) else {
             return false;
         };
+        let selected_id = if self.tab == 0 {
+            self.filtered_inventory_ids()
+                .get(self.cursor)
+                .map(|id| (**id).clone())
+        } else {
+            None
+        };
         let fresh = Self::new(&snapshot, Some(&changes), None, None);
         for (old, new) in self.rows.iter_mut().take(3).zip(fresh.rows.into_iter()) {
             *old = new;
@@ -295,8 +302,32 @@ impl Dashboard {
             self.snapshot.scope.selection,
             self.snapshot.observed_at
         );
-        self.cursor = self.cursor.min(self.filtered().len().saturating_sub(1));
+        let retained = selected_id.and_then(|id| {
+            self.filtered_inventory_ids()
+                .iter()
+                .position(|candidate| **candidate == id)
+        });
+        self.cursor = retained
+            .unwrap_or(self.cursor)
+            .min(self.filtered().len().saturating_sub(1));
         true
+    }
+
+    // Inventory rows are rendered in provider-ID order in Self::new.
+    fn filtered_inventory_ids(&self) -> Vec<&crate::inventory::RepoId> {
+        let mut ids: Vec<_> = self
+            .snapshot
+            .repositories
+            .iter()
+            .map(|repo| &repo.id)
+            .collect();
+        ids.sort();
+        let query = self.query.to_ascii_lowercase();
+        ids.into_iter()
+            .zip(&self.rows[0])
+            .filter(|(_, row)| query.is_empty() || row.to_ascii_lowercase().contains(&query))
+            .map(|(id, _)| id)
+            .collect()
     }
 
     fn filtered(&self) -> Vec<&str> {
@@ -778,6 +809,35 @@ mod tests {
         let rendered = render_text(&dashboard, 100, 18).unwrap();
         assert!(rendered.contains("SESSION OBSERVATION"));
         assert!(rendered.contains("NOT LIVE AUTHORITY"));
+    }
+
+    #[test]
+    fn refresh_preserves_selected_inventory_identity_after_insertion_and_rename() {
+        let initial = crate::report::demo();
+        let mut dashboard = Dashboard::new(&initial, None, None, None);
+        dashboard.query = "fixture/".into();
+        dashboard.cursor = 1;
+        assert!(!dashboard.handle_event(Event::FocusLost));
+        let selected = initial.repositories[1].id.clone();
+        let mut newer = initial.clone();
+        newer.observed_at += 1;
+        newer.failure = None;
+        newer.repositories[1].path = "fixture/renamed-project".into();
+        let mut inserted = newer.repositories[0].clone();
+        inserted.id = crate::inventory::RepoId::new("github.com", 1).unwrap();
+        inserted.path = "fixture/added-project".into();
+        newer.repositories.push(inserted);
+
+        assert!(dashboard.accept_refresh(newer));
+        assert_eq!(dashboard.cursor, 2);
+        assert_eq!(
+            dashboard.filtered_inventory_ids()[dashboard.cursor],
+            &selected
+        );
+        assert!(dashboard.filtered()[dashboard.cursor].contains("fixture/renamed-project"));
+        assert_eq!(dashboard.query, "fixture/");
+        assert!(!dashboard.focused);
+        assert_eq!(dashboard.tab, 0);
     }
 
     #[test]
