@@ -1589,6 +1589,7 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "crossterm",
+ "crossterm_winapi",
  "dbus-secret-service-keyring-store",
  "keyring-core",
  "ratatui",

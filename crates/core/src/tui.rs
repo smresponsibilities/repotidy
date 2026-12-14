@@ -573,6 +573,42 @@ pub fn render_text(dashboard: &Dashboard, width: u16, height: u16) -> io::Result
     Ok(text)
 }
 
+// Crossterm's Windows cooked-mode restoration need not preserve a
+// caller's custom input flags or the original output processing mode.
+// Keep a separate exact snapshot, dropped after the screen cleanup.
+#[cfg(windows)]
+struct WindowsModes {
+    input: crossterm_winapi::ConsoleMode,
+    output: crossterm_winapi::ConsoleMode,
+    input_mode: u32,
+    output_mode: u32,
+}
+
+#[cfg(windows)]
+impl WindowsModes {
+    fn capture() -> io::Result<Self> {
+        use crossterm_winapi::{ConsoleMode, Handle};
+        let input = ConsoleMode::from(Handle::current_in_handle()?);
+        let output = ConsoleMode::from(Handle::current_out_handle()?);
+        let input_mode = input.mode()?;
+        let output_mode = output.mode()?;
+        Ok(Self {
+            input,
+            output,
+            input_mode,
+            output_mode,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsModes {
+    fn drop(&mut self) {
+        let _ = self.input.set_mode(self.input_mode);
+        let _ = self.output.set_mode(self.output_mode);
+    }
+}
+
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
@@ -692,6 +728,8 @@ fn run_inner(
             "r refresh | c cancel | Tab view | / search | q quit"
         });
     }
+    #[cfg(windows)]
+    let _windows_modes = WindowsModes::capture()?;
     terminal::enable_raw_mode()?;
     let _restore = Restore;
     let mut stdout = io::stdout();

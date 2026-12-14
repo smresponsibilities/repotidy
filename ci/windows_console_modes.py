@@ -87,14 +87,21 @@ def worker(binary, result):
             ih = msvcrt.get_osfhandle(inp.fileno())
             oh = msvcrt.get_osfhandle(out.fileno())
             original_in, original_out = mode(ih), mode(oh)
-            # Match an ordinary cooked console with VT output already enabled.
-            # No assertion about restoring a legacy non-VT output mode.
+            # Exercise both ordinary cooked/VT and caller-customized
+            # no-echo/non-VT modes. Keep processed input until launch.
             try:
-                check(kernel.SetConsoleMode(ih, original_in | 7))
-                check(kernel.SetConsoleMode(oh, original_out | 5))
-                before = (mode(ih), mode(oh))
-                for name, key, vk, control in (("quit", "q", 0x51, 0),
-                                                ("interrupt", "\x03", 0x43, 8)):
+                for name, key, vk, control, custom in (
+                    ("quit", "q", 0x51, 0, False),
+                    ("interrupt", "\x03", 0x43, 8, False),
+                    ("custom_quit", "q", 0x51, 0, True),
+                    ("custom_interrupt", "\x03", 0x43, 8, True),
+                ):
+                    input_mode = (original_in | 7) & ~4 if custom else original_in | 7
+                    output_mode = (original_out | 1) & ~4 if custom else original_out | 5
+                    check(kernel.SetConsoleMode(ih, input_mode))
+                    check(kernel.SetConsoleMode(oh, output_mode))
+                    before = (mode(ih), mode(oh))
+                    assert before == (input_mode, output_mode)
                     check(kernel.FlushConsoleInputBuffer(ih))
                     child = subprocess.Popen([str(binary), "tui", "--demo"],
                                              stdin=inp, stdout=out, stderr=out,
@@ -143,13 +150,13 @@ def main():
         process = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--worker",
              str(binary), str(result)],
-            creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=110)
+            creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=190)
         assert process.returncode == 0, result.read_text(encoding="utf-8") if result.exists() else "no worker evidence"
         evidence = json.loads(result.read_text(encoding="utf-8"))
-    assert len(evidence["results"]) == 2
+    assert len(evidence["results"]) == 4
     evidence.update(commit=os.environ["GITHUB_SHA"], target=os.environ["EXPECTED_TARGET"],
                     binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
-                    scope="New native console; cooked input and pre-enabled VT output; exact modes on quit and Ctrl+C")
+                    scope="New native console; ordinary and custom no-echo/non-VT baselines; exact modes on quit and Ctrl+C")
     (out / "windows-console-modes.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
 
 
