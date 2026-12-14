@@ -21,8 +21,8 @@ fn main() {
             "APPROVED" => Review::Approved,
             _ => Review::Unknown,
         };
-        let context = &row["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
-            ["nodes"][0];
+        let context =
+            &row["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0];
         let check = match (context["status"].as_str(), context["conclusion"].as_str()) {
             (Some("COMPLETED"), Some("SUCCESS")) => Check::Passed,
             (Some("COMPLETED"), Some("FAILURE")) => Check::Failed(Actor::Unknown),
