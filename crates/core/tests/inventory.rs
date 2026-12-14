@@ -272,3 +272,39 @@ fn checkpoint_never_resumes_provider_failure_or_invalid_cursor() {
     assert_eq!(session.finish().pages, 2);
     assert_eq!(provider.requests.len(), 2);
 }
+
+#[test]
+fn path_collision_and_invalid_scope_never_turn_partial_into_complete() {
+    let mut duplicate_path = repo(2);
+    duplicate_path.path = "FIXTURE/REPO-1".into();
+    let mut provider = mock(vec![
+        page(1..2, Continuation::Next("next".into())),
+        Ok(Page {
+            repositories: vec![duplicate_path],
+            continuation: Continuation::End,
+        }),
+    ]);
+    let result = scan(&mut provider, scope(1), 10);
+    assert_eq!(result.failure, Some(Failure::DuplicateIdentity));
+    assert_eq!(result.repositories.len(), 1);
+    assert_eq!(result.json()["completeness"], "partial");
+    assert_eq!(result.json()["remote_mutation"], false);
+    assert_eq!(provider.requests.len(), 2);
+
+    let mut provider = mock(vec![]);
+    assert_eq!(
+        scan(&mut provider, scope(0), 10).failure,
+        Some(Failure::Forbidden)
+    );
+    assert!(provider.requests.is_empty());
+
+    let mut provider = mock(vec![page(
+        1..2,
+        Continuation::Next("bad\nsecret-cursor".into()),
+    )]);
+    let result = scan(&mut provider, scope(1), 10);
+    assert_eq!(result.failure, Some(Failure::MissingCursor));
+    assert_eq!(result.repositories.len(), 1);
+    assert!(!result.json().to_string().contains("secret-cursor"));
+    assert_eq!(provider.requests.len(), 1);
+}
