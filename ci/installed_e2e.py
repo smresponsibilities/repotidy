@@ -652,6 +652,35 @@ def installed_cli(binary, name, out):
         queue = json.loads(run("release_queue",["release","queue","--db",release_db,"--actor","1","--selection","2","--json"],2))
         assert len(queue["rows"]) == 1 and queue["rows"][0]["decision"]["state"] == "unknown"
         assert queue["submission_authorized"] is False
+        # Corrupt independent copies of a real recorded database. Refuse
+        # malformed payloads and disagreement with persisted identity columns.
+        original_release_db = release_db.read_bytes()
+        corruptions = (
+            ("invalid_json", "payload", "{bad"),
+            ("oversize_payload", "payload", "x" * 100000),
+            ("wrong_product", "product", "43"),
+            ("wrong_package", "package", "Other.Package"),
+            ("wrong_version", "version", "9.0"),
+            ("wrong_arch", "architecture", '"arm64"'),
+            ("wrong_time", "as_of", 101),
+            ("binary_payload", "payload", sqlite3.Binary(b"\xff\x00")),
+        )
+        for label, column, value in corruptions:
+            corrupt_db = root / f"release-corrupt-{label}.db"
+            corrupt_db.write_bytes(original_release_db)
+            conn = sqlite3.connect(corrupt_db)
+            try:
+                # Column names are fixed fixture literals, never user input.
+                conn.execute(f"UPDATE release_observation SET {column}=?", (value,))
+                conn.commit()
+            finally:
+                conn.close()
+            corrupted_bytes = corrupt_db.read_bytes()
+            output = run(f"release_corrupt_{label}", ["release", "queue", "--db",
+                         corrupt_db, "--actor", "1", "--selection", "2", "--json"], 5)
+            assert not output.strip()
+            assert corrupt_db.read_bytes() == corrupted_bytes
+        assert release_db.read_bytes() == original_release_db
         # Inject explicitly synthetic untrusted stored provider evidence, not
         # actual authentication. The authenticated acquisition tests are Rust
         # mock transports; this checks installed interface/storage parity.
