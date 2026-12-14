@@ -49,6 +49,34 @@ fn json_rows(value: Option<&Value>, field: &str) -> Vec<String> {
         .unwrap_or_else(|| vec!["UNKNOWN: no selected historical evidence".into()])
 }
 
+fn release_rows(value: Option<&Value>) -> Vec<String> {
+    let Some(rows) = value.and_then(|report| report["rows"].as_array()) else {
+        return vec!["UNKNOWN: no selected historical release evidence".into()];
+    };
+    if rows.is_empty() {
+        return vec!["UNKNOWN: no release observations in selected scope".into()];
+    }
+    rows.iter()
+        .take(1000)
+        .map(|row| {
+            let field = |value: &Value| inert(value.as_str().unwrap_or("unknown"));
+            let decision = &row["decision"];
+            format!(
+                "HISTORICAL {} {} {} | {} / {} | actor {} | observed {}",
+                field(&decision["state"]),
+                field(&row["channel"]),
+                field(&row["package"]),
+                field(&row["version"]),
+                field(&decision["reason"]),
+                field(&decision["actor"]),
+                decision["observed_at"]
+                    .as_u64()
+                    .map_or_else(|| "unknown".into(), |at| at.to_string()),
+            )
+        })
+        .collect()
+}
+
 fn historical_count(report: &Value, field: &str) -> String {
     report[field]
         .as_u64()
@@ -168,7 +196,7 @@ impl Dashboard {
                 change_rows,
                 group_rows,
                 json_rows(knowledge, "upstreams"),
-                json_rows(releases, "rows"),
+                release_rows(releases),
                 vec!["UNKNOWN: no persisted attention queue supplied; no live scan".into()],
                 vec!["UNKNOWN: no authenticated recovery manifest supplied".into()],
             ],

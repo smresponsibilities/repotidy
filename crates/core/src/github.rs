@@ -3693,7 +3693,9 @@ mod tests {
                 deep_json(current),
                 deep_json(child.clone()),
                 waiting.clone(),
-                evidence_status(),
+                deep_json(serde_json::json!({
+                    "sha":"c".repeat(40),"total_count":0,"statuses":[]
+                })),
                 evidence_reviews(vec![]),
                 deep_json(child.clone()),
                 (403, String::new(), String::new()),

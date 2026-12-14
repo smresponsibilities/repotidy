@@ -611,6 +611,33 @@ def installed_cli(binary, name, out):
         queue = json.loads(run("release_queue",["release","queue","--db",release_db,"--actor","1","--selection","2","--json"],2))
         assert len(queue["rows"]) == 1 and queue["rows"][0]["decision"]["state"] == "unknown"
         assert queue["submission_authorized"] is False
+        # Inject explicitly synthetic untrusted stored provider evidence, not
+        # actual authentication. The authenticated acquisition tests are Rust
+        # mock transports; this checks installed interface/storage parity.
+        compact = lambda value: json.dumps(value, separators=(",", ":"))
+        scope = {"actor":{"host":"github.com","provider_id":1},"selection":2}
+        request = {"product":{"host":"github.com","provider_id":42},
+                   "path":"fixture/repo","package":"Fixture.Winget","version":"1.0",
+                   "expected":{"arch":"x64","sha256":"a"*64}}
+        provider_fixture = {"scope":scope,"request":request,"observed_at":101,
+                            "commit_sha":"b"*40,
+                            "files":[["Fixture.Winget.installer.yaml","c"*40]]}
+        conn = sqlite3.connect(release_db)
+        try:
+            conn.execute("INSERT INTO github_release_observation VALUES (?,?,?,?)",
+                         (compact(scope),compact(request),101,compact(provider_fixture)))
+            conn.commit()
+        finally:
+            conn.close()
+        queue = json.loads(run("release_queue_mixed",["release","queue","--db",release_db,"--actor","1","--selection","2","--json"],2))
+        assert len(queue["rows"]) == 2
+        assert queue["rows"][0]["scope"] == "historical_winget_unverified_storage"
+        assert queue["rows"][0]["decision"]["state"] == "unknown"
+        assert queue["rows"][0]["live_authority"] is False
+        assert queue["rows"][0]["publication_verified"] is False
+        release_screen = run("tui_release_mixed",["tui","--db",db,"--actor","1","--selection","2","--releases",release_db,"--view","releases","--render","100","18"],2)
+        assert "HISTORICAL unknown win_get Fixture.Winget" in release_screen
+        assert "HISTORICAL unknown win_get Fixture.Package" in release_screen
         selected_mcp = ["mcp","--db",db,"--actor","1","--selection","2",
                         "--attention-db",attention_db,"--releases",release_db]
         evidence_calls = [
@@ -635,7 +662,9 @@ def installed_cli(binary, name, out):
         selected_queue = evidence[1]["result"]["structuredContent"]
         # The independent CLI and MCP sessions may start in different seconds.
         assert selected_queue["scope"] == queue["scope"]
-        assert selected_queue["rows"][0]["decision"] == queue["rows"][0]["decision"]
+        assert selected_queue["rows"][:2] == [
+            dict(row, as_of=selected_queue["as_of"]) for row in queue["rows"][:2]
+        ]
         assert selected_queue["submission_authorized"] is False
         assert evidence[2]["error"]["code"] == -32602
         assert [row["id"] for row in evidence] == list(range(1, 7))
