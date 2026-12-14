@@ -365,6 +365,7 @@
       "synthetic_inventory_and_retention_at_three_scales"
     ],
     "safety": [
+      "signed_commit_bundle_preserves_signature_and_exact_ref",
       "locked_worktree_and_untracked_bundle_exclusion",
       "persisted_bundle_rehearsal_rejects_tampering_and_missing_refs",
       "real_partial_clone_and_promisor_config_refuse_complete_capture",

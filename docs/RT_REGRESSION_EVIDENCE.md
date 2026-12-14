@@ -131,3 +131,5 @@ All six new Rust test identifiers are mandatory in `ci/feature-contract.json`. T
 - RT-U16/U17: real Git clone/revision failure regression and CLI rehearsal diagnostics; no pruning operation added.
 
 These successor regressions are required by the feature contract but are not certified until exact-head CI executes them. Historical results cannot certify successor source changes.
+
+RT-U20 successor: the real SSH-signed commit preservation fixture is now mandatory on all supported native targets, with explicit signing executable selection and an empty-trust-file negative control. Earlier Linux success does not certify the new cross-platform fixture; native execution remains pending.

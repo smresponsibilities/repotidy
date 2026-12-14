@@ -840,9 +840,8 @@ fn unique_branch_and_tag_survive_capture_but_single_branch_is_local_only() {
     );
 }
 
-// Explicit Linux signing-tool fixture, also required separately by candidate CI.
+// Real signing-tool fixture required on every supported native CI target.
 // The private signing key is newly generated and never included in the repository.
-#[cfg(target_os = "linux")]
 #[test]
 fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     use repotidy_core::git_capture::capture_trusted_bundle;
@@ -850,7 +849,32 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
 
     let fixture = Fixture::new();
     let key = fixture.root.join("signing-fixture");
-    let status = Command::new("ssh-keygen")
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    // Git for Windows bundles OpenSSH; use the same executable for key
+    // generation, signing and verification to avoid mixed implementations.
+    let bundled = git
+        .parent()
+        .and_then(Path::parent)
+        .map(|p| p.join("usr/bin/ssh-keygen.exe"));
+    let ssh = bundled
+        .filter(|p| cfg!(windows) && p.is_file())
+        .or_else(|| {
+            std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|p| {
+                    p.join(if cfg!(windows) {
+                        "ssh-keygen.exe"
+                    } else {
+                        "ssh-keygen"
+                    })
+                })
+                .find(|p| p.is_file())
+        })
+        .expect("native CI requires SSH signing tools");
+    let ssh = ssh.to_str().unwrap().replace('\\', "/");
+    let status = Command::new(&ssh)
         .args(["-q", "-t", "ed25519", "-N", "", "-f"])
         .arg(&key)
         .status()
@@ -864,6 +888,7 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     )
     .unwrap();
     fixture.git(&fixture.repo, &["config", "gpg.format", "ssh"]);
+    fixture.git(&fixture.repo, &["config", "gpg.ssh.program", &ssh]);
     fixture.git(
         &fixture.repo,
         &["config", "user.signingkey", key.to_str().unwrap()],
@@ -885,10 +910,6 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     // for-each-ref evidence must not depend on decorated log text.
     fixture.git(&fixture.repo, &["config", "log.showSignature", "true"]);
 
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|p| p.join("git"))
-        .find(|p| p.is_file())
-        .unwrap();
     let git = fs::canonicalize(git).unwrap();
     let root = fs::canonicalize(&fixture.root).unwrap();
     let source = fs::canonicalize(&fixture.repo).unwrap();
@@ -904,11 +925,13 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     assert!(evidence.git_objects_verified);
     assert_eq!(evidence.exact_refs, 1);
     assert!(!evidence.complete_backup);
-    let restored = root.join("restored");
-    let bundle = dest.join("repository.bundle");
+    // The fixture Git CLI receives ordinary native paths, not Windows
+    // verbatim canonical path prefixes used by the filesystem boundary.
+    let restored = fixture.root.join("restored");
+    let bundle = fixture.root.join("capture").join("repository.bundle");
     let result = fixture
         .command(
-            &root,
+            &fixture.root,
             &[
                 "clone",
                 "-q",
@@ -923,10 +946,39 @@ fn signed_commit_bundle_preserves_signature_and_exact_ref() {
     assert!(result.status.success(), "{:?}", result.stderr);
     assert_eq!(fixture.refs(&restored), fixture.refs(&source));
     let config = format!("gpg.ssh.allowedSignersFile={}", signers.display());
+    let program = format!("gpg.ssh.program={ssh}");
     fixture.git(
         &restored,
-        &["-c", "gpg.format=ssh", "-c", &config, "verify-commit", &oid],
+        &[
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &program,
+            "-c",
+            &config,
+            "verify-commit",
+            &oid,
+        ],
     );
+    let empty = fixture.root.join("empty-signers");
+    fs::write(&empty, "").unwrap();
+    let untrusted = format!("gpg.ssh.allowedSignersFile={}", empty.display());
+    assert!(!fixture
+        .output(
+            &restored,
+            &[
+                "-c",
+                "gpg.format=ssh",
+                "-c",
+                &program,
+                "-c",
+                &untrusted,
+                "verify-commit",
+                &oid,
+            ],
+        )
+        .status
+        .success());
     assert_eq!(
         fixture.git(&restored, &["cat-file", "commit", &oid]),
         fixture.git(&source, &["cat-file", "commit", &oid])
