@@ -95,6 +95,16 @@ def verify(path, expected_sha256):
                 else:
                     parse(data)
                 projection = comparator.independent(kind, data)
+                if kind == "crate":
+                    require(projection["package"] == "semver" and projection["version"] == "1.0.28",
+                            "unexpected crate identity")
+                else:
+                    expected_package, expected_tap = {
+                        "formula": ("jq", "homebrew/core"),
+                        "cask": ("visual-studio-code", "homebrew/cask"),
+                    }[kind]
+                    require(projection["package"] == expected_package and projection["tap"] == expected_tap,
+                            "unexpected Homebrew identity")
                 require(canonical(projection) == canonical(row[projection_key]),
                         "recorded projection mismatch")
                 projections.append(canonical(projection))
