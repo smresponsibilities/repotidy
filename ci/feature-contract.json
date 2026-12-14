@@ -24,6 +24,7 @@
     "backup_stream": [
       "backup_stream::tests::large_artifact_roundtrip_no_clobber_and_recovery_failure",
       "backup_stream::tests::authenticated_zero_key_stream_is_refused_before_staging",
+      "backup_stream::tests::authenticated_stream_must_match_declared_ciphertext_digest",
       "backup_stream::tests::injected_storage_full_during_sealing_never_publishes_or_persists_key",
       "backup_stream::tests::injected_storage_full_during_restore_preserves_existing_files"
     ],
@@ -283,6 +284,7 @@
       "mutation_rehearsal::tests::uncertain_rehearsal_refuses_persisted_target_drift",
       "mutation_rehearsal::tests::rehearsal_journal_rejects_replay_drift_and_uncertain_retry",
       "mutation_rehearsal::tests::rehearsal_confirmation_cannot_cross_scope_or_recovery_binding",
+      "mutation_rehearsal::tests::rehearsal_refuses_mutated_public_decision_fields",
       "mutation_rehearsal::tests::concurrent_rehearsal_initialization_and_target_claim_are_serialized"
     ],
     "registry": [
