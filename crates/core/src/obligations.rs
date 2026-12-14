@@ -2749,11 +2749,7 @@ mod tests {
         let mut wrong = good.clone();
         wrong["version"] = "2.0.0".into();
         let scenarios = [
-            (
-                vec![Err(Failure::RateLimited)],
-                Failure::RateLimited,
-                1,
-            ),
+            (vec![Err(Failure::RateLimited)], Failure::RateLimited, 1),
             (
                 vec![Ok(good.clone()), Err(Failure::Unavailable)],
                 Failure::Unavailable,
@@ -2829,7 +2825,10 @@ mod tests {
             history["rows"][0]["scope"],
             "historical_crate_unverified_storage"
         );
-        assert_eq!(history["rows"][0]["declared_archive_sha256"], "a".repeat(64));
+        assert_eq!(
+            history["rows"][0]["declared_archive_sha256"],
+            "a".repeat(64)
+        );
     }
 
     #[test]
