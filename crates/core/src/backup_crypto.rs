@@ -34,6 +34,9 @@ pub struct SealedBackup {
 }
 
 fn key(bytes: &[u8; 32]) -> Result<LessSafeKey, EnvelopeError> {
+    if *bytes == [0; 32] {
+        return Err(EnvelopeError::Invalid);
+    }
     UnboundKey::new(&AES_256_GCM, bytes)
         .map(LessSafeKey::new)
         .map_err(|_| EnvelopeError::Authentication)
@@ -203,6 +206,35 @@ mod tests {
             &[8; 32]
         )
         .is_err());
+    }
+
+    #[test]
+    fn authenticated_zero_key_envelope_is_refused() {
+        let context = [7; 32];
+        let nonce = [1; 12];
+        let mut header = [0; HEADER];
+        header[..8].copy_from_slice(MAGIC);
+        header[8] = Purpose::Ledger as u8;
+        header[9..41].copy_from_slice(&context);
+        header[41..].copy_from_slice(&nonce);
+        let mut payload = b"synthetic".to_vec();
+        // Construct a valid tag using the underlying primitive rather than
+        // the public sealing path, which already refuses zero keys.
+        let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[0; 32]).unwrap());
+        let tag = cipher
+            .seal_in_place_separate_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(&header),
+                &mut payload,
+            )
+            .unwrap();
+        let mut ciphertext = header.to_vec();
+        ciphertext.extend_from_slice(&payload);
+        ciphertext.extend_from_slice(tag.as_ref());
+        assert!(matches!(
+            open(&ciphertext, &[0; 32], Purpose::Ledger, &context),
+            Err(EnvelopeError::Invalid)
+        ));
     }
 
     #[test]
