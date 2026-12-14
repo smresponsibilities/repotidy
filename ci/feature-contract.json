@@ -165,6 +165,7 @@
       "github::tests::required_head_policy_rechecks_identity_app_and_policy",
       "github::tests::required_head_policy_refuses_drift_from_discovered_base",
       "github::tests::required_head_report_is_partial_and_target_bound",
+      "github::tests::attention_queue_revalidates_mergeability_without_inferring_actor",
       "github::tests::attention_queue_preserves_unknown_when_policy_unavailable",
       "github::tests::hostile_provider_title_and_ref_are_inert_in_attention_projection",
       "github::tests::fixed_review_thread_query_preserves_partial_errors",
