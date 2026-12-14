@@ -991,9 +991,8 @@ struct BrewReleaseEvidence {
 
 impl BrewReleaseEvidence {
     fn valid(&self) -> bool {
-        let sha = |value: &str, len| {
-            value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit())
-        };
+        let sha =
+            |value: &str, len| value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit());
         valid_scope(&self.scope)
             && self.request.valid()
             && self.observed_at > 0

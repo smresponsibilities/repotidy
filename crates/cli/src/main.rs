@@ -255,7 +255,10 @@ fn main() -> ExitCode {
             observe_winget_release([path, repo, package, version, arch, sha], db)
         }
         ["release", "observe-brew", path, repo, tap_path, tap, branch, file, version, arch, sha, "--db", db, "--token-stdin", "--json"] => {
-            observe_brew_release([path, repo, tap_path, tap, branch, file, version, arch, sha], db)
+            observe_brew_release(
+                [path, repo, tap_path, tap, branch, file, version, arch, sha],
+                db,
+            )
         }
         ["release", "status", "--stdin", "--json"] => release_status(),
         ["release", "record", "--db", path, "--actor", actor, "--selection", selection, "--stdin", "--json"]
