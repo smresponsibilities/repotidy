@@ -450,3 +450,8 @@ All six external gates remain unchanged. No merge, signing, publication or real 
 - Confirmed execution of authenticated zero-key envelope and stream refusal, portable malformed-key-package and same-snapshot substitution regressions, injected storage-full restore preservation, recovery journal faults, and retention evidence chronology/binding checks. The ignored native key interruption requires its isolated credential fixture; ordinary candidate success is not full native certification.
 - 4a60372 adds early portable recovery capture/scratch directory validation and four no-secret-read refusal fixtures. This successor is not covered by #555. Caller-private quiescent directory contract remains; no race-free filesystem traversal claim.
 - Concurrent 6c9fca7 structured library evidence validation and 69eeb6e canonical scorecard bookkeeping gate preserved. #563 queued at inspection. No acceptance promotion: 34 PASS / 18 PARTIAL / 6 BLOCKED. No merge or publication.
+
+
+### Crates.io release history — implementation continuation (10.3)
+
+`894b19e` introduces a public sparse-index acquisition path into the existing scoped release queue, with two matching reads, exact version/checksum binding, immutable same-time retries, yank and stale-state preservation, and explicit unknown architecture and ownership. A caller-selected repository mapping is not authenticated. No archive download, installation, publication authority or external mutation. Mandatory core and CLI regressions authored; native installed guard extended. Exact Rust runtime pending; 10.3 remains PARTIAL and totals remain 34/18/6.

@@ -740,6 +740,7 @@ def installed_cli(binary, name, out):
             ("portable_rehearsal",["backup","rehearse-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("portable_export",["backup","export-portable","09"*32,root/"capture",root/"scratch",root/"git",root/"keys.sealed","--key-stdin","--trusted","--json"]),
             ("crate_index",["crate-index","fixture","1.0.0","--json"]),
+            ("crate_release_history",["release","observe-crate","42","fixture","1.0.0","a"*64,"--db",root/"never-crate.db","--actor","9","--selection","1","--json"]),
             ("brew_info",["brew-info","formula","fixture","--json"]),
             ("winget_content",["winget-content","Fixture.Package","1.0","--token-stdin","--json"]),
             ("scoop_manifest",["scoop-manifest","main","fixture","--token-stdin","--json"]),
@@ -766,6 +767,7 @@ def installed_cli(binary, name, out):
         for label, args in blocked:
             run(label,args,3,secret)
         assert not (root/"never.db").exists()
+        assert not (root/"never-crate.db").exists()
         run("destructive_command_refused",["delete",secret],4)
         run("invalid_package",["winget-manifest","../bad","1","--token-stdin","--json"],4,secret)
     (out / f"installed-{name}-e2e.json").write_text(json.dumps({"target":os.environ["EXPECTED_TARGET"],"cases":rows},indent=2))
