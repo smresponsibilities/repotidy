@@ -21,6 +21,26 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def reject_constant(value):
+    raise ValueError("non-finite JSON constant")
+
+
+def parse_report(data):
+    return json.loads(data, object_pairs_hook=unique_object, parse_constant=reject_constant)
+
+
+def check_median(value, expected):
+    require(type(value) in (int, float) and value == expected, "median mismatch")
+
+
 def read_artifact(path, expected_zip_hash, prefix):
     with open(path, "rb") as source:
         data = source.read(2 * 1024 * 1024 + 1)
@@ -33,7 +53,7 @@ def read_artifact(path, expected_zip_hash, prefix):
         require(len(infos) == 2 and {i.filename for i in infos} == expected, "unexpected entries")
         require(all(i.file_size <= 1024 * 1024 for i in infos), "oversized entry")
         lock = archive.read(prefix + ".Cargo.lock")
-        report = json.loads(archive.read(prefix + ".json"))
+        report = parse_report(archive.read(prefix + ".json"))
     require(sha(lock) == report["lock_sha256"], "lock hash mismatch")
     return lock, report
 
@@ -64,7 +84,7 @@ def verify(path, expected_zip_hash):
             require(len(samples) == 30 and all(type(n) is int and n > 0 for n in samples),
                     "invalid timings")
             median = statistics.median(samples)
-            require(median == row["median_ns"][library], "median mismatch")
+            check_median(row["median_ns"][library], median)
             medians[library] = median
         result[row["case"]] = medians
     return {"archive_sha256": expected_zip_hash, "lock_sha256": sha(lock),
@@ -84,7 +104,8 @@ def verify_http(path, expected_zip_hash):
     require(report["network_namespace_required"] is True, "isolation not required")
     require(report["product_equivalence"] is False and report["speed_superiority_claimed"] is False,
             "invalid scope claim")
-    require(report["oracle_calibration_requests"] == 16, "oracle calibration mismatch")
+    require(type(report["oracle_calibration_requests"]) is int
+            and report["oracle_calibration_requests"] == 16, "oracle calibration mismatch")
     for key in ("source_sha256", "binary_sha256"):
         require(re.fullmatch(r"[0-9a-f]{64}", report[key]) is not None, "invalid digest")
     rows = report["rows"]
@@ -102,7 +123,7 @@ def verify_http(path, expected_zip_hash):
         require(len(samples) == 10 and all(type(n) is int and n > 0 for n in samples),
                 "invalid timings")
         median = statistics.median(samples)
-        require(median == row["median_ns"], "median mismatch")
+        check_median(row["median_ns"], median)
         requests += row["requests"]
         samples_count += len(samples)
         medians.setdefault(row["case"], {})[row["library"]] = median
