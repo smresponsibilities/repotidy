@@ -113,12 +113,20 @@ class EvidenceVerifierTests(unittest.TestCase):
                     ("isolation", lambda r: r.update(network_namespace_required=False)),
                     ("duplicate row", lambda r: r["rows"].__setitem__(1, r["rows"][0])),
                     ("missing row", lambda r: r["rows"].pop()),
+                    ("object rows", lambda r: r.update(rows={"0": r["rows"][0]})),
+                    ("scalar row", lambda r: r["rows"].__setitem__(0, 1)),
                 ]
                 if kind == "git":
                     mutations.extend([
                         ("boolean median", lambda r: r["rows"][0]["median_ns"].update(gix=True)),
                         ("boolean sample", lambda r: r["rows"][0]["samples_ns"]["gix"].__setitem__(0, True)),
                         ("oracle", lambda r: r["rows"][0].update(all_results_match=False)),
+                        ("object oracle", lambda r: r["rows"][0].update(
+                            git_cli_oracle={"a" * 40: False, "b" * 40: False})),
+                        ("non-string oracle", lambda r: r["rows"][0].update(
+                            git_cli_oracle=[True, "b" * 40])),
+                        ("list library map", lambda r: r["rows"][0].update(samples_ns=["gix", "git2"])),
+                        ("scalar samples", lambda r: r["rows"][0]["samples_ns"].update(gix=1)),
                     ])
                 else:
                     mutations.extend([
@@ -126,6 +134,7 @@ class EvidenceVerifierTests(unittest.TestCase):
                         ("boolean sample", lambda r: r["rows"][0]["samples_ns"].__setitem__(0, True)),
                         ("requests", lambda r: r["rows"][0].update(requests=22.0)),
                         ("calibration", lambda r: r.update(oracle_calibration_requests=16.0)),
+                        ("scalar samples", lambda r: r["rows"][0].update(samples_ns=1)),
                     ])
                 for name, mutate in mutations:
                     with self.subTest(kind=kind, mutation=name):

@@ -54,7 +54,8 @@ def read_artifact(path, expected_zip_hash, prefix):
         require(all(i.file_size <= 1024 * 1024 for i in infos), "oversized entry")
         lock = archive.read(prefix + ".Cargo.lock")
         report = parse_report(archive.read(prefix + ".json"))
-    require(sha(lock) == report["lock_sha256"], "lock hash mismatch")
+    require(isinstance(report, dict), "report must be an object")
+    require(sha(lock) == report.get("lock_sha256"), "lock hash mismatch")
     return lock, report
 
 
@@ -67,21 +68,28 @@ def verify(path, expected_zip_hash):
     for key in ("source_sha256", "binary_sha256", "fixture_sha256_before_and_after"):
         require(re.fullmatch(r"[0-9a-f]{64}", report[key]) is not None, "invalid digest")
     rows = report["rows"]
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+            "invalid row shape")
     require(len(rows) == len(CASES) and {row["case"] for row in rows} == CASES, "case mismatch")
     result = {}
     for row in rows:
         require(row["all_results_match"] is True, "oracle mismatch")
         oracle = row["git_cli_oracle"]
+        require(isinstance(oracle, list), "invalid Git oracle shape")
         if row["case"] in {"broken", "unborn"}:
             require(oracle == ["-", "-"], "invalid refusal oracle")
         else:
-            require(len(oracle) == 2 and all(re.fullmatch(r"[0-9a-f]{40}", s) for s in oracle),
+            require(len(oracle) == 2 and all(isinstance(s, str) and re.fullmatch(r"[0-9a-f]{40}", s)
+                                              for s in oracle),
                     "invalid Git identity")
+        require(isinstance(row["samples_ns"], dict) and isinstance(row["median_ns"], dict),
+                "invalid library map shape")
         require(set(row["samples_ns"]) == LIBRARIES and set(row["median_ns"]) == LIBRARIES,
                 "library mismatch")
         medians = {}
         for library, samples in row["samples_ns"].items():
-            require(len(samples) == 30 and all(type(n) is int and n > 0 for n in samples),
+            require(isinstance(samples, list) and len(samples) == 30
+                    and all(type(n) is int and n > 0 for n in samples),
                     "invalid timings")
             median = statistics.median(samples)
             check_median(row["median_ns"][library], median)
@@ -109,6 +117,8 @@ def verify_http(path, expected_zip_hash):
     for key in ("source_sha256", "binary_sha256"):
         require(re.fullmatch(r"[0-9a-f]{64}", report[key]) is not None, "invalid digest")
     rows = report["rows"]
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+            "invalid row shape")
     expected = {(case, library) for case in cases for library in libraries}
     require(len(rows) == len(expected)
             and {(row["case"], row["library"]) for row in rows} == expected,
@@ -120,7 +130,8 @@ def verify_http(path, expected_zip_hash):
         samples = row["samples_ns"]
         require(type(row["requests"]) is int and row["requests"] == 22,
                 "request count mismatch")
-        require(len(samples) == 10 and all(type(n) is int and n > 0 for n in samples),
+        require(isinstance(samples, list) and len(samples) == 10
+                and all(type(n) is int and n > 0 for n in samples),
                 "invalid timings")
         median = statistics.median(samples)
         check_median(row["median_ns"], median)
