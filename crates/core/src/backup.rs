@@ -94,6 +94,7 @@ pub fn parse_refs(bytes: &[u8]) -> Result<BTreeMap<Vec<u8>, String>, BackupError
         return Err(BackupError::Incomplete);
     }
     let mut result = BTreeMap::new();
+    let mut oid_width = None;
     for line in bytes[..bytes.len() - 1].split(|b| *b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         let mut fields = line.split(|b| *b == b' ');
@@ -103,6 +104,7 @@ pub fn parse_refs(bytes: &[u8]) -> Result<BTreeMap<Vec<u8>, String>, BackupError
             || !name.starts_with(b"refs/")
             || name.len() <= 5
             || name.ends_with(b"/")
+            || name.ends_with(b".")
             || name
                 .windows(2)
                 .any(|w| w == b".." || w == b"//" || w == b"@{")
@@ -113,12 +115,15 @@ pub fn parse_refs(bytes: &[u8]) -> Result<BTreeMap<Vec<u8>, String>, BackupError
                 .split(|b| *b == b'/')
                 .any(|p| p.is_empty() || p.starts_with(b".") || p.ends_with(b".lock"))
             || !matches!(oid.len(), 40 | 64)
+            || oid.iter().all(|&b| b == b'0')
+            || oid_width.is_some_and(|width| width != oid.len())
             || !oid
                 .iter()
                 .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
         {
             return Err(BackupError::InvalidRef);
         }
+        oid_width = Some(oid.len());
         let oid = String::from_utf8(oid.to_vec()).map_err(|_| BackupError::InvalidRef)?;
         if result.insert(name.to_vec(), oid).is_some() {
             return Err(BackupError::DuplicateRef);
@@ -371,6 +376,36 @@ mod tests {
             Err(BackupError::Incomplete)
         );
     }
+    #[test]
+    fn ref_parser_refuses_invalid_names_zero_and_mixed_object_formats() {
+        for name in [
+            "refs/heads/trailing.",
+            "refs/heads/.hidden",
+            "refs/heads/a.lock",
+        ] {
+            let row = format!("{name} {}\n", "a".repeat(40));
+            assert_eq!(parse_refs(row.as_bytes()), Err(BackupError::InvalidRef));
+        }
+        for width in [40, 64] {
+            let zero = format!("refs/heads/main {}\n", "0".repeat(width));
+            assert_eq!(parse_refs(zero.as_bytes()), Err(BackupError::InvalidRef));
+            let good = format!(
+                "refs/heads/main {}\nrefs/tags/v1 {}\n",
+                "a".repeat(width),
+                "b".repeat(width)
+            );
+            assert_eq!(parse_refs(good.as_bytes()).unwrap().len(), 2);
+        }
+        let mixed = format!(
+            "refs/heads/main {}\nrefs/tags/v1 {}\n",
+            "a".repeat(40),
+            "b".repeat(64)
+        );
+        assert_eq!(parse_refs(mixed.as_bytes()), Err(BackupError::InvalidRef));
+        let nested_dot = format!("refs/heads/a./b {}\n", "a".repeat(40));
+        assert_eq!(parse_refs(nested_dot.as_bytes()).unwrap().len(), 1);
+    }
+
     #[test]
     fn changed_unique_tag_and_failed_restore_are_blocked() {
         let root = tempfile::tempdir().unwrap();
