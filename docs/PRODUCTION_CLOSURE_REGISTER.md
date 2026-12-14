@@ -471,3 +471,8 @@ Expanded the pinned GoReleaser/manual two-version fixture to feed the four indep
 ### Crates.io yank action and installed interface parity (10.3 / 11.2)
 
 A fresh yanked source archive now has a distinct blocked/yanked_version decision and review_yanked_version follow-up, with checksum mismatch still visible when both conditions occur. Stale records remain unknown, with historical yank state retained. Installed CI checks mixed manual, WinGet and crates.io history, exact CLI/MCP row parity, explicit TUI yank reason, scope isolation and unchanged database hashes. New runtime checks pending; no live account authority, actual archive installation or acceptance promotion.
+
+
+### PR CI queue coalescing
+
+At the observed checkpoint, successive PR revisions were separately queued because full CI used a distinct SHA-based concurrency group for every revision. PR-triggered full CI now shares a PR-number group with cancel-in-progress disabled: retain running evidence, coalesce superseded pending revisions under GitHub's default single-pending behavior. Main pushes and explicit dispatches retain SHA-based groups. No validation gate, artifact rule or exact-revision certification requirement is removed. This does not retroactively cancel runs already queued under older group names; no historical evidence is discarded manually. See https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency. Runtime effect pending.

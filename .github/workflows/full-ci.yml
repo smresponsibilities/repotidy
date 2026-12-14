@@ -10,7 +10,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: full-ci-${{ github.sha }}
+  # Coalesce pending PR revisions; let an already running evidence job finish.
+  # Main pushes and explicit dispatches retain exact-SHA scheduling.
+  group: full-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: false
 jobs:
   dry-run:
