@@ -205,6 +205,7 @@
     "recovery_export": [
       "recovery_export::tests::recover_backup_without_original_key_store",
       "recovery_export::tests::portable_rehearsal_reports_missing_and_refuses_bad_keys",
+      "recovery_export::tests::package_handle_refuses_changed_size_and_unix_identity",
       "recovery_export::tests::independent_recovery_receipt_refuses_same_snapshot_different_capture",
       "recovery_export::tests::portable_export_no_clobber_and_independent_recovery"
     ],
