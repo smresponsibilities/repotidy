@@ -460,3 +460,9 @@ All six external gates remain unchanged. No merge, signing, publication or real 
 ### Same-artifact release comparator (10.5)
 
 Expanded the pinned GoReleaser/manual two-version fixture to feed the four independently measured generated archive SHA-256 values into the actual RepoTidy CLI in the existing isolated network namespace. Local scope, manual synthetic publication/submission assumptions, immutable retries, conflicting checksum refusal, corrected retry and two-version history are separately checked and timed. Packaging times and obligation-task times remain distinct; no full product equivalence or human task savings claimed. Exact CI execution pending; 10.5 remains PARTIAL.
+
+## Expanded competitor comparison candidates
+
+- 676ecaf isolates manual and GoReleaser execution in a network namespace after public hash-pinned acquisition, verifies the execution environment and records binary/archive digests. No runtime result yet.
+- d09b1ea/9e6f68f extend the pinned gh-dash synthetic queue from four to eight distinct PR states (draft, running checks, unknown mergeability, approved). Completed versus running check evidence is distinguished. Strict classification retains unknown stack coverage (draft retains unknown intent); counterfactual controlled results require separately supplied coverage. Actual competitor rendering and Rust classifier runtime pending; no human timing or full product equivalence claimed.
+- CI #555 candidate and security audit succeeded; downstream native matrix incomplete. No compound promotion, merge, publication or remote mutation.
