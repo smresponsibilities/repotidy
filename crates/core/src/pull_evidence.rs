@@ -770,8 +770,8 @@ pub fn historical_attention(
             "observed_at_unix":observed,"historical_actor":actor,
             "historical_action":action,"current_actor":"unknown","merge_authorized":false
         });
-        // Legacy actions may lack provenance. Deployment waiting was
-        // introduced with provenance, so it has no legacy exception.
+        // Legacy actions may lack provenance. New observed failure and
+        // deployment waiting actions have no legacy exception.
         if matches!(
             action,
             "observed_head_deployment_waiting" | "observed_head_check_failed"
@@ -1289,7 +1289,10 @@ mod deployment_wait_tests {
                 .as_object_mut()
                 .unwrap()
                 .remove("action_observed_at_unix");
-            if action == "observed_head_deployment_waiting" {
+            if matches!(
+                action,
+                "observed_head_deployment_waiting" | "observed_head_check_failed"
+            ) {
                 assert_eq!(parse(&missing_source), Err(Failure::Malformed));
             } else {
                 let legacy = parse(&missing_source).unwrap();
