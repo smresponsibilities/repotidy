@@ -66,7 +66,9 @@ jobs:
         if: always()
         with:
           name: public-registry-comparison
-          path: evidence/public-registry-comparison.json
+          path: |
+            evidence/public-registry-comparison.json
+            evidence/public-registry-response-*.bin
           if-no-files-found: error
   git-library-comparison:
     runs-on: ubuntu-24.04
