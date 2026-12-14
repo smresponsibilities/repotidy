@@ -442,10 +442,13 @@ impl Github {
                     previous["remote_state"] = "unknown_conflict".into();
                     previous["unread"] = serde_json::Value::Null;
                 } else {
-                    rows.insert(id, serde_json::json!({
-                        "thread_id":id.to_string(),"remote_state":state,
-                        "unread":unread,"local_dismissed":null
-                    }));
+                    rows.insert(
+                        id,
+                        serde_json::json!({
+                            "thread_id":id.to_string(),"remote_state":state,
+                            "unread":unread,"local_dismissed":null
+                        }),
+                    );
                 }
             }
         }
@@ -2880,7 +2883,13 @@ mod tests {
 
     #[test]
     fn notification_pagination_preserves_valid_pages_and_refuses_cursor_rebinding() {
-        for mode in ["complete", "duplicate", "wrong_filter", "hostile", "forbidden"] {
+        for mode in [
+            "complete",
+            "duplicate",
+            "wrong_filter",
+            "hostile",
+            "forbidden",
+        ] {
             let mut first = deep_json(serde_json::json!([{"id":"1","unread":true}]));
             let link = match mode {
                 "wrong_filter" => "{origin}/notifications?all=true&is_done=true&per_page=100&page=2",
@@ -2890,8 +2899,12 @@ mod tests {
             first.1 = format!("Link: <{link}>; rel=\"next\"\r\n");
             let mut responses = vec![actor(), first];
             match mode {
-                "complete" => responses.push(deep_json(serde_json::json!([{"id":"2","unread":false}]))),
-                "duplicate" => responses.push(deep_json(serde_json::json!([{"id":"1","unread":false}]))),
+                "complete" => {
+                    responses.push(deep_json(serde_json::json!([{"id":"2","unread":false}])))
+                }
+                "duplicate" => {
+                    responses.push(deep_json(serde_json::json!([{"id":"1","unread":false}])))
+                }
                 "forbidden" => responses.push((403, String::new(), String::new())),
                 _ => {}
             }

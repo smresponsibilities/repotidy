@@ -2313,10 +2313,7 @@ mod tests {
             "asset_bytes_verified":true,"checksum_list_verified":true,
             "release_metadata_rechecked":true
         });
-        for (field, counterpart) in [
-            ("product", "repository"),
-            ("repository", "repository_path"),
-        ] {
+        for (field, counterpart) in [("product", "repository"), ("repository", "repository_path")] {
             let mut bad = preview.clone();
             let mut observed = evidence.clone();
             bad.as_object_mut().unwrap().remove(field);
