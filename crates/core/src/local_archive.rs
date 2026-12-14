@@ -511,7 +511,20 @@ mod tests {
         let archive = root.path().join("tree.bin");
         let mut extra = valid.clone();
         extra.push(0);
-        for malformed in [&valid[..valid.len() - 1], extra.as_slice()] {
+        let manifest_len = u32::from_be_bytes(valid[8..12].try_into().unwrap()) as usize;
+        let payload_offset = 12 + manifest_len;
+        let mut manifest: Manifest = serde_json::from_slice(&valid[12..payload_offset]).unwrap();
+        manifest.entries[0].artifact.as_mut().unwrap().bytes += 1;
+        let declared = serde_json::to_vec(&manifest).unwrap();
+        let mut wrong_length = MAGIC.to_vec();
+        wrong_length.extend_from_slice(&(declared.len() as u32).to_be_bytes());
+        wrong_length.extend_from_slice(&declared);
+        wrong_length.extend_from_slice(&valid[payload_offset..]);
+        for malformed in [
+            &valid[..valid.len() - 1],
+            extra.as_slice(),
+            wrong_length.as_slice(),
+        ] {
             fs::write(&archive, malformed).unwrap();
             assert!(matches!(
                 rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets),
@@ -520,6 +533,16 @@ mod tests {
             assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
             assert_eq!(fs::read(&archive).unwrap(), malformed);
         }
+        // A valid total length must not bypass streamed digest verification.
+        let mut corrupt = valid.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        fs::write(&archive, &corrupt).unwrap();
+        assert!(matches!(
+            rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets),
+            Err(TreeError::Changed)
+        ));
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+        assert_eq!(fs::read(&archive).unwrap(), corrupt);
         fs::write(&archive, &valid).unwrap();
         let restored = rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets).unwrap();
         assert_eq!(
