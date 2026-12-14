@@ -146,7 +146,7 @@ impl AttentionStore {
             return Err(StoreError::Invalid);
         }
         let prior: Option<(u32,Option<String>)> = self.conn.query_row(
-            "SELECT revision,CASE WHEN length(payload)<=1048576 THEN payload ELSE NULL END FROM attention_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
+            "SELECT revision,CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB))<=1048576 THEN payload ELSE NULL END FROM attention_revision WHERE host=?1 AND actor=?2 AND selection=?3 ORDER BY revision DESC LIMIT 1",
             params![scope.actor.host(),scope.actor.provider_id().to_string(),scope.selection.to_string()],
             |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
@@ -203,6 +203,16 @@ mod tests {
         let db = AttentionStore::open(&path).unwrap();
         db.conn
             .execute("UPDATE attention_revision SET payload='{}'", [])
+            .unwrap();
+        assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
+        for oversized in ["x".repeat(1024 * 1024 + 1), "é".repeat(524_289)] {
+            db.conn
+                .execute("UPDATE attention_revision SET payload=?1", [oversized])
+                .unwrap();
+            assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
+        }
+        db.conn
+            .execute("UPDATE attention_revision SET payload=x'7b7d'", [])
             .unwrap();
         assert_eq!(db.latest(&scope), Err(StoreError::Invalid));
     }
