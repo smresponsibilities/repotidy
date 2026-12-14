@@ -116,7 +116,7 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 - Owner/external dependency: Owner explicitly records read-only alpha go/no-go against thresholds after reviewing limits, evidence and unresolved security gates.
 - Batch result: No new implementation or certification for this criterion in this batch.
 
-## 7.5 — PARTIAL
+## 7.5 — PASS (documentation scope; previously PARTIAL)
 
 - Requirement: Release notes accurately separate tested features and roadmap.
 - Implementation: External/documentation gate
@@ -300,3 +300,10 @@ Baseline 58 criteria: 29 PASS, 23 PARTIAL, 6 BLOCKED. This register tracks the 2
 ## Successor CI reconciliation
 
 [Run 49296683431](https://github.com/smresponsibilities/repotidy/actions/runs/49296683431) and [run 49296866179](https://github.com/smresponsibilities/repotidy/actions/runs/49296866179) stopped before compilation at strict formatting. Exact logged diff in `crates/core/src/attention_store.rs:249` corrected by [a8cb309](https://github.com/smresponsibilities/repotidy/commit/a8cb309bbd80a5289cfae069c3e83d08bd94cb5a). No gate weakened. Comparator jobs skipped, not passed or failed on their own assertions. Successor validation required. No criterion promotion.
+
+## Current closure checkpoint — 30 PASS / 22 PARTIAL / 6 BLOCKED
+
+- 7.5: PASS for the exact documentation criterion, not release approval. [Release notes](https://github.com/smresponsibilities/repotidy/commit/074fc29d2be964dfd8e15f62c467376dbf4195a6) and [quickstart](https://github.com/smresponsibilities/repotidy/commit/4a5c089c3c9d45b50babf17a56696e98cda259b5) bind availability, platforms, screenshot and native artifact inventory to certified #480. Independent artifact audit and owner gates remain separate.
+- 5.1/5.3/11.2: observed exact-head failed check preserved without required status or actor; historical provenance mandatory. Implementation `697f7a7`, provenance test `73175f8`, integrated acquisition `6de05d9`, mandatory contract `d4ac5c0`, formatter repair `23f4af8`. Runtime pending; all remain PARTIAL. Actual stack/deployment coverage still bounded.
+- 10.3/13.3: candidate [49297146144](https://github.com/smresponsibilities/repotidy/actions/runs/49297146144) failed release-history corruption fixture because reordered JSON was not canonical; `442aa31` restores canonical bytes. SQLite primitive checks 6/6 passed, Rust successor pending. Both remain PARTIAL.
+- #480 now 21/21 successful, predecessor only. New tests not certified; no merge, signing or distribution.
