@@ -249,7 +249,9 @@ mod tests {
         );
         let count: u32 = db
             .conn
-            .query_row("SELECT count(*) FROM attention_revision", [], |row| row.get(0))
+            .query_row("SELECT count(*) FROM attention_revision", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(count, 1);
     }
