@@ -185,7 +185,10 @@ pub fn portable_rehearsal_report(
     package: &std::path::Path,
     key_reader: impl std::io::Read,
 ) -> Result<serde_json::Value, StreamError> {
-    if snapshot == [0; 32] || !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
+    if snapshot == [0; 32] {
+        return Err(StreamError::Invalid);
+    }
+    if !capture.is_absolute() || !scratch.is_absolute() || !git.is_absolute() {
         return Err(StreamError::Invalid);
     }
     crate::private_root::require_backup_root(scratch)?;
