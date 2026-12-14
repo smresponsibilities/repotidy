@@ -305,8 +305,19 @@ fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
     let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
     let version = data["version"]
         .as_str()
-        .filter(|v| !v.is_empty() && v.len() <= 128 && !v.chars().any(char::is_control))
+        .filter(|v| {
+            !v.is_empty() && v.trim() == *v && v.len() <= 128 && !v.chars().any(char::is_control)
+        })
         .ok_or(Failure::Malformed)?;
+    if let Some(architecture) = data.get("architecture") {
+        let architecture = architecture.as_object().ok_or(Failure::Malformed)?;
+        if architecture.len() > 16 {
+            return Err(Failure::Oversized);
+        }
+        if architecture.values().any(|entry| !entry.is_object()) {
+            return Err(Failure::Malformed);
+        }
+    }
     let mut rows = Vec::new();
     for arch in ["64bit", "32bit", "arm64"] {
         let specific = data["architecture"].get(arch);
@@ -326,7 +337,9 @@ fn scoop_summary(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
         // the URL is a list, null, empty or otherwise malformed.
         let single = url
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|value| !value.trim().is_empty() && !value.chars().any(char::is_control));
+            .is_some_and(|value| {
+                !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+            });
         let sha = hash.and_then(serde_json::Value::as_str).filter(|hash| {
             single && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
         });
@@ -1879,6 +1892,44 @@ mod tests {
         assert_eq!(summary["autoupdate_declared"], true);
         assert_eq!(summary["installation_verified"], false);
         assert!(!summary.to_string().contains("private"));
+    }
+
+    #[test]
+    fn scoop_malformed_architecture_never_inherits_a_global_checksum() {
+        let mut data = serde_json::json!({
+            "version":"1.2.3","url":"https://example.invalid/global",
+            "hash":"a".repeat(64),
+            "architecture":{"64bit":{"url":"https://example.invalid/x64","hash":null}}
+        });
+        let report = scoop_summary(data.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            report["architectures"][0]["declared_sha256"],
+            serde_json::Value::Null
+        );
+        for value in [
+            serde_json::Value::Null,
+            serde_json::json!([]),
+            serde_json::json!({"64bit":null}),
+            serde_json::json!({"64bit":"bad"}),
+        ] {
+            data["architecture"] = value;
+            assert_eq!(
+                scoop_summary(data.to_string().as_bytes()),
+                Err(Failure::Malformed)
+            );
+        }
+        data["architecture"] = serde_json::json!({"64bit":{"url":" https://example.invalid/x64"}});
+        let report = scoop_summary(data.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            report["architectures"][0]["declared_sha256"],
+            serde_json::Value::Null
+        );
+        assert_eq!(report["architectures"][0]["single_url_declared"], false);
+        data["version"] = " 1.2.3 ".into();
+        assert_eq!(
+            scoop_summary(data.to_string().as_bytes()),
+            Err(Failure::Malformed)
+        );
     }
 
     #[test]
