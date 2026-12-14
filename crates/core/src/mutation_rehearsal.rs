@@ -126,6 +126,13 @@ impl Journal {
         }
         let mut conn = db_guard::open(path, true, true).map_err(|_| JournalError::Database)?;
         conn.busy_timeout(std::time::Duration::from_secs(3))?;
+        // Durable local fixture claims: use EXTRA rather than relying on the
+        // SQLite build's default, including rollback-journal directory sync.
+        conn.pragma_update(None, "synchronous", "EXTRA")?;
+        let sync: i64 = conn.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        if sync != 3 {
+            return Err(JournalError::Database);
+        }
         let expected = Connection::open_in_memory()?;
         expected.execute_batch(SCHEMA)?;
         // Inspect and initialize under a single write reservation. A second
@@ -360,6 +367,11 @@ mod tests {
         let plan = Plan::prepare(&decision, Action::Archive, &"1".repeat(64), 20, 90).unwrap();
         let other = Plan::prepare(&decision, Action::Delete, &"2".repeat(64), 20, 90).unwrap();
         let mut journal = Journal::open(&path).unwrap();
+        let sync: i64 = journal
+            .conn
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(sync, 3);
         assert_ne!(plan.digest(), other.digest());
         assert!(journal
             .begin(&other, &decision, &input, &plan.confirmation(), 21)
