@@ -162,16 +162,50 @@ fn read_package(path: &std::path::Path) -> Result<Vec<u8>, StreamError> {
             return Err(StreamError::Invalid);
         }
     }
+    let mut file = std::fs::File::open(path).map_err(|_| StreamError::Io)?;
+    check_package_handle(&file, &meta)?;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| StreamError::Io)?
+    file.by_ref()
         .take(1025)
         .read_to_end(&mut bytes)
         .map_err(|_| StreamError::Io)?;
-    if bytes.is_empty() || bytes.len() > 1024 {
+    check_package_handle(&file, &meta)?;
+    if bytes.is_empty() || bytes.len() as u64 != meta.len() {
         return Err(StreamError::Invalid);
     }
     Ok(bytes)
+}
+
+// Validate the opened regular file and bounded size, not only the path.
+// This does not pin ancestor directories or guarantee race-free traversal.
+fn check_package_handle(
+    file: &std::fs::File,
+    expected: &std::fs::Metadata,
+) -> Result<(), StreamError> {
+    let actual = file.metadata().map_err(|_| StreamError::Io)?;
+    if !expected.is_file()
+        || !actual.is_file()
+        || expected.len() == 0
+        || expected.len() > 1024
+        || actual.len() != expected.len()
+    {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
+            return Err(StreamError::Invalid);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if actual.file_attributes() & 0x400 != 0 || expected.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    Ok(())
 }
 
 /// Offline fresh-machine rehearsal using a portable encrypted key package.
@@ -535,6 +569,35 @@ mod tests {
         )
         .is_err());
         assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn package_handle_refuses_changed_size_and_unix_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("package");
+        let other = root.path().join("other");
+        std::fs::write(&package, b"first").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        let expected = std::fs::symlink_metadata(&package).unwrap();
+        let opened = std::fs::File::open(&package).unwrap();
+        assert_eq!(check_package_handle(&opened, &expected), Ok(()));
+        assert_eq!(read_package(&package).unwrap(), b"first");
+        #[cfg(unix)]
+        assert_eq!(
+            check_package_handle(&std::fs::File::open(&other).unwrap(), &expected),
+            Err(StreamError::Invalid)
+        );
+        std::fs::write(&package, b"longer").unwrap();
+        assert_eq!(
+            check_package_handle(&opened, &expected),
+            Err(StreamError::Invalid)
+        );
+        assert_eq!(read_package(&package).unwrap(), b"longer");
+        std::fs::write(&package, []).unwrap();
+        assert_eq!(read_package(&package), Err(StreamError::Invalid));
+        std::fs::write(&package, [0; 1025]).unwrap();
+        assert_eq!(read_package(&package), Err(StreamError::Invalid));
+        assert_eq!(read_package(root.path()), Err(StreamError::Invalid));
     }
 
     #[test]
