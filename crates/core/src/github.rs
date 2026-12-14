@@ -1677,7 +1677,12 @@ mod tests {
 
     #[test]
     fn authored_pull_identity_conflicts_preserve_prior_observation() {
-        for kind in ["provider_id", "repository_id", "repository_path", "case_only"] {
+        for kind in [
+            "provider_id",
+            "repository_id",
+            "repository_path",
+            "case_only",
+        ] {
             let mut item = search_item(8);
             let mut second = pr_detail(8, 9);
             let mut detail: serde_json::Value = serde_json::from_str(&second.2).unwrap();
@@ -1685,8 +1690,7 @@ mod tests {
                 "provider_id" => detail["id"] = 507.into(),
                 "repository_id" => detail["base"]["repo"]["id"] = 42.into(),
                 "repository_path" => {
-                    item["repository_url"] =
-                        "https://api.github.com/repos/upstream/renamed".into();
+                    item["repository_url"] = "https://api.github.com/repos/upstream/renamed".into();
                     detail["base"]["repo"]["full_name"] = "upstream/renamed".into();
                 }
                 "case_only" => detail["base"]["repo"]["full_name"] = "Upstream/Project".into(),
