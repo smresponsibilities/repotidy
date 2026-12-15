@@ -409,14 +409,8 @@ mod tests {
         pr.review = Some(obs(Review::Approved));
         assert_eq!(action(&pr).reason, Reason::Approved);
         for (check, reason) in [
-            (
-                Check::Failed(Actor::None),
-                Reason::ExactHeadCheckFailed,
-            ),
-            (
-                Check::Approval(Actor::None),
-                Reason::WorkflowApproval,
-            ),
+            (Check::Failed(Actor::None), Reason::ExactHeadCheckFailed),
+            (Check::Approval(Actor::None), Reason::WorkflowApproval),
         ] {
             pr.check = Some(obs(check));
             let result = action(&pr);

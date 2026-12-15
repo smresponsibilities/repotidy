@@ -469,10 +469,8 @@ fn crate_release_observation_refuses_ci_before_database_creation() {
 
 #[test]
 fn release_sync_refuses_ci_before_database_creation() {
-    let path = std::env::temp_dir().join(format!(
-        "repotidy-blocked-sync-{}.db",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("repotidy-blocked-sync-{}.db", std::process::id()));
     assert!(!path.exists());
     let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
         .args(["release", "sync"])

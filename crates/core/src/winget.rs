@@ -2397,7 +2397,10 @@ mod tests {
 
     #[test]
     fn custom_update_plan_withholds_overlapping_or_blocked_candidates() {
-        for candidate in [serde_json::json!({"version":"2"}), serde_json::json!("formula")] {
+        for candidate in [
+            serde_json::json!({"version":"2"}),
+            serde_json::json!("formula"),
+        ] {
             for state in [
                 "overlapping_pull_review_required",
                 "unchanged",

@@ -961,7 +961,12 @@ mod remote_tests {
         let url = "https://github.com/fixture/repo.git";
         assert!(authenticated_read_args(&["ls-remote", "--refs", "--", url]));
         assert!(authenticated_read_args(&[
-            "clone", "--mirror", "--no-local", "--", url, "mirror.git"
+            "clone",
+            "--mirror",
+            "--no-local",
+            "--",
+            url,
+            "mirror.git"
         ]));
         assert!(!authenticated_read_args(&["push", "--mirror", url]));
         for hostile in [
@@ -971,7 +976,12 @@ mod remote_tests {
             "https://github.com/fixture/repo.git?query",
             "file:///fixture/repo.git",
         ] {
-            assert!(!authenticated_read_args(&["ls-remote", "--refs", "--", hostile]));
+            assert!(!authenticated_read_args(&[
+                "ls-remote",
+                "--refs",
+                "--",
+                hostile
+            ]));
         }
     }
 
