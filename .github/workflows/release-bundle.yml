@@ -107,6 +107,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-${{ matrix.target }}
+          overwrite: ${{ github.run_attempt > 1 }}
           path: release-out/
           if-no-files-found: error
   assemble:
@@ -142,6 +143,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verified-release-bundle
+          overwrite: ${{ github.run_attempt > 1 }}
           path: dist/
           if-no-files-found: error
   native-package-validation:
@@ -182,6 +184,7 @@ jobs:
         if: always()
         with:
           name: release-native-validation-${{ matrix.target }}
+          overwrite: ${{ github.run_attempt > 1 }}
           path: release-native-evidence/
           if-no-files-found: error
   cargo-package-rehearsal:
@@ -198,6 +201,7 @@ jobs:
         if: always()
         with:
           name: cargo-package-rehearsal
+          overwrite: ${{ github.run_attempt > 1 }}
           path: cargo-release-evidence/
           if-no-files-found: error
   provenance:
@@ -232,6 +236,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-attestation-verification
+          overwrite: ${{ github.run_attempt > 1 }}
           path: verified/
           if-no-files-found: error
   draft-release:
