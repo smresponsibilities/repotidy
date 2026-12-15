@@ -1,5 +1,13 @@
 # Handoff
 
+## Current handoff — locked V1 closure
+
+[CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
+
+45/45 engineering criteria accepted within locked synthetic V1 scope; five owner/distribution criteria remain open and eight remain deferred. Historical 58-row grades remain unchanged. No release, live owner testing, automatic deletion, global completeness or publication authority is implied. Next: successor CI, private D1/D2/D3 per [owner checklist](OWNER_DOGFOOD.md), release checksums and provenance, explicit merge/publication approval. Do not restart feature expansion or competitor research. Owner increased documentation/verification push budget.
+
+Historical handoff follows.
+
 Initial design branch created from empty repository with minimal README base. No application code, CI or destructive tests. Public docs intentionally omit actual account inventory and private contribution information. Read RESEARCH and COMPETITORS for source grades, WONDERPILL for actual skill provenance, IMPLEMENTATION_PLAN for tickets.
 
 Next actions: close P0 competitor pinned-source/runtime and independent demand evidence gaps; test environment must have isolated credentials. Capture exact adoption/license/activity and issues; compare code paths. Verify org-owned fork behavior using authorized disposable account only. Prototype Rust dependencies and schema with mock APIs; implement P1 read-only binary before any mutations. No automatic local cleanup, no live tests on owner's repos. Do not merge without review. No license decision yet. Record branch head and compare in PR; update handoff when implementation begins.

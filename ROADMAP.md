@@ -48,3 +48,10 @@ Wave 3 pre-push review: require 34 GET requests per integrated sync, one histori
 Wave 3 handoff: owner requests continued work without waiting for predecessor CI. Queue one successor while retaining all certification requirements; do not infer predecessor or successor PASS from queued runs. Full-CI concurrency does not cancel an already running run. Fifth push uses the remaining budget except one final correction. No merge/tag/publication.
 
 Final budgeted correction: fixed owner smoke working-directory shadowing. Local Python subprocess stub reproduced the old failure (FileNotFoundError after fixture cleanup); corrected runner completed all seven commands with a sanitized environment, and Python compilation passed. This verifies harness behavior only, not the Rust binary. All existing CI checks remain mandatory. Sixth push exhausts the locked budget; no further push or release without explicit authorization.
+
+
+## Owner-authorized closure budget increase
+
+Additional documentation and verification pushes authorized. [CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
+
+45/45 engineering criteria accepted within locked synthetic V1 scope; five owner/distribution criteria remain open and eight remain deferred. Historical 58-row grades remain unchanged. No release, live owner testing, automatic deletion, global completeness or publication authority is implied. No additional feature expansion planned. Remaining: successor certification, D1/D2/D3, release asset SHA-256 and build provenance, explicit merge/tag/publication decision and distribution. No release authority inferred from budget increase.

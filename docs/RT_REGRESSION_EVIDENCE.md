@@ -146,3 +146,32 @@ Credential successor: session-token writes require exact readback from a freshly
 ## Locked V1 Wave 2/3 reconciliation
 
 [CI #628 candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49620878974/job/152815502192) executed 388 ordinary tests, including changed earlier component refusal, registered protected paths and secret-name warnings, authenticated Git boundary, and TUI/MCP release scope/authority refusal. 75 synthetic refusal/offline cases and positive controls passed. RT-C19 has additional metadata-only redaction evidence, not secret-absence proof. RT-C20 is legacy migration N/A for locked V1 (original historical case retained). RT-U16 pruning is excluded, not passed; no prune route. RT-U25 human external pilot remains deferred, owner dogfood separate. Existing signed/partial clone case limitations remain intact. Wave 3 integrates provider acquisition and persistence in one mandatory fixture and executes the owner offline smoke in candidate CI; execution not yet verified. No status change merely from authored tests.
+
+
+## Final exact #630 V1 case disposition
+
+[CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
+
+All 54 canonical cases and all 53 rows with executable references checked against successful log entries. U16's related recovery test is not pruning evidence. Original grades retained: 18 PASS, 34 PARTIAL, 1 NOT RUN, 1 BLOCKED. All 36 non-PASS cases explicitly accounted for:
+
+| RT case IDs (prefix RT-) | Residual V1 disposition |
+|---|---|
+| C02, C06 | Bounded identity/pagination; renamed PR-head and >10 associated PRs direct fixtures remain unproven. |
+| C07, U03, U15, U19 | Selected refs, single-branch and distinct-remotes fixtures; global unpushed-work orchestration and complete remote coverage not certified. |
+| C09, C10 | Selected encrypted artifacts and rehearsal; full provider history, identity restoration and LFS coverage not promised. |
+| C13, U04, U23 | Synthetic account binding and endpoint failure evidence; live account testing owner-only. |
+| C14 | Synthetic recurring obligations; real D1/D2 separate. |
+| C16, C17, U16 | Read-only boundary verified; destructive dry run, permission race and pruning excluded; U16 stays NOT RUN. |
+| C18, U13 | Four supported native targets pass; unsupported architectures excluded; public channel installation separate. |
+| C19, C20 | Targeted redaction and name-only warnings; no OS-wide security assertion; legacy migration N/A. |
+| U06, U07, U08, U09 | Bounded read-only projections; complete interactive expansion/autocomplete, reviewer-effort inference and persistent dismissal not advertised. |
+| U10, U11, U27, U28 | Buffer selection, scope, resize, theme and terminal lifecycle; suspend/resume, all-view persistence, physical contrast and human preferences unproven. |
+| U12 | Hostile provider title/ref inert; arbitrary custom shell bindings unsupported. |
+| U17, U21 | Git child errors and scoped discovery tested; full error matrix and individual installed discovery artifacts not independently inspected. |
+| U20 | Signed Git capture and exact-ref evidence; signed-log UI not promised; paid signing deferred. |
+| U22 | GitHub invalid archived field fails closed; GitLab unsupported. |
+| U25, U26 | External pilot and independent demand deferred; D1/D2/D3 separate. |
+| U29 | Mock package rename and overlap; external submission requires distribution approval. |
+| U31 | Binding regression passes; final tagged binaries/checksums/provenance remain pending. |
+
+Criterion 13.3 accepted within locked V1 mapping and truthful documentation scope; no historical grade promoted. Owner testing and distribution separate.

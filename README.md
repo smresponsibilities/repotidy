@@ -51,7 +51,9 @@ Keep databases and capture scratch private. Never put a real token or wrapping k
 
 [PR #14](https://github.com/smresponsibilities/repotidy/pull/14) · [CI](https://github.com/smresponsibilities/repotidy/actions) · [production acceptance scorecard](docs/PRODUCTION_ACCEPTANCE_SCORECARD.md) · [RT regression evidence](docs/RT_REGRESSION_EVIDENCE.md).
 
-Wave 1: [CI #627](https://github.com/smresponsibilities/repotidy/actions/runs/49552062759), 24/24 successful jobs. Wave 2: [CI #628](https://github.com/smresponsibilities/repotidy/actions/runs/49620878974), Linux candidate passed 388 ordinary tests; full certification must be verified separately. Neither predecessor run certifies this revision. Current evidence and pending gates are in the scorecard, not inferred from feature names.
+[CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
+
+45/45 engineering criteria accepted within locked synthetic V1 scope; five owner/distribution criteria remain open and eight remain deferred. Historical 58-row grades remain unchanged. No release, live owner testing, automatic deletion, global completeness or publication authority is implied. See the [scorecard](docs/PRODUCTION_ACCEPTANCE_SCORECARD.md).
 
 All four native targets, application credentials, browser, security and competitor fixture families must pass on the same candidate. Synthetic CI only; owner performs D1/D2/D3 locally. SHA-256 and build provenance attestation are distribution targets, not an assertion that attestation has been published. Paid signing/notarization and remote mutation are deferred. No merge, tag or public distribution without owner decision.
 

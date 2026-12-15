@@ -1,5 +1,13 @@
 # Unpublished candidate release notes — read-only alpha review
 
+## Current V1 release candidate — supersedes historical certification statements
+
+[CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
+
+45/45 engineering criteria accepted within locked synthetic V1 scope; five owner/distribution criteria remain open and eight remain deferred. Historical 58-row grades remain unchanged. No release, live owner testing, automatic deletion, global completeness or publication authority is implied. Four native CI artifacts available; API-reported aggregate archive SHA-256 for artifact 16934527301 is fef754e278dbb0f62850f450c34cf8427af1667ffebff9f4a35df8eec528e820. Not independent binary rehash or signed release provenance. Current workflow tree has no dedicated production release workflow; baseline provenance is not a release pipeline. Prepare tag-bound build, per-asset SHA256SUMS and build attestations before distribution. Do not present unsigned CI fixtures as public installers. D1/D2/D3 and explicit release approval pending.
+
+Historical notes follow.
+
 This is a draft for owner review, not a GitHub release, announcement or package publication. Certified branch: `f4b97ac231e9cc985c1b6bbc7a254d0d3a7bf434` (tested merge `9ce5f6bbab8949e3b01bfe7b5c44693df5df36c2`, identical tree `3d4f9a6bd248789054adb2e7c26b6227fd8761da`); [21/21 automation jobs](https://github.com/smresponsibilities/repotidy/actions/runs/48965660368). Linux ordinary 294 tests, macOS 293 each, Windows 291; all ordinary executed tests passed, with separate native interruption tests passed on all four targets. Fixture-only checksums, SBOM, advisory/license scan and native install/launch/rollback/removal completed. No production code signature or notarization.
 
 ## Implemented and tested scope

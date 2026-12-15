@@ -6,6 +6,24 @@ Evidence branch `8257c0b109c61c5f48e44cc253e15a88a308002a`, tested GitHub synthe
 
 **Latest certification overlay (CI #623):** [24/24 successful jobs](https://github.com/smresponsibilities/repotidy/actions/runs/49513718783) at PR head `581c76832a7e04a73a41673e8a444c6b2b70e028`, including all four native platforms, application credentials, browser, security, six comparator jobs and final certification. This supersedes earlier pending-CI statements for that tested candidate, not individual historical row evidence. Five case-level NOT RUN entries now have scoped PARTIAL evidence in [RT regression evidence](RT_REGRESSION_EVIDENCE.md). No compound status changes until remaining compound requirements are independently reconciled; human/owner/external gates remain open.
 
+
+## Final locked-V1 engineering acceptance — CI #630
+
+[CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
+
+**45/45 engineering criteria accepted within locked synthetic V1 scope; five owner/distribution criteria remain open and eight remain deferred. Historical 58-row grades remain unchanged. No release, live owner testing, automatic deletion, global completeness or publication authority is implied.**
+
+| Criterion | Scoped disposition |
+|---|---|
+| 8.2 | PASS — registered protection, metadata-only secret warnings; no remote enumeration. |
+| 8.4 | PASS — authenticated Git boundary and refusal trace; application boundary only. |
+| 9.1 | PASS — changed earlier component refuses manifest publication; no atomic/provider freshness claim. |
+| 10.3 | PASS — integrated five-channel acquisition/persistence and failure isolation; no submission authority. |
+| 11.2 | PASS — TUI/MCP refuse wrong scope and asserted authority; historical semantics only. |
+| 13.3 | PASS — feature contract, all 54 cases mapped and [residual dispositions](RT_REGRESSION_EVIDENCE.md); no safe-delete claim. |
+
+Supersedes 39/45 and pending-Wave-3 historical statements for the tested revision only. Owner D1/D2/D3, release checksums/provenance, merge and publication approval pending. [PR reconciliation](https://github.com/smresponsibilities/repotidy/pull/14#issuecomment-7752482879).
+
 ## Locked V1 scope (owner directive, 2026-12-15)
 
 Read-only GitHub, encrypted backups and offline preparation; CLI/TUI/MCP; five release channels (GitHub Releases, WinGet, Scoop, Homebrew, crates.io); registered local paths/devices only. Synthetic CI only. Owner dogfoods locally; no external pilot. Legacy credential migration is N/A (no shipped predecessor). No additional OS syscall-tracing harnesses or competitor benchmark expansion. Paid signing/notarization deferred; SHA-256 plus build provenance attestation is the V1 distribution target.
