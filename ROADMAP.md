@@ -26,3 +26,13 @@ P4 local discovery precedes deletion policy; P5 recovery precedes every destruct
 ## Executable GitHub epic roadmap (2026-12-10)
 
 See [DELIVERY_EPICS.md](docs/DELIVERY_EPICS.md) for 12 actual GitHub issues #2–#13, RT-001–018 mapping, dependencies, release train, acceptance gates and fresh source evidence. Promote one real read-only WinGet observation to alpha (F25); all other channel adapters may follow. E01 native foundation -> E02 identity -> E03 ledger -> E04 PR actions and E05 obligations (parallel) -> E06 pilot/alpha and E12 native package slice. E07 retention -> E08 recovery; E09/E10 later read workflows; E11 optional restricted mutation. E12 applies to each shipped slice, not blocked by unshipped mutation. Proposed versions only; no dates, releases or passing tests claimed. This execution dependency refinement supersedes conflicting earlier all-or-nothing P0/RT-018 dependencies without closing those evidence requirements.
+
+## Locked V1 completion plan — supersedes prior expansion (2026-12-15)
+
+V1 is read-only plus encrypted backup and offline preparation. CLI/TUI/MCP only. Keep the existing five release channels and explicitly registered local paths/devices; unavailable is unknown. Synthetic CI only; owner runs D1/D2/D3 locally. Legacy credential migration N/A. Freeze benchmark expansion and external pilot. All remote mutations and approval/rehearsal expansion deferred to V2; paid signing/notarization deferred. V1 distribution target: SHA-256 and GitHub Actions build provenance attestation, subject to platform/repository availability and owner approval.
+
+1. Core intelligence: PR lifecycle/action oracle, five-channel release reconciliation and duplicate review, positive read-only transport/subprocess checks.
+2. Retention, freshness and parity: local registered paths, pre/post capture evidence, read-only secret warning, canonical CLI/TUI/MCP semantics.
+3. README truth pass, short owner dogfood script and green CI. No more than one coherent push per wave, max three. Do not merge, tag or publish without owner decision.
+
+Track V1 engineering separately from owner/distribution and deferred criteria in the production scorecard. No new competitor timing or OS-specific tracing gates.

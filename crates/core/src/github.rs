@@ -26,6 +26,23 @@ pub fn valid_author_prefix(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 const HOST: &str = "github.com";
+const REVIEW_THREADS_QUERY: &str = "query ReviewThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){fullDatabaseId nameWithOwner pullRequest(number:$number){fullDatabaseId number headRefOid state isDraft reviewThreads(first:50,after:$cursor){totalCount nodes{id isResolved isOutdated} pageInfo{hasNextPage endCursor}}}}}";
+const REVIEW_THREAD_COMMENTS_QUERY: &str = "query ReviewThreadComments($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{id isResolved isOutdated repository{fullDatabaseId} pullRequest{fullDatabaseId number headRefOid state isDraft} comments(first:50,after:$cursor){totalCount nodes{fullDatabaseId pullRequest{fullDatabaseId}} pageInfo{hasNextPage endCursor}}}}}";
+
+fn read_query_allowed(body: &serde_json::Value) -> bool {
+    body.as_object().is_some_and(|fields| fields.len() == 2)
+        && body["variables"].is_object()
+        && matches!(
+            body["query"].as_str(),
+            Some(
+                PERSONAL_INVENTORY
+                    | ORGANIZATION_INVENTORY
+                    | ORGANIZATION_MEMBERSHIPS
+                    | REVIEW_THREADS_QUERY
+                    | REVIEW_THREAD_COMMENTS_QUERY
+            )
+        )
+}
 
 #[derive(Deserialize)]
 struct Actor {
@@ -699,6 +716,11 @@ impl Github {
         accept: &'static str,
     ) -> Result<reqwest::blocking::Response, Failure> {
         self.validate_origin(&url)?;
+        if query.is_some_and(|body| !read_query_allowed(body))
+            || (query.is_some() && url != self.endpoint("graphql")?)
+        {
+            return Err(Failure::Forbidden);
+        }
         if let Some(reason) = self.request_progress().stopped {
             self.stopped.set(Some(reason));
             return Err(reason);
@@ -857,7 +879,6 @@ impl Github {
         number: u64,
         cursor: Option<&str>,
     ) -> Result<serde_json::Value, Failure> {
-        const QUERY: &str = "query ReviewThreads($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){fullDatabaseId nameWithOwner pullRequest(number:$number){fullDatabaseId number headRefOid state isDraft reviewThreads(first:50,after:$cursor){totalCount nodes{id isResolved isOutdated} pageInfo{hasNextPage endCursor}}}}}";
         if !crate::inventory::valid_path(path)
             || number == 0
             || number > i32::MAX as u64
@@ -867,7 +888,7 @@ impl Github {
         }
         let (owner, name) = path.split_once('/').ok_or(Failure::InvalidPath)?;
         let body = serde_json::json!({
-            "query":QUERY,
+            "query":REVIEW_THREADS_QUERY,
             "variables":{"owner":owner,"name":name,"number":number,"cursor":cursor}
         });
         let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
@@ -880,7 +901,6 @@ impl Github {
         id: &str,
         cursor: Option<&str>,
     ) -> Result<serde_json::Value, Failure> {
-        const QUERY: &str = "query ReviewThreadComments($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{id isResolved isOutdated repository{fullDatabaseId} pullRequest{fullDatabaseId number headRefOid state isDraft} comments(first:50,after:$cursor){totalCount nodes{fullDatabaseId pullRequest{fullDatabaseId}} pageInfo{hasNextPage endCursor}}}}}";
         if id.is_empty()
             || id.len() > 512
             || id.chars().any(char::is_control)
@@ -889,7 +909,7 @@ impl Github {
             return Err(Failure::InvalidPath);
         }
         let body = serde_json::json!({
-            "query":QUERY,
+            "query":REVIEW_THREAD_COMMENTS_QUERY,
             "variables":{"id":id,"cursor":cursor}
         });
         let response = self.request_with_query(self.endpoint("graphql")?, None, Some(&body))?;
@@ -2726,6 +2746,35 @@ mod tests {
     }
 
     #[test]
+    fn transport_accepts_only_fixed_read_queries_at_graphql_endpoint() {
+        let m = mock(vec![pr_actor(), deep_empty(), deep_empty()]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let url = client.endpoint("graphql").unwrap();
+        let valid = serde_json::json!({
+            "query": PERSONAL_INVENTORY, "variables": {"cursor": null}
+        });
+        for query in [
+            serde_json::json!({"query":"mutation { deleteRepository }","variables":{}}),
+            serde_json::json!({"query":format!("{PERSONAL_INVENTORY} mutation X {{ deleteRepository }}"),"variables":{}}),
+            serde_json::json!({"query":PERSONAL_INVENTORY,"variables":null}),
+            serde_json::json!({"query":PERSONAL_INVENTORY,"variables":{},"operationName":"X"}),
+        ] {
+            assert!(matches!(
+                client.request_with_query(url.clone(), None, Some(&query)),
+                Err(Failure::Forbidden)
+            ));
+        }
+        assert!(matches!(
+            client.request_with_query(client.endpoint("user").unwrap(), None, Some(&valid)),
+            Err(Failure::Forbidden)
+        ));
+        client.get::<serde_json::Value>(client.endpoint("user").unwrap()).unwrap();
+        assert!(client.request_with_query(url, None, Some(&valid)).is_ok());
+        let trace = m.handle.join().unwrap();
+        assert_eq!(trace, ["GET /user HTTP/1.1", "GET /user HTTP/1.1", "POST /graphql HTTP/1.1"]);
+    }
+
+    #[test]
     fn shared_request_budget_counts_auth_and_actual_network_attempts() {
         let m = mock(vec![
             pr_actor(),
@@ -4278,31 +4327,57 @@ mod tests {
             "total_count":1,"check_runs":[{"id":1,"head_sha":"c".repeat(40),
             "status":"waiting","conclusion":null}]
         }));
-        for reopened in [false, true] {
+        for (reopened, renamed, incomplete, stale) in [
+            (false, false, false, false),
+            (true, false, false, false),
+            (true, true, true, true),
+        ] {
             let mut current = parent.clone();
+            let mut current_child = child.clone();
+            if renamed {
+                current["head"]["ref"] = "parent-renamed".into();
+                current_child["base"]["ref"] = "parent-renamed".into();
+            }
             if !reopened {
                 current["state"] = "closed".into();
                 current["draft"] = false.into();
             }
-            let m = mock(vec![
+            let mut responses = vec![
                 pr_actor(),
-                search_page(2, false, vec![search_item(7), search_item(8)]),
+                search_page(2, incomplete, vec![search_item(7), search_item(8)]),
                 deep_json(current),
-                deep_json(child.clone()),
-                waiting.clone(),
+                deep_json(current_child.clone()),
+                if stale {
+                    evidence_check(&"a".repeat(40), "failure")
+                } else {
+                    waiting.clone()
+                },
                 deep_json(serde_json::json!({
                     "sha":"c".repeat(40),"total_count":0,"statuses":[]
                 })),
                 evidence_reviews(vec![]),
-                deep_json(child.clone()),
-                (403, String::new(), String::new()),
-            ]);
+            ];
+            if !stale {
+                responses.extend([
+                    deep_json(current_child),
+                    (403, String::new(), String::new()),
+                ]);
+            }
+            let m = mock(responses);
             let client = Github::connect_at("fixture-only", m.base).unwrap();
             let report = client.attention_queue(10);
             let row = &report["rows"][1];
-            assert_eq!(row["action"], "observed_head_deployment_waiting");
+            let expected = if stale {
+                "insufficient_evidence"
+            } else {
+                "observed_head_deployment_waiting"
+            };
+            assert_eq!(row["action"], expected);
             assert_eq!(row["actor"], "unknown");
-            assert_eq!(row["action_source"], "check");
+            assert_eq!(row["action_source"], if stale { "pull" } else { "check" });
+            assert_eq!(report["search_failure"].is_string(), incomplete || !reopened);
+            assert_eq!(report["absence_proven"], false);
+            assert_eq!(report["remote_mutation"], false);
             assert_eq!(row["deployment_approver_known"], false);
             assert_eq!(row["merge_authorized"], false);
             let edge = report["stack_graph"]["rows"]
@@ -4327,11 +4402,11 @@ mod tests {
             .unwrap();
             assert_eq!(
                 historical["rows"][1]["historical_action"],
-                "observed_head_deployment_waiting"
+                expected
             );
             assert_eq!(historical["rows"][1]["merge_authorized"], false);
             let trace = m.handle.join().unwrap();
-            assert_eq!(trace.len(), 9);
+            assert_eq!(trace.len(), if stale { 7 } else { 9 });
             assert!(trace.iter().all(|line| line.starts_with("GET ")));
         }
     }

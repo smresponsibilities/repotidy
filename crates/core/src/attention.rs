@@ -262,6 +262,35 @@ mod tests {
     }
 
     #[test]
+    fn action_golden_table_preserves_actor_reason_source_and_head() {
+        for (check, review, thread, actor, reason, source) in [
+            (Check::Passed, Review::Waiting, false, Actor::Maintainer, Reason::AwaitingReview, Source::Review),
+            (Check::Passed, Review::Approved, false, Actor::None, Reason::Approved, Source::Review),
+            (Check::Passed, Review::ChangesRequested, false, Actor::Contributor, Reason::ReviewRequested, Source::Review),
+            (Check::Failed(Actor::Unknown), Review::Waiting, true, Actor::Contributor, Reason::ThreadRequested, Source::Thread),
+            (Check::Failed(Actor::Unknown), Review::Waiting, false, Actor::Unknown, Reason::ExactHeadCheckFailed, Source::Check),
+            (Check::Running, Review::Waiting, false, Actor::Automation, Reason::ExactHeadCheckRunning, Source::Check),
+            (Check::Approval(Actor::Unknown), Review::Waiting, false, Actor::Unknown, Reason::WorkflowApproval, Source::Check),
+            (Check::Unknown, Review::Approved, false, Actor::Unknown, Reason::IncompleteEvidence, Source::Pull),
+        ] {
+            let mut pr = healthy();
+            pr.check = Some(obs(check));
+            pr.review = Some(obs(review));
+            pr.unresolved_contributor_request = Some(obs(thread));
+            assert_eq!(
+                action(&pr),
+                Action {
+                    actor,
+                    reason,
+                    source,
+                    observed_at: if source == Source::Pull { 95 } else { 90 },
+                    head: pr.head.clone(),
+                }
+            );
+        }
+    }
+
+    #[test]
     fn stale_and_old_head_never_assign_wrong_actor() {
         let mut pr = healthy();
         pr.check = Some(Observation {

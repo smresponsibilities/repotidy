@@ -2295,6 +2295,7 @@ mod tests {
     #[test]
     fn publication_and_submission_followups_preserve_exact_decisions_across_channels() {
         for channel in [
+            Channel::GitHubReleases,
             Channel::Scoop,
             Channel::Homebrew,
             Channel::WinGet,

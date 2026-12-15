@@ -6,6 +6,20 @@ Evidence branch `8257c0b109c61c5f48e44cc253e15a88a308002a`, tested GitHub synthe
 
 **Latest certification overlay (CI #623):** [24/24 successful jobs](https://github.com/smresponsibilities/repotidy/actions/runs/49513718783) at PR head `581c76832a7e04a73a41673e8a444c6b2b70e028`, including all four native platforms, application credentials, browser, security, six comparator jobs and final certification. This supersedes earlier pending-CI statements for that tested candidate, not individual historical row evidence. Five case-level NOT RUN entries now have scoped PARTIAL evidence in [RT regression evidence](RT_REGRESSION_EVIDENCE.md). No compound status changes until remaining compound requirements are independently reconciled; human/owner/external gates remain open.
 
+## Locked V1 scope (owner directive, 2026-12-15)
+
+Read-only GitHub, encrypted backups and offline preparation; CLI/TUI/MCP; five release channels (GitHub Releases, WinGet, Scoop, Homebrew, crates.io); registered local paths/devices only. Synthetic CI only. Owner dogfoods locally; no external pilot. Legacy credential migration is N/A (no shipped predecessor). No additional OS syscall-tracing harnesses or competitor benchmark expansion. Paid signing/notarization deferred; SHA-256 plus build provenance attestation is the V1 distribution target.
+
+The original 58 rows remain an auditable historical register. Do not count deferred criteria as passed. Separate the V1 engineering gate from owner/distribution decisions:
+
+| Gate | IDs / count | Baseline |
+|---|---|---|
+| V1 engineering | 45 (all original IDs except the two groups below) | 35 PASS, 10 PARTIAL; original scoped fixture grades retained |
+| Owner / distribution gates | 2.5, 7.3, 7.4, 13.2, 13.5 | 2 PARTIAL, 3 BLOCKED; owner dogfood, release decision, checksums/attestation and publication approval |
+| Deferred (not failed or passed) | 5.4, 7.2, 10.5, 12.1–12.5 | 8; freeze benchmark results, external pilot and controlled mutations outside V1 |
+
+The ten V1 engineering partials are 5.1, 5.3, 6.4, 8.2, 8.4, 9.1, 10.1, 10.3, 11.2, 13.3. Practical 8.4 scope is the application transport/subprocess boundary plus existing Linux/unit evidence, not an OS-wide security attestation. Keep unknown devices and stale/ambiguous observations fail-closed. No scope reclassification grants release, merge, publication or mutation authority.
+
 | ID | Required behavior | Implementation/test location | Exact executable test or job | Evidence | Evidence SHA | Status | Remaining limitation / verified scope | Close? |
 |---|---|---|---|---|---|---|---|---|
 | 2.1 | cargo fmt --all -- --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; cargo build --release --locked at same commit. | `crates/cli/tests/cli.rs` | `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --workspace --release --locked` | [candidate](https://github.com/smresponsibilities/repotidy/actions/runs/48942941070/job/150531991090) | 8257c0b109c6 | PASS | All exact-tree candidate fmt, Clippy, locked tests and release build passed. | Yes — tested scope |

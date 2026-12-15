@@ -1686,12 +1686,15 @@ impl Github {
             &destination.file,
         )?;
         let state = reconcile_destination(&result["preview"], &before, &after, destination)?;
+        let mut result = result;
+        let candidate_retained = retain_update_candidate(&mut result, state);
         Ok(serde_json::json!({
             "schema_version":1,
             "completeness":"partial",
             "state":state,
             "verified_preview":result,
             "destination":after,
+            "candidate_retained":candidate_retained,
             "existing_definition_binding_verified":true,
             "destination_observations_agree":true,
             "duplicate_absence_proven":false,
@@ -1700,6 +1703,13 @@ impl Github {
             "remote_mutation":false
         }))
     }
+}
+
+fn retain_update_candidate(result: &mut serde_json::Value, state: &str) -> bool {
+    if state != "manual_candidate_review" {
+        result["preview"]["candidate"] = serde_json::Value::Null;
+    }
+    !result["preview"]["candidate"].is_null()
 }
 
 fn apply_winget_overlap_review(
@@ -2357,6 +2367,24 @@ mod tests {
             validate_preview_binding(&preview, &changed),
             Err(Failure::EvidenceChanged)
         );
+    }
+
+    #[test]
+    fn custom_update_plan_withholds_overlapping_or_blocked_candidates() {
+        for candidate in [serde_json::json!({"version":"2"}), serde_json::json!("formula")] {
+            for state in [
+                "overlapping_pull_review_required",
+                "unchanged",
+                "downgrade_refused",
+                "same_version_checksum_conflict",
+                "manual_candidate_review",
+            ] {
+                let mut report = serde_json::json!({"preview":{"candidate":candidate.clone()}});
+                let retained = retain_update_candidate(&mut report, state);
+                assert_eq!(retained, state == "manual_candidate_review");
+                assert_eq!(report["preview"]["candidate"].is_null(), !retained);
+            }
+        }
     }
 
     #[test]
