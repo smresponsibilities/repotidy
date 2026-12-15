@@ -47,6 +47,7 @@ jobs:
           set -euo pipefail
           python ci/release_bundle.py test
           python ci/distribution_candidates.py test
+          python ci/test_release_native_helpers.py
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

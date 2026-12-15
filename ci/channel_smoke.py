@@ -176,6 +176,33 @@ def intel_brew_runner_directory(prefix, evidence):
             )
 
 
+def build_brew_formula(base, archive, files, release_formula):
+    if release_formula is None:
+        formula = (
+            "class RepotidyCiFixture < Formula\n"
+            '  desc "Disposable RepoTidy CI fixture"\n'
+            '  homepage "https://example.invalid/"\n'
+            f'  url "{base}/{archive.name}"\n'
+            '  version "0.1.0"\n'
+            f'  sha256 "{digest(archive)}"\n'
+            "  def install\n"
+            '    bin.install "repotidy"\n'
+            "  end\n"
+            "  test do\n"
+            '    system bin/"repotidy", "--version"\n'
+            "  end\nend\n"
+        )
+    else:
+            formula = release_formula.replace("class Repotidy < Formula", "class RepotidyCiFixture < Formula")
+            assert formula != release_formula
+            for filename in files:
+                pattern = r'https://github\.com/smresponsibilities/repotidy/releases/download/v[0-9.]+/' + re.escape(filename)
+                formula, count = re.subn(pattern, base + "/" + filename, formula)
+                assert count == 1
+            assert "/releases/download/" not in formula
+    return formula
+
+
 def brew_fixture(root, binary, evidence, release_formula=None, release_archives=None):
     name = "repotidy-ci-fixture"
     tap = "repotidy-ci/fixture"
@@ -206,28 +233,7 @@ def brew_fixture(root, binary, evidence, release_formula=None, release_archives=
     assert not (cellar / name).exists()
     with intel_brew_runner_directory(brew_prefix, evidence), serve_exact_files(
             files) as (base, requests):
-        formula = (
-            "class RepotidyCiFixture < Formula\n"
-            '  desc "Disposable RepoTidy CI fixture"\n'
-            '  homepage "https://example.invalid/"\n'
-            f'  url "{base}/{archive.name}"\n'
-            '  version "0.1.0"\n'
-            f'  sha256 "{digest(archive)}"\n'
-            "  def install\n"
-            '    bin.install "repotidy"\n'
-            "  end\n"
-            "  test do\n"
-            '    system bin/"repotidy", "--version"\n'
-            "  end\nend\n"
-        )
-        if release_formula is not None:
-            formula = release_formula.replace("class Repotidy < Formula", "class RepotidyCiFixture < Formula")
-            assert formula != release_formula
-            for filename in files:
-                pattern = r'https://github\.com/smresponsibilities/repotidy/releases/download/v[0-9.]+/' + re.escape(filename)
-                formula, count = re.subn(pattern, base + "/" + filename, formula)
-                assert count == 1
-            assert "/releases/download/" not in formula
+        formula = build_brew_formula(base, archive, files, release_formula)
         (source / "Formula" / (name + ".rb")).write_text(formula, encoding="utf-8")
         (evidence.out / "local-formula.rb").write_text(formula, encoding="utf-8")
         evidence.run("brew-tap-init", ["git", "init", "-q", "-b", "main", source])
