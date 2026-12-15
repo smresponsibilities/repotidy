@@ -222,7 +222,21 @@ fn lock_in_profile(profile: &std::path::Path) -> Result<ProfileWriterGuard, Cred
                 .open(&path)
                 .map_err(|_| CredentialError::Unavailable)?
         }
-        Err(_) => return Err(CredentialError::Unavailable),
+        Err(_) => {
+            // Windows can deny CREATE_NEW for an existing directory rather
+            // than return AlreadyExists. Inspect only metadata; never retry
+            // a failed open or grant access based on this classification.
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if let Ok(meta) = fs::symlink_metadata(&path) {
+                    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+                        return Err(CredentialError::Invalid);
+                    }
+                }
+            }
+            return Err(CredentialError::Unavailable);
+        }
     };
     let file_meta = file.metadata().map_err(|_| CredentialError::Unavailable)?;
     if !file_meta.is_file() || file_meta.len() != 0 {
