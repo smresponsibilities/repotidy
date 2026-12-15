@@ -90,6 +90,10 @@ jobs:
               shutil.copy2("target/release/repotidy", binary)
               installed_cli(binary, "candidate", Path("evidence"))
           PY
+      - name: Execute owner offline smoke (not owner acceptance)
+        run: |
+          set -euo pipefail
+          python ci/owner_dogfood.py "$PWD/target/release/repotidy" | tee evidence/owner-offline-smoke.log
       - name: Mandatory Linux synthetic syscall refusal audit
         run: |
           set -euo pipefail

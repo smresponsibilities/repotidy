@@ -42,3 +42,5 @@ Wave 1: `release sync CONFIG --db ABSOLUTE_DB --token-stdin --json` refreshes th
 Wave 2 candidate: registered local protected paths and metadata-only secret-name warnings; selected artifact digest recheck before manifest publication; authenticated Git clone restricted to its private staging destination; shared historical release scope/authority guard in TUI and MCP. Synthetic regression execution pending. No claim of atomic capture, provider freshness, secret absence or safe retention.
 
 Wave 3 draft: README current-scope truth pass, owner-only offline smoke and D1/D2/D3 checklist, and combined five-channel acquisition-to-store regression using the established authenticated loopback fixtures plus the crates.io reader seam. Pending exact candidate execution; no new criterion promoted from authored tests.
+
+Wave 3 pre-push review: require 34 GET requests per integrated sync, one historical row per channel, unchanged crate observation on failed refresh, and cross-selection isolation. The owner offline smoke is now a required Linux candidate step with a disposable child home and restricted environment. Native and owner gates are unchanged.

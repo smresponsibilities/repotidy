@@ -10,7 +10,7 @@ Run from the repository with Python 3 and an exact candidate executable:
 python ci/owner_dogfood.py ABSOLUTE_EXECUTABLE
 ```
 
-The script checks exit codes, JSON decoding, the registered-root unknown/secret warning boundary, and TUI rendering. It makes only disposable fixture writes and does not request credentials, use real repositories, install packages, or authorize retention. It does not certify D1/D2/D3. A failed case stops the run.
+The script checks exit codes, JSON decoding, the registered-root unknown/secret warning boundary, and TUI rendering in a disposable home and working directory with a restricted child environment. Candidate CI invokes the same smoke on the Linux release binary; this is not owner acceptance. It makes only disposable fixture writes and does not request credentials, use real repositories, install packages, or authorize retention. It does not certify D1/D2/D3. A failed case stops the run.
 
 ## 2. Owner walkthroughs (record separately)
 

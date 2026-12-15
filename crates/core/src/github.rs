@@ -4245,6 +4245,8 @@ mod tests {
             "package":"fixture","version":"1.2.3","declared_archive_sha256":"a".repeat(64),
             "yanked":false
         });
+        let mut prior_registry = None;
+        let mut prior_trace = None;
         for fail_registry in [false, true] {
             let m = mock(responses.clone());
             let provider = Github::connect_at("fixture-only", m.base).unwrap();
@@ -4271,8 +4273,14 @@ mod tests {
                 assert_eq!(report["rows"][4]["failure"], "rate_limited");
             }
             let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), 34);
             assert_eq!(trace.len(), responses.len());
             assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            if let Some(previous) = &prior_trace {
+                assert_eq!(&trace, previous);
+            } else {
+                prior_trace = Some(trace);
+            }
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -4281,12 +4289,36 @@ mod tests {
             let history = store.queue(&provider.scope(), now).unwrap();
             let rows = history["rows"].as_array().unwrap();
             assert_eq!(rows.len(), 5);
-            for row in rows {
+            for channel in [
+                crate::obligations::Channel::GitHubReleases,
+                crate::obligations::Channel::Scoop,
+                crate::obligations::Channel::WinGet,
+                crate::obligations::Channel::Homebrew,
+                crate::obligations::Channel::CratesIo,
+            ] {
+                let channel = serde_json::to_value(channel).unwrap();
+                let row = rows.iter().find(|row| row["channel"] == channel).unwrap();
                 assert_eq!(row["product"], product);
                 assert_eq!(row["live_authority"], false);
                 assert_eq!(row["installation_verified"], false);
                 assert_eq!(row["submission_authorized"], false);
+                assert_eq!(row["remote_mutation"], false);
             }
+            let registry_row = rows
+                .iter()
+                .find(|row| row["scope"] == "historical_crate_unverified_storage")
+                .unwrap();
+            if let Some(previous) = &prior_registry {
+                assert_eq!(&registry_row["input_as_of"], previous);
+            } else {
+                prior_registry = Some(registry_row["input_as_of"].clone());
+            }
+            let mut other = provider.scope();
+            other.selection += 1;
+            assert!(store.queue(&other, now).unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .is_empty());
         }
     }
 
