@@ -33,6 +33,8 @@ V1 is read-only plus encrypted backup and offline preparation. CLI/TUI/MCP only.
 
 1. Core intelligence: PR lifecycle/action oracle, five-channel release reconciliation and duplicate review, positive read-only transport/subprocess checks.
 2. Retention, freshness and parity: local registered paths, pre/post capture evidence, read-only secret warning, canonical CLI/TUI/MCP semantics.
-3. README truth pass, short owner dogfood script and green CI. No more than one coherent push per wave, max three. Do not merge, tag or publish without owner decision.
+3. README truth pass, short owner dogfood script and green CI. One coherent push plus at most one compiler/fmt/Clippy fixup per wave (max six pushes); advance only after green CI. Do not merge, tag or publish without owner decision.
 
 Track V1 engineering separately from owner/distribution and deferred criteria in the production scorecard. No new competitor timing or OS-specific tracing gates.
+
+Wave 1: `release sync CONFIG --db ABSOLUTE_DB --token-stdin --json` refreshes the five explicitly mapped channels into one release store. The JSON config has `github`, `scoop`, `winget`, `brew`, and `crates_io` request objects; the product and release version must agree, and each artifact checksum remains independently specified. Per-channel failures are explicit; observations are non-atomic and do not grant publication or installation authority. CI verification pending.

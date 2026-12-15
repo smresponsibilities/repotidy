@@ -94,6 +94,20 @@ fn ordinary(path: &Path, dir: bool) -> bool {
     }
 }
 
+// Authenticated subprocesses may only read fixed GitHub repository URLs.
+// The destination of a clone is locally constructed by mirror_selected.
+fn authenticated_read_args(args: &[&str]) -> bool {
+    let url = match args {
+        ["ls-remote", "--refs", "--", url]
+        | ["ls-remote", "--symref", "--", url, "HEAD"]
+        | ["clone", "--mirror", "--no-local", "--", url, _] => *url,
+        _ => return false,
+    };
+    url.strip_prefix("https://github.com/")
+        .and_then(|path| path.strip_suffix(".git"))
+        .is_some_and(crate::inventory::valid_path)
+}
+
 struct Runner {
     git: PathBuf,
     scratch: PathBuf,
@@ -117,6 +131,9 @@ impl Runner {
         watch: Option<&Path>,
         authorization: Option<&str>,
     ) -> Result<Vec<u8>, CaptureError> {
+        if authorization.is_some() && (cwd != self.scratch || !authenticated_read_args(args)) {
+            return Err(CaptureError::InvalidSelection);
+        }
         if Instant::now() >= self.deadline {
             return Err(CaptureError::Timeout);
         }
@@ -1076,5 +1093,25 @@ mod windows_tests {
         assert!(git_path(Path::new(r"\\?\UNC\server\share\bundle")).is_err());
         assert!(git_path(Path::new(r"\\?\C:\fixture.\bundle")).is_err());
         assert!(git_path(Path::new(r"C:relative")).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn authenticated_git_boundary_rejects_writes_and_non_github_origins() {
+    let url = "https://github.com/fixture/repo.git";
+    assert!(authenticated_read_args(&["ls-remote", "--refs", "--", url]));
+    assert!(authenticated_read_args(&[
+        "clone", "--mirror", "--no-local", "--", url, "mirror.git"
+    ]));
+    assert!(!authenticated_read_args(&["push", "--mirror", url]));
+    for hostile in [
+        "https://github.com.evil.test/fixture/repo.git",
+        "https://github.com@evil.test/fixture/repo.git",
+        "https://github.com/fixture/../repo.git",
+        "https://github.com/fixture/repo.git?query",
+        "file:///fixture/repo.git",
+    ] {
+        assert!(!authenticated_read_args(&["ls-remote", "--refs", "--", hostile]));
     }
 }

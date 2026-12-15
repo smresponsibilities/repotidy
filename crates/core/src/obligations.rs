@@ -1286,7 +1286,95 @@ fn valid_record_binding(input: &ManualInput, scope: &crate::inventory::Scope) ->
         && input.release.artifact.valid()
 }
 
+/// Explicit same-product, same-version mappings for a five-channel refresh.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseSyncRequest {
+    pub github: GithubReleaseRequest,
+    pub scoop: ScoopReleaseRequest,
+    pub winget: WingetReleaseRequest,
+    pub brew: BrewReleaseRequest,
+    pub crates_io: CrateReleaseRequest,
+}
+
+impl ReleaseSyncRequest {
+    pub fn valid(&self) -> bool {
+        self.github.valid()
+            && self.scoop.valid()
+            && self.winget.valid()
+            && self.brew.valid()
+            && self.crates_io.valid()
+            && self.github.product == self.scoop.product
+            && self.github.product == self.winget.product
+            && self.github.product == self.brew.product
+            && self.github.product == self.crates_io.product
+            && self.github.path == self.scoop.path
+            && self.github.path == self.winget.path
+            && self.github.path == self.brew.path
+            && self.scoop.version == self.winget.version
+            && self.scoop.version == self.brew.version
+            && self.scoop.version == self.crates_io.version
+            && (self.github.tag == self.scoop.version
+                || self.github.tag.strip_prefix('v') == Some(self.scoop.version.as_str()))
+    }
+}
+
+fn sync_channel_reports(
+    mut observe: impl FnMut(Channel) -> Result<serde_json::Value, crate::inventory::Failure>,
+) -> serde_json::Value {
+    let mut rows = Vec::new();
+    let mut observed = 0;
+    for channel in [
+        Channel::GitHubReleases,
+        Channel::Scoop,
+        Channel::WinGet,
+        Channel::Homebrew,
+        Channel::CratesIo,
+    ] {
+        rows.push(match observe(channel) {
+            Ok(evidence) => {
+                observed += 1;
+                serde_json::json!({"channel":channel,"observation":evidence,"failure":null})
+            }
+            Err(failure) => {
+                serde_json::json!({"channel":channel,"observation":null,"failure":failure})
+            }
+        });
+    }
+    serde_json::json!({
+        "schema_version":1,"completeness":"partial","rows":rows,
+        "channels_observed":observed,"channels_requested":5,
+        "atomic_snapshot":false,"installation_verified":false,
+        "submission_authorized":false,"remote_mutation":false
+    })
+}
+
 impl ReleaseStore {
+    /// Refresh all five explicitly mapped channels through their existing
+    /// acquisition and persistent evidence boundaries. A failed observation is
+    /// returned as unknown, never replaced with a historical success.
+    pub fn sync_all(
+        path: &std::path::Path,
+        provider: &crate::github::Github,
+        request: &ReleaseSyncRequest,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        use crate::inventory::Failure;
+        let scope = provider.scope();
+        if !path.is_absolute() || !request.valid() || !valid_scope(&scope) {
+            return Err(Failure::InvalidPath);
+        }
+        let mut report = sync_channel_reports(|channel| match channel {
+            Channel::GitHubReleases => Self::acquire_github(path, provider, &request.github),
+            Channel::Scoop => Self::acquire_scoop(path, provider, &request.scoop),
+            Channel::WinGet => Self::acquire_winget(path, provider, &request.winget),
+            Channel::Homebrew => Self::acquire_brew(path, provider, &request.brew),
+            Channel::CratesIo => Self::acquire_crate(path, &scope, &request.crates_io),
+            Channel::Manual => Err(Failure::InvalidPath),
+        });
+        report["scope"] = serde_json::json!(scope);
+        Ok(report)
+    }
+
     pub fn open(path: &std::path::Path) -> Result<Self, ReleaseStoreError> {
         let mut conn =
             crate::db_guard::open(path, true, true).map_err(|_| ReleaseStoreError::Database)?;
@@ -1852,6 +1940,37 @@ impl ReleaseStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn five_channel_refresh_preserves_failures_and_never_substitutes_history() {
+        use crate::inventory::Failure;
+        let mut calls = Vec::new();
+        let report = sync_channel_reports(|channel| {
+            calls.push(channel);
+            match channel {
+                Channel::WinGet => Err(Failure::SearchIncomplete),
+                Channel::Homebrew => Err(Failure::EvidenceChanged),
+                _ => Ok(serde_json::json!({"decision":{"state":"unknown"}})),
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                Channel::GitHubReleases,
+                Channel::Scoop,
+                Channel::WinGet,
+                Channel::Homebrew,
+                Channel::CratesIo
+            ]
+        );
+        assert_eq!(report["channels_observed"], 3);
+        assert_eq!(report["rows"][2]["failure"], "search_incomplete");
+        assert_eq!(report["rows"][3]["failure"], "evidence_changed");
+        assert!(report["rows"][2]["observation"].is_null());
+        assert!(report["rows"][3]["observation"].is_null());
+        assert_eq!(report["submission_authorized"], false);
+        assert_eq!(report["remote_mutation"], false);
+    }
 
     fn fixture() -> (Mapping, Release, Observation) {
         let product = RepoId::new("github.com", 1).unwrap();

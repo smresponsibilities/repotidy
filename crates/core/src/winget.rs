@@ -1716,7 +1716,10 @@ fn apply_winget_overlap_review(
     report: &mut serde_json::Value,
     overlaps: serde_json::Value,
 ) -> Result<(), Failure> {
-    if report["destination"]["path"] != overlaps["path"] {
+    if report["destination"]["path"].as_str().is_none()
+        || report["destination"]["path"] != overlaps["path"]
+        || overlaps["search_bindings_rechecked"] != true
+    {
         return Err(Failure::EvidenceChanged);
     }
     let hits = overlaps["matching_pulls"]
@@ -2367,6 +2370,29 @@ mod tests {
             validate_preview_binding(&preview, &changed),
             Err(Failure::EvidenceChanged)
         );
+    }
+
+    #[test]
+    fn winget_plan_withholds_candidate_on_overlap_or_incomplete_search() {
+        for (hits, incomplete, partial, expected) in [
+            (vec![7], vec![], false, "historical_overlap_review_required"),
+            (vec![], vec![8], false, "incomplete_history_review_required"),
+            (vec![], vec![], true, "incomplete_history_review_required"),
+        ] {
+            let mut report = serde_json::json!({
+                "destination":{"path":"manifests/f/Fixture/Package/1.0"},
+                "candidate_retained":true,"verified_preview":{"preview":{"files":[{}]}}
+            });
+            let overlaps = serde_json::json!({
+                "path":report["destination"]["path"],"matching_pulls":hits,
+                "incomplete_file_lists":incomplete,"search_incomplete":partial,
+                "search_bindings_rechecked":true
+            });
+            apply_winget_overlap_review(&mut report, overlaps).unwrap();
+            assert_eq!(report["state"], expected);
+            assert_eq!(report["candidate_retained"], false);
+            assert!(report["verified_preview"]["preview"]["files"].is_null());
+        }
     }
 
     #[test]
