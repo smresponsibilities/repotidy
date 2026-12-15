@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import stat
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -31,16 +32,61 @@ def names(version, target):
     return ("repotidy.exe" if windows else "repotidy",
             f"repotidy-{version}-{target}." + ("zip" if windows else "tar.gz"))
 
+def verify_architecture(data, target):
+    """Check native executable headers, not just an archive's declared target."""
+    if target == TARGETS[0]:
+        require(len(data) >= 64 and data[:6] == b'\x7fELF\x02\x01'
+                and struct.unpack_from('<HH', data, 16) in ((2, 62), (3, 62)),
+                'expected Linux ELF64 x86-64 executable')
+    elif target == TARGETS[1]:
+        require(len(data) >= 64 and data[:2] == b'MZ', 'expected Windows PE executable')
+        offset = struct.unpack_from('<I', data, 60)[0]
+        require(64 <= offset <= len(data) - 26 and data[offset:offset + 4] == b'PE\0\0'
+                and struct.unpack_from('<H', data, offset + 4)[0] == 0x8664
+                and struct.unpack_from('<H', data, offset + 24)[0] == 0x20b,
+                'expected Windows PE32+ x64 executable')
+    else:
+        require(target in TARGETS[2:], 'invalid executable target')
+        cpu = 0x0100000c if target == TARGETS[2] else 0x01000007
+        require(len(data) >= 32 and data[:4] == b'\xcf\xfa\xed\xfe'
+                and struct.unpack_from('<I', data, 4)[0] == cpu
+                and struct.unpack_from('<I', data, 12)[0] == 2,
+                'expected native Mach-O executable')
+
+
+def fixture_binary(target):
+    """Header-only synthetic input for archive tests; never executed."""
+    if target == TARGETS[0]:
+        data = bytearray(64)
+        data[:6] = b'\x7fELF\x02\x01'
+        struct.pack_into('<HH', data, 16, 3, 62)
+    elif target == TARGETS[1]:
+        data = bytearray(128)
+        data[:2] = b'MZ'
+        struct.pack_into('<I', data, 60, 64)
+        data[64:68] = b'PE\0\0'
+        struct.pack_into('<H', data, 68, 0x8664)
+        struct.pack_into('<H', data, 88, 0x20b)
+    else:
+        require(target in TARGETS[2:], 'invalid fixture target')
+        data = bytearray(32)
+        data[:4] = b'\xcf\xfa\xed\xfe'
+        struct.pack_into('<I', data, 4, 0x0100000c if target == TARGETS[2] else 0x01000007)
+        struct.pack_into('<I', data, 12, 2)
+    return bytes(data)
+
+
 def package(binary, output, version, target, commit):
     name, archive_name = names(version, target)
     require(SHA.fullmatch(commit), "invalid commit")
     require(binary.name == name and binary.is_file() and not binary.is_symlink(), "invalid executable")
     size = binary.stat().st_size
     require(0 < size <= MAX_BYTES, "invalid executable size")
-    output.mkdir(parents=True, exist_ok=False)
-    archive = output / archive_name
     data = binary.read_bytes()
     require(len(data) == size, "executable size drift")
+    verify_architecture(data, target)
+    output.mkdir(parents=True, exist_ok=False)
+    archive = output / archive_name
     if name.endswith(".exe"):
         info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
         info.external_attr = (stat.S_IFREG | 0o755) << 16
@@ -85,6 +131,7 @@ def verify_archive(archive, receipt):
             require(t.next() is None, "extra TAR member")
     require(len(data) == size and hashlib.sha256(data).hexdigest() == receipt["binary_sha256"],
             "binary digest mismatch")
+    verify_architecture(data, receipt["target"])
 
 def assemble(source, output, version, commit):
     require(VERSION.fullmatch(version) and SHA.fullmatch(commit), "invalid release identity")
@@ -126,7 +173,7 @@ class Tests(unittest.TestCase):
             for target in TARGETS:
                 name, _ = names("0.1.0", target)
                 binary = root / name
-                binary.write_bytes(target.encode())
+                binary.write_bytes(fixture_binary(target))
                 package(binary, source / ("release-" + target), "0.1.0", target, commit)
             assemble(source, root / "out", "0.1.0", commit)
             self.assertEqual(len((root / "out" / "SHA256SUMS").read_text().splitlines()), 4)
@@ -137,6 +184,25 @@ class Tests(unittest.TestCase):
             (source / ("release-" + target) / filename).write_bytes(b"tampered")
             with self.assertRaises(ValueError):
                 assemble(source, root / "bad", "0.1.0", commit)
+
+    def test_architecture_binding(self):
+        for target in TARGETS:
+            data = fixture_binary(target)
+            verify_architecture(data, target)
+            for wrong in TARGETS:
+                if wrong != target:
+                    with self.assertRaises(ValueError):
+                        verify_architecture(data, wrong)
+            for invalid in (b"", data[:6], b"not executable"):
+                with self.assertRaises(ValueError):
+                    verify_architecture(invalid, target)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "repotidy"
+            binary.write_bytes(fixture_binary(TARGETS[3]))
+            with self.assertRaises(ValueError):
+                package(binary, root / "bad", "0.1.0", TARGETS[2], "a" * 40)
+            self.assertFalse((root / "bad").exists())
 
     def test_invalid_inputs(self):
         for v, t in (("../bad", TARGETS[0]), ("0.1.0", "../bad"), ("v0.1.0", TARGETS[0])):

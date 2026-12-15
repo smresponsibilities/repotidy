@@ -2,7 +2,7 @@ name: Release bundle rehearsal and provenance
 on:
   pull_request:
     branches: [main]
-    paths: ['Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/release_bundle.py', 'ci/distribution_candidates.py', 'ci/release_native_validation.py', 'ci/cargo_release_rehearsal.py', 'ci/channel_smoke.py', '.github/workflows/release-bundle.yml']
+    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'crates/**', 'ci/**', 'LICENSE', 'LICENSE.md', 'LICENSE.txt', '.github/workflows/release-bundle.yml']
   workflow_dispatch:
     inputs:
       create_draft:
@@ -12,7 +12,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-bundle-${{ github.ref }}-${{ github.sha }}
+  # Coalesce pending PR rehearsals, but keep manual/tag runs exact and independent.
+  group: release-bundle-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: false
 jobs:
   preflight:
