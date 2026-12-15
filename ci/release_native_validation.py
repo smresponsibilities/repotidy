@@ -1,0 +1,119 @@
+"""Exercise exact release bundle on disposable hosted native runners only."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import tarfile
+import zipfile
+from release_bundle import names, verify_archive, require, hash_file
+from distribution_candidates import generate
+from channel_smoke import (Evidence, require_hosted_runner, run_channels,
+                           scoop_fixture, brew_fixture, serve_exact_files)
+from owner_dogfood import smoke
+
+def winget_portable(root, binary, archive, candidates, evidence):
+    # Fixture identity only; no registry submission or production package ID.
+    manifest_dir = root / "manifests"
+    manifest_dir.mkdir()
+    originals = sorted(candidates.glob("*.yaml"))
+    require(len(originals) == 3, "expected three WinGet files")
+    for path in originals:
+        shutil.copyfile(path, manifest_dir / path.name)
+    evidence.run("winget-release-version", ["winget", "--version"])
+    evidence.run("winget-release-validate", ["winget", "validate", "--manifest", manifest_dir])
+    pkg = "RepoTidy.CIBundle"
+    location = root / "installed"
+    require(not location.exists(), "unexpected existing install path")
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    with serve_exact_files({archive.name: archive}) as (base, requests):
+        installer = manifest_dir / (pkg + ".installer.yaml")
+        original = installer.read_text(encoding="utf-8")
+        expected_url = "https://github.com/smresponsibilities/repotidy/releases/download/"
+        require(original.count(expected_url) == 1, "unexpected installer URL")
+        import re
+        local, count = re.subn(re.escape(expected_url) + r'v[0-9.]+/' + re.escape(archive.name),
+                              base + "/" + archive.name, original)
+        require(count == 1, "installer URL binding mismatch")
+        installer.write_text(local, encoding="utf-8")
+        enabled = attempted = False
+        try:
+            evidence.run("winget-release-local-enable", ["winget", "settings", "--enable", "LocalManifestFiles"], env=env)
+            enabled = True
+            evidence.run("winget-release-local-validate", ["winget", "validate", "--manifest", manifest_dir], env=env)
+            attempted = True
+            evidence.run("winget-release-install", ["winget", "install", "--manifest", manifest_dir,
+                "--scope", "user", "--location", location, "--silent", "--disable-interactivity",
+                "--accept-package-agreements"], env=env)
+            installed = [p for p in location.rglob("repotidy.exe") if p.is_file()]
+            require(len(installed) == 1, "portable executable not uniquely installed in selected location")
+            evidence.verify_binary("winget-release-installed", installed[0], binary)
+            require(any(x["method"] == "GET" and x["status"] in (200,206) for x in requests), "no archive download")
+            evidence.run("winget-release-uninstall", ["winget", "uninstall", "--id", pkg, "--exact",
+                "--scope", "user", "--silent", "--disable-interactivity"], env=env)
+            attempted = False
+            require(not installed[0].exists(), "portable executable remains")
+        finally:
+            if attempted:
+                # Best-effort exact fixture cleanup after a failed installation; original failure stays visible.
+                import subprocess
+                subprocess.run(["winget", "uninstall", "--id", pkg, "--exact", "--scope", "user",
+                                "--silent", "--disable-interactivity"], env=env, check=False, timeout=120)
+            if enabled:
+                evidence.run("winget-release-local-disable", ["winget", "settings", "--disable", "LocalManifestFiles"], env=env)
+            evidence.info["winget_release_requests"] = requests
+
+def main(bundle, target, out):
+    require_hosted_runner()
+    bundle = bundle.resolve()
+    out = out.resolve()
+    out.mkdir(exist_ok=False)
+    evidence = Evidence(out)
+    try:
+        with tempfile.TemporaryDirectory(prefix="repotidy-release-", dir=os.environ["RUNNER_TEMP"]) as tmp:
+            root = Path(tmp)
+            candidates = root / "candidates"
+            generate(bundle, candidates, "MIT", "RepoTidy CI Fixture", "RepoTidy.CIBundle")
+            manifest = json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))
+            require(manifest["commit"] == os.environ["GITHUB_SHA"], "wrong candidate commit")
+            r = next(r for r in manifest["assets"] if r["target"] == target)
+            name, filename = names(manifest["version"], target)
+            archive = bundle / filename
+            verify_archive(archive, r)
+            binary = root / name
+            if name.endswith(".exe"):
+                with zipfile.ZipFile(archive) as z:
+                    binary.write_bytes(z.read(name))
+            else:
+                with tarfile.open(archive, "r:gz") as t:
+                    with t.extractfile(t.next()) as stream:
+                        binary.write_bytes(stream.read(r["binary_size"] + 1))
+                binary.chmod(0o755)
+            require(hash_file(binary) == r["binary_sha256"], "extracted binary digest mismatch")
+            smoke(binary)
+            evidence.info["release_archive_sha256"] = r["archive_sha256"]
+            evidence.info["release_binary_sha256"] = r["binary_sha256"]
+            evidence.info["offline_smoke"] = "passed"
+            if os.name == "nt":
+                scoop = json.loads((candidates / "repotidy.json").read_text(encoding="utf-8"))
+                run_channels(root, evidence, [
+                    ("scoop-release", lambda path: scoop_fixture(path, binary, archive, evidence, scoop)),
+                    ("winget-portable-release", lambda path: winget_portable(path, binary, archive, candidates, evidence)),
+                ])
+            else:
+                formula = (candidates / "repotidy.rb").read_text(encoding="utf-8")
+                archives = [bundle / a["archive"] for a in manifest["assets"] if a["archive"].endswith(".tar.gz")]
+                run_channels(root, evidence, [("homebrew-release", lambda path: brew_fixture(
+                    path, binary, evidence, formula, archives))])
+            evidence.info["target"] = target
+    finally:
+        evidence.report()
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("bundle", type=Path)
+    p.add_argument("target")
+    p.add_argument("output", type=Path)
+    a = p.parse_args()
+    main(a.bundle, a.target, a.output)

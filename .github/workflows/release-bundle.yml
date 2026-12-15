@@ -2,7 +2,7 @@ name: Release bundle rehearsal and provenance
 on:
   pull_request:
     branches: [main]
-    paths: ['ci/release_bundle.py', 'ci/distribution_candidates.py', '.github/workflows/release-bundle.yml']
+    paths: ['Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/release_bundle.py', 'ci/distribution_candidates.py', 'ci/release_native_validation.py', 'ci/cargo_release_rehearsal.py', 'ci/channel_smoke.py', '.github/workflows/release-bundle.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -104,9 +104,65 @@ jobs:
           name: verified-release-bundle
           path: dist/
           if-no-files-found: error
+  native-package-validation:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
+          - {os: windows-2025, target: x86_64-pc-windows-msvc}
+          - {os: macos-15, target: aarch64-apple-darwin}
+          - {os: macos-15-intel, target: x86_64-apple-darwin}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-release-bundle
+          path: dist
+      - name: Find hosted Linux Homebrew
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v brew >/dev/null; then
+            test -x /home/linuxbrew/.linuxbrew/bin/brew
+            echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+          fi
+      - name: Execute actual release archive and native package fixture
+        shell: bash
+        run: python ci/release_native_validation.py dist "$RELEASE_TARGET" release-native-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: release-native-validation-${{ matrix.target }}
+          path: release-native-evidence/
+          if-no-files-found: error
+  cargo-package-rehearsal:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: python ci/cargo_release_rehearsal.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cargo-package-rehearsal
+          path: cargo-release-evidence/
+          if-no-files-found: error
   provenance:
     if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
-    needs: assemble
+    needs: [assemble, native-package-validation, cargo-package-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -131,7 +187,7 @@ jobs:
           set -euo pipefail
           mkdir verified
           for file in dist/*; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --format json > "verified/$(basename "$file").json"
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners --format json > "verified/$(basename "$file").json"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

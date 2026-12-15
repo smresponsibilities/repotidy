@@ -176,15 +176,19 @@ def intel_brew_runner_directory(prefix, evidence):
             )
 
 
-def brew_fixture(root, binary, evidence):
+def brew_fixture(root, binary, evidence, release_formula=None, release_archives=None):
     name = "repotidy-ci-fixture"
     tap = "repotidy-ci/fixture"
     full = tap + "/" + name
     source = root / "tap"
     (source / "Formula").mkdir(parents=True)
     archive = root / "repotidy-0.1.0.tar.gz"
-    with tarfile.open(archive, "w:gz") as stream:
-        stream.add(binary, arcname="repotidy")
+    if release_archives is None:
+        with tarfile.open(archive, "w:gz") as stream:
+            stream.add(binary, arcname="repotidy")
+        files = {archive.name: archive}
+    else:
+        files = {path.name: path for path in release_archives}
     env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1",
                HOMEBREW_NO_INSTALL_CLEANUP="1", HOMEBREW_NO_ENV_HINTS="1",
                HOMEBREW_CACHE=str(root / "brew-cache"))
@@ -201,7 +205,7 @@ def brew_fixture(root, binary, evidence):
     brew_prefix = brew("base-prefix", ["--prefix"]).strip()
     assert not (cellar / name).exists()
     with intel_brew_runner_directory(brew_prefix, evidence), serve_exact_files(
-            {archive.name: archive}) as (base, requests):
+            files) as (base, requests):
         formula = (
             "class RepotidyCiFixture < Formula\n"
             '  desc "Disposable RepoTidy CI fixture"\n'
@@ -216,6 +220,14 @@ def brew_fixture(root, binary, evidence):
             '    system bin/"repotidy", "--version"\n'
             "  end\nend\n"
         )
+        if release_formula is not None:
+            formula = release_formula.replace("class Repotidy < Formula", "class RepotidyCiFixture < Formula")
+            assert formula != release_formula
+            for filename in files:
+                pattern = r'https://github\.com/smresponsibilities/repotidy/releases/download/v[0-9.]+/' + re.escape(filename)
+                formula, count = re.subn(pattern, base + "/" + filename, formula)
+                assert count == 1
+            assert "/releases/download/" not in formula
         (source / "Formula" / (name + ".rb")).write_text(formula, encoding="utf-8")
         (evidence.out / "local-formula.rb").write_text(formula, encoding="utf-8")
         evidence.run("brew-tap-init", ["git", "init", "-q", "-b", "main", source])
@@ -251,7 +263,7 @@ def brew_fixture(root, binary, evidence):
     assert tap not in brew("final-taps", ["tap"]).splitlines()
 
 
-def scoop_fixture(root, binary, archive, evidence):
+def scoop_fixture(root, binary, archive, evidence, release_manifest=None):
     scoop_root = root / "scoop"
     checkout = scoop_root / "apps" / "scoop" / "current"
     checkout.mkdir(parents=True)
@@ -295,17 +307,21 @@ def scoop_fixture(root, binary, archive, evidence):
                     "architecture": {"64bit": {"url": base + "/repotidy.zip",
                                                "hash": digest(archive)}},
                     "bin": "repotidy.exe"}
+        if release_manifest is not None:
+            manifest = json.loads(json.dumps(release_manifest))
+            assert manifest["architecture"]["64bit"]["hash"] == digest(archive)
+            manifest["architecture"]["64bit"]["url"] = base + "/repotidy.zip"
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         (evidence.out / "local-scoop-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         try:
             scoop("version", ["--version"])
             scoop("install", ["install", "--no-update-scoop", "--independent", "--arch", "64bit", manifest_path])
             evidence.verify_binary("scoop-installed", prefix / "current" / "repotidy.exe", binary)
-            assert (prefix / "0.1.0" / "repotidy.exe").is_file()
+            assert (prefix / manifest["version"] / "repotidy.exe").is_file()
             assert any(row["method"] == "GET" for row in requests), requests
             scoop("uninstall", ["uninstall", name, "--purge"])
             assert not (prefix / "current").exists()
-            assert not (prefix / "0.1.0").exists()
+            assert not (prefix / manifest["version"]).exists()
             assert not (scoop_root / "shims" / "repotidy.exe").exists()
         finally:
             if (prefix / "current").exists():
