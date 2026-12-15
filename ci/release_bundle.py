@@ -251,6 +251,7 @@ class Tests(unittest.TestCase):
                 (3, stat.S_IFLNK | 0o755, False),
                 (3, stat.S_IFIFO | 0o755, False),
                 (3, stat.S_IFCHR | 0o755, False),
+                (3, stat.S_IFREG | 0o644, False),
                 (3, stat.S_IFREG | 0o777, False),
                 (3, stat.S_IFREG | 0o4755, False),
                 (0, stat.S_IFREG | 0o755, False),

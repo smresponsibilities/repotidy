@@ -1,0 +1,3 @@
+# Release dispatch
+
+Extends the existing release-bundle rehearsal in PR #14. Draft creation is explicit on exact merged main with matching version, exact owner review SHA (D1/D2/D3 and release-scope review), nonempty owner-approved license, and latest successful full CI for that commit. Four native archive builds, exact per-platform assembly, native package lifecycle tests, Cargo dry run, signed build attestations and readback are unchanged. The tag is created only after gates pass; existing releases are refused. No publication or registry submission is performed. Owner review SHA is an explicit assertion, not proof of owner testing. Candidate-only native fixtures are not public packages.
