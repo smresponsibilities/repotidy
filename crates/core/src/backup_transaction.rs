@@ -66,6 +66,25 @@ pub fn capture_selected(
     capture_selected_formats(snapshot, destination, selected, &[], save)
 }
 
+fn selected_source_digest(path: &Path) -> Result<crate::backup::ArtifactDigest, StreamError> {
+    let meta = fs::symlink_metadata(path).map_err(|_| StreamError::Io)?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    hash_artifact(path, MAX_ARTIFACT).map_err(|error| match error {
+        crate::backup::BackupError::Oversized => StreamError::Oversized,
+        crate::backup::BackupError::DigestMismatch => StreamError::Authentication,
+        _ => StreamError::Io,
+    })
+}
+
 fn capture_selected_formats(
     snapshot: [u8; 32],
     destination: &Path,
@@ -96,7 +115,7 @@ fn capture_selected_formats(
     // Bind the complete selected set before sealing any component.
     let before = selected
         .iter()
-        .map(|(_, source)| hash_artifact(source, MAX_ARTIFACT).map_err(|_| StreamError::Io))
+        .map(|(_, source)| selected_source_digest(source))
         .collect::<Result<Vec<_>, _>>()?;
     private_directory(destination)?;
     crate::backup_stream::sync_directory(destination.parent().ok_or(StreamError::Invalid)?)?;
@@ -116,7 +135,7 @@ fn capture_selected_formats(
     // A change to any earlier component while sealing a later one must not
     // publish a verified manifest. This is not a race-proof snapshot.
     for ((_, source), expected) in selected.iter().zip(&before) {
-        if hash_artifact(source, MAX_ARTIFACT).map_err(|_| StreamError::Io)? != *expected {
+        if selected_source_digest(source)? != *expected {
             return Err(StreamError::Authentication);
         }
     }

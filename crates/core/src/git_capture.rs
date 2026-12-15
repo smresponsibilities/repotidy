@@ -977,6 +977,22 @@ mod remote_tests {
             "mirror.git"
         ]));
         assert!(!authenticated_read_args(&["push", "--mirror", url]));
+        let scratch = tempfile::tempdir().unwrap();
+        let runner = Runner {
+            git: scratch.path().join("never-executed"),
+            scratch: scratch.path().to_path_buf(),
+            deadline: Instant::now() + Duration::from_secs(1),
+            max_bundle: 1024,
+        };
+        assert!(matches!(
+            runner.run_configured(
+                scratch.path(),
+                &["clone", "--mirror", "--no-local", "--", url, "outside.git"],
+                None,
+                Some("fixture-only"),
+            ),
+            Err(CaptureError::InvalidSelection)
+        ));
         for hostile in [
             "https://github.com.evil.test/fixture/repo.git",
             "https://github.com@evil.test/fixture/repo.git",

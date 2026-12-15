@@ -288,18 +288,19 @@ pub fn discover(
             break;
         }
         out.visited += 1;
+        let ancestors: Vec<_> = path.ancestors().collect();
+        if ancestors
+            .into_iter()
+            .rev()
+            .any(|part| fs::symlink_metadata(part).map_or(true, |m| linked(&m)))
+        {
+            out.warnings.insert(Warning::LinkSkipped);
+            continue;
+        }
         let Some(meta) = marker(&path, &mut out) else {
             continue;
         };
         if !meta.is_dir() {
-            continue;
-        }
-        if path
-            .ancestors()
-            .take_while(|part| *part != root.as_path())
-            .any(|part| fs::symlink_metadata(part).map_or(true, |m| linked(&m)))
-        {
-            out.warnings.insert(Warning::LinkSkipped);
             continue;
         }
         let path = match fs::canonicalize(&path) {

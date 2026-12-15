@@ -18,7 +18,14 @@ The original 58 rows remain an auditable historical register. Do not count defer
 | Owner / distribution gates | 2.5, 7.3, 7.4, 13.2, 13.5 | 2 PARTIAL, 3 BLOCKED; owner dogfood, release decision, checksums/attestation and publication approval |
 | Deferred (not failed or passed) | 5.4, 7.2, 10.5, 12.1–12.5 | 8; freeze benchmark results, external pilot and controlled mutations outside V1 |
 
-The ten V1 engineering partials are 5.1, 5.3, 6.4, 8.2, 8.4, 9.1, 10.1, 10.3, 11.2, 13.3. Practical 8.4 scope is the application transport/subprocess boundary plus existing Linux/unit evidence, not an OS-wide security attestation. Keep unknown devices and stale/ambiguous observations fail-closed. No scope reclassification grants release, merge, publication or mutation authority.
+The ten V1 engineering partials are 5.1, 5.3, 6.4, 8.2, 8.4, 9.1, 10.1, 10.3, 11.2, 13.3.
+
+### Wave 1 certified overlay (2026-12-16)
+
+[CI #627](https://github.com/smresponsibilities/repotidy/actions/runs/49552062759) passed 24/24 jobs for PR head `ba8f1e304c489a3b0c7caad8ef8cc554873af4ea`. [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49552062759/job/152661333531) explicitly show the action golden matrix, reopened stack/deployment, fixed GraphQL query transport, authenticated Git boundary, WinGet overlap/incomplete-search refusal, custom update candidate refusal and integrated repeat-release tests passing. Under the locked synthetic V1 scope, 5.1, 5.3, 6.4 and 10.1 are accepted; no live-account completeness or external submission claim. 10.3 remains PARTIAL: actual five-channel orchestration and persistence are implemented, and the synthetic orchestration and store fixtures passed, but a combined acquisition-to-persistence provider fixture is not yet verified. V1 overlay: **39/45 PASS, 6 PARTIAL** (8.2, 8.4, 9.1, 10.3, 11.2, 13.3); prior 58-row historical grades are retained below for audit. Owner/distribution and eight deferred criteria unchanged.
+
+Wave 2 candidate implements protected paths per registered machine, metadata-only secret-name warning, explicit per-root observations, bounded transaction-wide pre/post artifact digest checks, private clone destination binding and shared historical release scope/authority validation for TUI/MCP. New mandatory tests pending exact-candidate CI. No atomic snapshot, credential absence, provider freshness, or safe deletion assertion. No merge or distribution authorization.
+ Practical 8.4 scope is the application transport/subprocess boundary plus existing Linux/unit evidence, not an OS-wide security attestation. Keep unknown devices and stale/ambiguous observations fail-closed. No scope reclassification grants release, merge, publication or mutation authority.
 
 | ID | Required behavior | Implementation/test location | Exact executable test or job | Evidence | Evidence SHA | Status | Remaining limitation / verified scope | Close? |
 |---|---|---|---|---|---|---|---|---|

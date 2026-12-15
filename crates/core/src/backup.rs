@@ -74,10 +74,10 @@ pub fn hash_artifact(path: &Path, max_bytes: u64) -> Result<ArtifactDigest, Back
     let mut file = File::open(path).map_err(|_| BackupError::Io)?;
     check_artifact_handle(&file, &meta)?;
     let mut ctx = Context::new(&SHA256);
-    let mut buffer = [0u8; 64 * 1024];
+    let mut buffer = zeroize::Zeroizing::new(vec![0u8; 64 * 1024]);
     let mut bytes = 0u64;
     loop {
-        let n = file.read(&mut buffer).map_err(|_| BackupError::Io)?;
+        let n = file.read(&mut buffer[..]).map_err(|_| BackupError::Io)?;
         if n == 0 {
             break;
         }
