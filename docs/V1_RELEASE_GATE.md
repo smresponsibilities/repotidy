@@ -14,3 +14,15 @@ The release-bundle workflow builds native archives for Windows x64 (ZIP), Linux 
 References: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations ; https://cli.github.com/manual/gh_attestation_verify ; https://doc.rust-lang.org/cargo/reference/manifest.html .
 
 Status: implementation candidate only; native release bundle and tag attestation not yet executed or certified.
+
+## Offline package candidate generator
+
+After obtaining the verified four-target bundle, run the following with explicitly approved values (the tool does not validate the legal license choice or publisher ownership):
+
+```sh
+python ci/distribution_candidates.py generate BUNDLE OUTPUT --license APPROVED_SINGLE_SPDX_ID --publisher APPROVED_PUBLISHER --winget-id APPROVED.PACKAGE_ID
+```
+
+It rehashes all archives, checks their inner binaries and exact manifest/checksum bindings, and creates a Scoop JSON, three WinGet v1.9.0 YAML files, a three-target Homebrew formula, and a review JSON. No network or submissions. The predictable release URLs are proposals, not verified live assets; independently re-download from the published release, verify attestations, recheck destination duplicates/ownership and run native validation before submitting. Synthetic tests use a fixture license and publisher, not a decision for RepoTidy.
+
+References: https://github.com/ScoopInstaller/Scoop/wiki/App-Manifests ; https://docs.brew.sh/Formula-Cookbook ; https://github.com/microsoft/winget-pkgs/blob/master/doc/manifest/schema/1.9.0/installer.md .
