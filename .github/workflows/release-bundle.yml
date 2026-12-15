@@ -5,6 +5,14 @@ on:
     paths: ['Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/release_bundle.py', 'ci/distribution_candidates.py', 'ci/release_native_validation.py', 'ci/cargo_release_rehearsal.py', 'ci/channel_smoke.py', '.github/workflows/release-bundle.yml']
   workflow_dispatch:
     inputs:
+      version:
+        description: Exact stable workspace version (without v) for draft creation
+        type: string
+        required: false
+      owner_review_sha:
+        description: Exact main commit personally reviewed for D1/D2/D3, licensing and release scope
+        type: string
+        required: false
       create_draft:
         description: 'Create verified draft release after owner gates (never publish)'
         type: boolean
@@ -12,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-bundle-${{ github.ref }}-${{ github.sha }}
+  group: release-bundle-${{ inputs.create_draft && 'draft' || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: false
 jobs:
   preflight:
@@ -31,6 +39,9 @@ jobs:
         id: identity
         env:
           GH_TOKEN: ${{ github.token }}
+          CREATE_DRAFT: ${{ inputs.create_draft }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          OWNER_REVIEW_SHA: ${{ inputs.owner_review_sha }}
         run: |
           set -euo pipefail
           python ci/release_bundle.py test
@@ -38,6 +49,18 @@ jobs:
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$CREATE_DRAFT" == true ]]; then
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+            test "$GITHUB_REF" = refs/heads/main
+            test "$REQUESTED_VERSION" = "$version"
+            test "$OWNER_REVIEW_SHA" = "$GITHUB_SHA"
+            test -s LICENSE || test -s LICENSE.md || test -s LICENSE.txt
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/full-ci.yml/runs" \
+              -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f per_page=100 \
+              --jq '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .conclusion' | grep -Fx success
+          fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF_NAME" = "v$version"
@@ -166,7 +189,7 @@ jobs:
           path: cargo-release-evidence/
           if-no-files-found: error
   provenance:
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.create_draft))
     needs: [assemble, native-package-validation, cargo-package-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -192,7 +215,7 @@ jobs:
           set -euo pipefail
           mkdir verified
           for file in dist/*; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners --format json > "verified/$(basename "$file").json"
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners --format json > "verified/$(basename "$file").json"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -200,7 +223,7 @@ jobs:
           path: verified/
           if-no-files-found: error
   draft-release:
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') && inputs.create_draft
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.create_draft
     needs: [preflight, provenance]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -211,6 +234,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+      OWNER_REVIEW_SHA: ${{ inputs.owner_review_sha }}
+      REQUESTED_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -224,17 +249,20 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$GITHUB_REF_NAME" = "v$RELEASE_VERSION"
+          test "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$OWNER_REVIEW_SHA" = "$GITHUB_SHA"
+          test "$REQUESTED_VERSION" = "$RELEASE_VERSION"
           test -s LICENSE || test -s LICENSE.md || test -s LICENSE.txt
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           (cd dist && sha256sum --strict --check SHA256SUMS)
           python -c 'import json,os; from pathlib import Path; p=Path("dist"); m=json.loads((p/"release-manifest.json").read_text()); assert m["commit"]==os.environ["GITHUB_SHA"] and m["version"]==os.environ["RELEASE_VERSION"]; assert len(m["assets"])==4; assert {f.name for f in p.iterdir()}=={"SHA256SUMS","release-manifest.json"}|{a["archive"] for a in m["assets"]}'
           for file in dist/*; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners
           done
           # Refuse an existing release; never clobber or implicitly resume an uncertain upload.
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > existing-tags.txt
-          if grep -Fxq "$GITHUB_REF_NAME" existing-tags.txt; then
+          if grep -Fxq "v$RELEASE_VERSION" existing-tags.txt; then
             echo "Release already exists; review it manually." >&2
             exit 1
           fi
@@ -242,10 +270,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --title "RepoTidy $RELEASE_VERSION" --notes "Verified portable V1 release candidate. Read-only and selected encrypted backup scope; no automatic deletion, remote mutation or complete coverage guarantee. Owner review required before publishing."
-          gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -Fx true
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          tag="v$RELEASE_VERSION"
+          git fetch --tags origin
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          gh release create "$tag" dist/* --verify-tag --draft --title "RepoTidy $RELEASE_VERSION" --notes "Verified portable V1 release candidate. Read-only and selected encrypted backup scope; no automatic deletion, remote mutation or complete coverage guarantee. Owner review required before publishing."
+          gh release view "$tag" --json isDraft --jq .isDraft | grep -Fx true
           mkdir downloaded
-          gh release download "$GITHUB_REF_NAME" --dir downloaded
+          gh release download "$tag" --dir downloaded --pattern '*'
           diff <(cd dist && ls -1 | sort) <(cd downloaded && ls -1 | sort)
           (cd downloaded && sha256sum --strict --check SHA256SUMS)
           for file in dist/*; do
