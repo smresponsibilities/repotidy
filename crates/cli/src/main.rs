@@ -1196,12 +1196,9 @@ fn sync_release(config: &Path, db: &Path) -> Outcome {
     if file.take(65537).read_to_end(&mut bytes).is_err() || bytes.len() > 65536 {
         return Outcome::Invalid;
     }
-    let Ok(request) = serde_json::from_slice::<ReleaseSyncRequest>(&bytes) else {
+    let Some(request) = ReleaseSyncRequest::parse(&bytes) else {
         return Outcome::Invalid;
     };
-    if !request.valid() {
-        return Outcome::Invalid;
-    }
     let provider = match connect_session() {
         Ok(provider) => provider,
         Err(outcome) => return outcome,

@@ -1298,6 +1298,14 @@ pub struct ReleaseSyncRequest {
 }
 
 impl ReleaseSyncRequest {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > 65536 {
+            return None;
+        }
+        let request: Self = serde_json::from_slice(bytes).ok()?;
+        request.valid().then_some(request)
+    }
+
     pub fn valid(&self) -> bool {
         self.github.valid()
             && self.scoop.valid()
@@ -2028,9 +2036,13 @@ mod tests {
             },
         };
         assert!(request.valid());
+        assert!(ReleaseSyncRequest::parse(&serde_json::to_vec(&request).unwrap()).is_some());
+        assert!(ReleaseSyncRequest::parse(b"{}").is_none());
+        assert!(ReleaseSyncRequest::parse(&vec![b' '; 65537]).is_none());
         let mut invalid = request.clone();
         invalid.crates_io.version = "2.0.0".into();
         assert!(!invalid.valid());
+        assert!(ReleaseSyncRequest::parse(&serde_json::to_vec(&invalid).unwrap()).is_none());
         invalid = request.clone();
         invalid.brew.product = RepoId::new("github.com", 44).unwrap();
         assert!(!invalid.valid());
