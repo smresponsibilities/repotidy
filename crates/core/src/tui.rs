@@ -49,14 +49,21 @@ fn json_rows(value: Option<&Value>, field: &str) -> Vec<String> {
         .unwrap_or_else(|| vec!["UNKNOWN: no selected historical evidence".into()])
 }
 
-fn release_rows(value: Option<&Value>) -> Vec<String> {
-    let Some(rows) = value.and_then(|report| report["rows"].as_array()) else {
+fn release_rows(value: Option<&Value>, scope: &crate::inventory::Scope) -> Vec<String> {
+    let Some(report) = value else {
+        return vec!["UNKNOWN: no selected historical release evidence".into()];
+    };
+    if !crate::obligations::historical_queue_matches_scope(report, scope) {
+        return vec!["UNKNOWN: historical release scope or provenance mismatch".into()];
+    }
+    let Some(rows) = report["rows"].as_array() else {
         return vec!["UNKNOWN: no selected historical release evidence".into()];
     };
     if rows.is_empty() {
         return vec!["UNKNOWN: no release observations in selected scope".into()];
     }
-    rows.iter()
+    let mut rendered: Vec<_> = rows
+        .iter()
         .take(1000)
         .map(|row| {
             let field = |value: &Value| inert(value.as_str().unwrap_or("unknown"));
@@ -74,7 +81,11 @@ fn release_rows(value: Option<&Value>) -> Vec<String> {
                     .map_or_else(|| "unknown".into(), |at| at.to_string()),
             )
         })
-        .collect()
+        .collect();
+    if rows.len() > 1000 || report["truncated"] == true {
+        rendered.push("PARTIAL: release list truncated; not absence proof".into());
+    }
+    rendered
 }
 
 fn historical_count(report: &Value, field: &str) -> String {
@@ -196,7 +207,7 @@ impl Dashboard {
                 change_rows,
                 group_rows,
                 json_rows(knowledge, "upstreams"),
-                release_rows(releases),
+                release_rows(releases, &snapshot.scope),
                 vec!["UNKNOWN: no persisted attention queue supplied; no live scan".into()],
                 vec!["UNKNOWN: no authenticated recovery manifest supplied".into()],
             ],
@@ -997,6 +1008,35 @@ mod tests {
         assert!(!filtered.contains("fixture/other"));
         assert_eq!(dashboard.rows[5].len(), 3);
         assert_eq!(report["rows"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn release_renderer_refuses_other_scope_and_asserted_authority() {
+        let snapshot = crate::report::demo();
+        let report = serde_json::json!({
+            "scope":snapshot.scope,"completeness":"partial","live_authority":false,
+            "installation_verified":false,"submission_authorized":false,
+            "remote_mutation":false,"truncated":true,
+            "rows":[{"channel":"scoop","package":"fixture-private","version":"1",
+                     "decision":{"state":"unknown","actor":"unknown","reason":"unknown"}}]
+        });
+        let rows = release_rows(Some(&report), &snapshot.scope);
+        assert!(rows[0].contains("fixture-private"));
+        assert!(rows[1].contains("not absence proof"));
+        for field in [
+            "scope",
+            "live_authority",
+            "installation_verified",
+            "submission_authorized",
+            "remote_mutation",
+        ] {
+            let mut changed = report.clone();
+            changed[field] = serde_json::json!(true);
+            let rows = release_rows(Some(&changed), &snapshot.scope);
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].contains("UNKNOWN"));
+            assert!(!rows[0].contains("fixture-private"));
+        }
     }
 
     #[test]

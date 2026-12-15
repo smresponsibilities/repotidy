@@ -32,6 +32,7 @@
       "backup_stream::tests::injected_storage_full_during_restore_preserves_existing_files"
     ],
     "backup_transaction": [
+      "backup_transaction::tests::changed_earlier_component_refuses_manifest_publication",
       "backup_transaction::tests::interrupted_transaction_never_publishes_manifest",
       "backup_transaction::tests::recovery_faults_preserve_prior_snapshot_and_never_mark_failed_verified",
       "backup_transaction::tests::capture_refuses_destination_or_scratch_inside_source_before_writes",
@@ -62,6 +63,7 @@
       "github::tests::wider_network_detects_other_author_pull_into_sibling_fork"
     ],
     "discovery": [
+      "discovery::tests::registered_protection_and_secret_names_remain_read_only",
       "discovery::tests::opt_in_marker_discovery_never_reads_git_file",
       "discovery::tests::registered_machine_report_never_scans_unavailable_machine_roots",
       "discovery::tests::unavailable_registered_protection_root_never_claims_coverage",
@@ -258,6 +260,7 @@
       "snapshots::tests::historical_pages_and_changes_bound_output"
     ],
     "tui": [
+      "tui::tests::release_renderer_refuses_other_scope_and_asserted_authority",
       "tui::tests::terminal_buffer_navigation_search_and_unknowns",
       "tui::tests::focus_changes_never_refresh_or_promote_historical_evidence",
       "tui::tests::refresh_rejects_old_wrong_scope_and_partial_observations",
@@ -291,6 +294,7 @@
       "winget::tests::preview_binding_rejects_missing_identity_size_digest_and_verification_flags"
     ],
     "mcp": [
+      "mcp::tests::release_tool_refuses_other_scope_and_asserted_authority",
       "mcp::tests::modern_discovery_and_stateless_calls_preserve_read_only_scope",
       "mcp::tests::fixed_tools_reject_mutation_and_scope_override",
       "mcp::tests::inventory_page_rejects_invalid_bounds_and_scope",

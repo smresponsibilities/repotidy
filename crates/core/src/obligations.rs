@@ -1357,6 +1357,19 @@ fn sync_channel_reports(
     })
 }
 
+pub(crate) fn historical_queue_matches_scope(
+    report: &serde_json::Value,
+    scope: &crate::inventory::Scope,
+) -> bool {
+    report["scope"] == serde_json::json!(scope)
+        && report["completeness"] == "partial"
+        && report["live_authority"] == false
+        && report["installation_verified"] == false
+        && report["submission_authorized"] == false
+        && report["remote_mutation"] == false
+        && report["rows"].is_array()
+}
+
 impl ReleaseStore {
     /// Refresh all five explicitly mapped channels through their existing
     /// acquisition and persistent evidence boundaries. A failed observation is

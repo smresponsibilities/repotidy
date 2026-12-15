@@ -131,8 +131,16 @@ impl Runner {
         watch: Option<&Path>,
         authorization: Option<&str>,
     ) -> Result<Vec<u8>, CaptureError> {
-        if authorization.is_some() && (cwd != self.scratch || !authenticated_read_args(args)) {
-            return Err(CaptureError::InvalidSelection);
+        if authorization.is_some() {
+            if cwd != self.scratch || !authenticated_read_args(args) {
+                return Err(CaptureError::InvalidSelection);
+            }
+            if let ["clone", .., destination] = args {
+                let expected = self.scratch.join("mirror.git");
+                if *destination != git_path(&expected)? || watch != Some(expected.as_path()) {
+                    return Err(CaptureError::InvalidSelection);
+                }
+            }
         }
         if Instant::now() >= self.deadline {
             return Err(CaptureError::Timeout);

@@ -93,6 +93,11 @@ fn capture_selected_formats(
             return Err(StreamError::Invalid);
         }
     }
+    // Bind the complete selected set before sealing any component.
+    let before = selected
+        .iter()
+        .map(|(_, source)| hash_artifact(source, MAX_ARTIFACT).map_err(|_| StreamError::Io))
+        .collect::<Result<Vec<_>, _>>()?;
     private_directory(destination)?;
     crate::backup_stream::sync_directory(destination.parent().ok_or(StreamError::Invalid)?)?;
     for (component, source) in selected {
@@ -107,6 +112,13 @@ fn capture_selected_formats(
             .find(|row| row.component == *component)
             .ok_or(StreamError::Invalid)?;
         row.coverage = Coverage::Declared { artifact };
+    }
+    // A change to any earlier component while sealing a later one must not
+    // publish a verified manifest. This is not a race-proof snapshot.
+    for ((_, source), expected) in selected.iter().zip(&before) {
+        if hash_artifact(source, MAX_ARTIFACT).map_err(|_| StreamError::Io)? != *expected {
+            return Err(StreamError::Authentication);
+        }
     }
     manifest
         .validate(&snapshot)
@@ -1040,6 +1052,8 @@ fn capture_plan(
         "schema_version":1,"completeness":"partial",
         "manifest":recovered,"declared_count":declared,"missing_components":missing,
         "manifest_authenticated":true,"declared_artifacts_rehearsed":true,
+        "selected_artifact_digests_rechecked_before_manifest":true,
+        "capture_atomic":false,"provider_capture_freshness_verified":false,
         "local_capture_journal":true,"global_capture_lock_verified":false,
         "selected_release_asset_set_verified":recovered.semantic_components.contains(&Component::ReleaseAssets),
         "selected_forge_metadata_structure_verified":recovered.semantic_components.contains(&Component::ForgeMetadata),
@@ -1582,6 +1596,31 @@ mod tests {
         assert_eq!(result["declared_artifacts_rehearsed"], true);
         assert_eq!(fs::read(source).unwrap(), b"fixture bytes");
         assert!(capture_rehearsed_report([5; 32], paths, bytes.as_bytes(), save, load).is_err());
+    }
+
+    #[test]
+    fn changed_earlier_component_refuses_manifest_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let dest = root.path().join("capture");
+        fs::write(&first, b"original").unwrap();
+        fs::write(&second, b"second").unwrap();
+        let snapshot = [47; 32];
+        let selected = [
+            (Component::WorkingTree, first.as_path()),
+            (Component::ReleaseAssets, second.as_path()),
+        ];
+        let result = capture_selected(snapshot, &dest, &selected, |id, _| {
+            if id == &context(&snapshot, "release-assets") {
+                fs::write(&first, b"modified").map_err(|_| StreamError::Io)?;
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(StreamError::Authentication)));
+        assert!(!dest.join("manifest.sealed").exists());
+        assert_eq!(fs::read(&first).unwrap(), b"modified");
+        assert_eq!(fs::read(&second).unwrap(), b"second");
     }
 
     #[test]

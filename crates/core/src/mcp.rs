@@ -188,6 +188,13 @@ impl Supplemental {
             "release_queue" => &self.releases,
             _ => return None,
         };
+        if name == "release_queue"
+            && value.as_ref().is_some_and(|report| {
+                !crate::obligations::historical_queue_matches_scope(report, &snapshot.scope)
+            })
+        {
+            return None;
+        }
         Some(value.clone().unwrap_or_else(|| {
             json!({
                 "schema_version":1,"scope":snapshot.scope,"completeness":"unknown",
@@ -551,6 +558,31 @@ mod tests {
         other.selection += 1;
         let wrong = Supplemental::load(&other, None, None, 1).unwrap();
         assert!(serve_with_evidence(b"".as_slice(), Vec::new(), &snapshot, None, &wrong).is_err());
+    }
+
+    #[test]
+    fn release_tool_refuses_other_scope_and_asserted_authority() {
+        let snapshot = crate::report::demo();
+        let report = json!({
+            "scope":snapshot.scope,"completeness":"partial","live_authority":false,
+            "installation_verified":false,"submission_authorized":false,
+            "remote_mutation":false,"rows":[{"decision":{"state":"unknown"}}]
+        });
+        let mut selected = Supplemental {
+            scope: Some(snapshot.scope.clone()),
+            releases: Some(report.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            selected.report(&snapshot, "release_queue"),
+            Some(report.clone())
+        );
+        for field in ["scope", "live_authority", "submission_authorized"] {
+            let mut changed = report.clone();
+            changed[field] = json!(true);
+            selected.releases = Some(changed);
+            assert!(selected.report(&snapshot, "release_queue").is_none());
+        }
     }
 
     #[test]

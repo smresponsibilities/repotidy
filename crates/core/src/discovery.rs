@@ -36,6 +36,7 @@ pub struct Discovery {
     pub candidates: Vec<Candidate>,
     pub visited: usize,
     pub warnings: BTreeSet<Warning>,
+    pub secret_name_warning: bool,
 }
 
 impl Discovery {
@@ -63,6 +64,9 @@ impl Discovery {
             "candidates": candidates,
             "warnings": warnings,
             "identity_verified": false,
+            "secret_name_warning": self.secret_name_warning,
+            "secret_contents_scanned": false,
+            "secret_absence_proven": false,
             "retention_authorized": false,
             "remote_mutation": false
         })
@@ -79,6 +83,8 @@ impl Discovery {
 struct RegisteredMachine {
     id: String,
     roots: Vec<PathBuf>,
+    #[serde(default)]
+    protected: Vec<PathBuf>,
 }
 
 #[derive(serde::Deserialize)]
@@ -117,14 +123,20 @@ pub fn registered_report(bytes: &[u8]) -> Option<serde_json::Value> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             || !ids.insert(machine.id.as_str())
             || machine.roots.len() > 16
+            || machine.protected.len() > 16
         {
             return None;
         }
         let mut roots = BTreeSet::new();
-        for path in &machine.roots {
+        for (path, protected) in machine
+            .roots
+            .iter()
+            .map(|path| (path, false))
+            .chain(machine.protected.iter().map(|path| (path, true)))
+        {
             if !path.is_absolute()
                 || path.parent().is_none()
-                || !roots.insert(path)
+                || !roots.insert((path, protected))
                 || path
                     .to_str()
                     .is_none_or(|text| text.len() > 4096 || text.chars().any(char::is_control))
@@ -144,6 +156,7 @@ pub fn registered_report(bytes: &[u8]) -> Option<serde_json::Value> {
                 "machine_id":machine.id,
                 "state":"not_observed",
                 "declared_root_count":machine.roots.len(),
+                "declared_protected_count":machine.protected.len(),
                 "roots":[],
                 "host_identity_verified":false,
                 "marker_coverage_complete":false
@@ -155,18 +168,21 @@ pub fn registered_report(bytes: &[u8]) -> Option<serde_json::Value> {
         for path in &machine.roots {
             if remaining == 0 {
                 complete = false;
-                roots.push(serde_json::json!({"state":"budget_exhausted"}));
+                roots.push(serde_json::json!({"state":"budget_exhausted","root":path}));
                 continue;
             }
-            let result = discover(path, &[], input.max_depth, remaining);
+            let result = discover(path, &machine.protected, input.max_depth, remaining);
             remaining = remaining.saturating_sub(result.visited);
             complete &= result.complete();
-            roots.push(result.json());
+            let mut report = result.json();
+            report["root"] = serde_json::json!(path);
+            roots.push(report);
         }
         rows.push(serde_json::json!({
             "machine_id":machine.id,
             "state":"selected_local_marker_observation",
             "declared_root_count":machine.roots.len(),
+            "declared_protected_count":machine.protected.len(),
             "roots":roots,
             "host_identity_verified":false,
             "marker_coverage_complete":complete
@@ -278,6 +294,14 @@ pub fn discover(
         if !meta.is_dir() {
             continue;
         }
+        if path
+            .ancestors()
+            .take_while(|part| *part != root.as_path())
+            .any(|part| fs::symlink_metadata(part).map_or(true, |m| linked(&m)))
+        {
+            out.warnings.insert(Warning::LinkSkipped);
+            continue;
+        }
         let path = match fs::canonicalize(&path) {
             Ok(value) if value.starts_with(&root) => value,
             _ => {
@@ -293,6 +317,10 @@ pub fn discover(
             out.warnings.insert(Warning::Duplicate);
             continue;
         }
+        // Metadata-only warning: do not read, print or follow credential files.
+        out.secret_name_warning |= [".env", ".git-credentials", "id_rsa", "id_ed25519"]
+            .iter()
+            .any(|name| fs::symlink_metadata(path.join(name)).is_ok());
         let git = marker(&path.join(".git"), &mut out);
         if let Some(git) = git {
             if git.is_dir() || git.is_file() {
@@ -459,6 +487,39 @@ mod tests {
         assert_eq!(report["machines"][0]["marker_coverage_complete"], false);
         input["machines"][1]["id"] = "desktop".into();
         assert!(registered_report(&serde_json::to_vec(&input).unwrap()).is_none());
+    }
+
+    #[test]
+    fn registered_protection_and_secret_names_remain_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(root.path()).unwrap();
+        let selected = base.join("selected");
+        let blocked = selected.join("protected");
+        let known = selected.join("known");
+        fs::create_dir_all(blocked.join(".git")).unwrap();
+        fs::create_dir_all(known.join(".git")).unwrap();
+        fs::write(known.join(".env"), b"synthetic-private-canary").unwrap();
+        let mut input = serde_json::json!({
+            "schema_version":1,"selected_machine":"desktop",
+            "machines":[{"id":"desktop","roots":[selected],"protected":[blocked]}],
+            "max_depth":4,"max_entries":100
+        });
+        let report = registered_report(&serde_json::to_vec(&input).unwrap()).unwrap();
+        let observed = &report["machines"][0]["roots"][0];
+        assert_eq!(observed["secret_name_warning"], true);
+        assert_eq!(observed["secret_contents_scanned"], false);
+        assert_eq!(observed["secret_absence_proven"], false);
+        assert_eq!(observed["marker_traversal_complete"], false);
+        assert_eq!(observed["candidates"].as_array().unwrap().len(), 1);
+        assert!(!report.to_string().contains("synthetic-private-canary"));
+        assert_eq!(
+            fs::read(known.join(".env")).unwrap(),
+            b"synthetic-private-canary"
+        );
+        input["machines"][0]["protected"] = serde_json::json!([base.join("missing")]);
+        let report = registered_report(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(report["visited"], 0);
+        assert_eq!(report["machines"][0]["marker_coverage_complete"], false);
     }
 
     #[test]
