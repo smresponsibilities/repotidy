@@ -127,13 +127,22 @@ def verify_archive(archive, receipt):
             with z.open(members[0]) as stream:
                 data = stream.read(size + 1)
     else:
-        with tarfile.open(archive, "r:gz") as t:
-            member = t.next()
-            require(member is not None and member.name == name and member.isfile() and
-                    member.size == size and member.mode == 0o755, "unexpected TAR content")
-            with t.extractfile(member) as stream:
-                data = stream.read(size + 1)
-            require(t.next() is None, "extra TAR member")
+        # The writer produces exactly one USTAR file, two end blocks and
+        # record padding. tarfile.next() alone stops at the first end marker
+        # and can miss appended members in a concatenated gzip/TAR stream.
+        import gzip
+        expected_header = tarfile.TarInfo(name)
+        expected_header.mode = 0o755
+        expected_header.size = size
+        header = expected_header.tobuf(format=tarfile.USTAR_FORMAT)
+        file_padding = (-size) % tarfile.BLOCKSIZE
+        used = len(header) + size + file_padding + 2 * tarfile.BLOCKSIZE
+        padding = file_padding + 2 * tarfile.BLOCKSIZE + (-used) % tarfile.RECORDSIZE
+        with gzip.open(archive, "rb") as stream:
+            require(stream.read(len(header)) == header, "unexpected TAR header")
+            data = stream.read(size)
+            require(stream.read(padding + 1) == b"\0" * padding,
+                    "unexpected TAR padding or appended content")
     require(len(data) == size and hashlib.sha256(data).hexdigest() == receipt["binary_sha256"],
             "binary digest mismatch")
     verify_architecture(data, receipt["target"])
@@ -239,6 +248,40 @@ class Tests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "regular file"):
                             verify_archive(archive, receipt)
+
+    def test_tar_exact_layout(self):
+        import gzip
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = TARGETS[0]
+            name, filename = names("0.1.0", target)
+            binary = root / name
+            binary.write_bytes(fixture_binary(target))
+            package(binary, root / "out", "0.1.0", target, "a" * 40)
+            archive = root / "out" / filename
+            receipt = json.loads((root / "out" / "receipt.json").read_text())
+            original = archive.read_bytes()
+            raw = gzip.decompress(original)
+            appended = io.BytesIO()
+            with tarfile.open(fileobj=appended, mode="w:gz") as t:
+                item = tarfile.TarInfo("unexpected-file")
+                item.size = 3
+                t.addfile(item, io.BytesIO(b"bad"))
+            for label, invalid in (
+                ("concatenated TAR", original + appended.getvalue()),
+                ("extra zero block", gzip.compress(raw + b"\0" * 512)),
+                ("short padding", gzip.compress(raw[:-512])),
+                ("nonzero padding", gzip.compress(raw[:-1] + b"x")),
+                ("altered header", gzip.compress(raw[:100] + b"x" + raw[101:])),
+            ):
+                with self.subTest(label=label):
+                    archive.write_bytes(invalid)
+                    receipt["archive_sha256"] = hash_file(archive)
+                    with self.assertRaisesRegex(ValueError, "TAR"):
+                        verify_archive(archive, receipt)
+            archive.write_bytes(original)
+            receipt["archive_sha256"] = hash_file(archive)
+            verify_archive(archive, receipt)
 
     def test_invalid_inputs(self):
         for v, t in (("../bad", TARGETS[0]), ("0.1.0", "../bad"), ("v0.1.0", TARGETS[0])):
