@@ -59,7 +59,7 @@ jobs:
             test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/full-ci.yml/runs" \
               -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f per_page=100 \
-              --jq '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .conclusion' | grep -Fx success
+              --jq '.workflow_runs | sort_by(.run_number,.run_attempt) | last | select(.status == "completed") | .conclusion' | grep -Fx success
           fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
@@ -68,8 +68,8 @@ jobs:
             test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
             # A production-tag build must use the exact fully certified main commit.
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/full-ci.yml/runs" \
-              -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f status=success \
-              --jq '.workflow_runs | length' | grep -Eq '^[1-9][0-9]*$'
+              -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f per_page=100 \
+              --jq '.workflow_runs | sort_by(.run_number,.run_attempt) | last | select(.status == "completed") | .conclusion' | grep -Fx success
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
   build:
@@ -288,6 +288,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          # Native builds may outlast a newer CI attempt; recheck before any write.
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/full-ci.yml/runs" \
+            -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f per_page=100 \
+            --jq '.workflow_runs | sort_by(.run_number,.run_attempt) | last | select(.status == "completed") | .conclusion' | grep -Fx success
           tag="v$RELEASE_VERSION"
           git fetch --tags origin
           if git show-ref --verify --quiet "refs/tags/$tag"; then
