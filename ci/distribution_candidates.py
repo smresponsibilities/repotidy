@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
-from release_bundle import TARGETS, SHA, VERSION, names, package, assemble, verify_archive, require
+from release_bundle import TARGETS, SHA, VERSION, names, package, assemble, verify_archive, require, fixture_binary
 
 HOME = "https://github.com/smresponsibilities/repotidy"
 DESC = "Local-first GitHub repository and contribution lifecycle management"
@@ -84,7 +84,7 @@ class Tests(unittest.TestCase):
             for target in TARGETS:
                 name, _ = names("0.1.0", target)
                 binary = root / name
-                binary.write_bytes(target.encode())
+                binary.write_bytes(fixture_binary(target))
                 package(binary, incoming / ("release-" + target), "0.1.0", target, "a" * 40)
             bundle = root / "bundle"
             assemble(incoming, bundle, "0.1.0", "a" * 40)

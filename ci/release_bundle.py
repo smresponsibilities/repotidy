@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import stat
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -31,18 +32,64 @@ def names(version, target):
     return ("repotidy.exe" if windows else "repotidy",
             f"repotidy-{version}-{target}." + ("zip" if windows else "tar.gz"))
 
+def verify_architecture(data, target):
+    """Check native executable headers, not just an archive's declared target."""
+    if target == TARGETS[0]:
+        require(len(data) >= 64 and data[:6] == b'\x7fELF\x02\x01'
+                and struct.unpack_from('<HH', data, 16) in ((2, 62), (3, 62)),
+                'expected Linux ELF64 x86-64 executable')
+    elif target == TARGETS[1]:
+        require(len(data) >= 64 and data[:2] == b'MZ', 'expected Windows PE executable')
+        offset = struct.unpack_from('<I', data, 60)[0]
+        require(64 <= offset <= len(data) - 26 and data[offset:offset + 4] == b'PE\0\0'
+                and struct.unpack_from('<H', data, offset + 4)[0] == 0x8664
+                and struct.unpack_from('<H', data, offset + 24)[0] == 0x20b,
+                'expected Windows PE32+ x64 executable')
+    else:
+        require(target in TARGETS[2:], 'invalid executable target')
+        cpu = 0x0100000c if target == TARGETS[2] else 0x01000007
+        require(len(data) >= 32 and data[:4] == b'\xcf\xfa\xed\xfe'
+                and struct.unpack_from('<I', data, 4)[0] == cpu
+                and struct.unpack_from('<I', data, 12)[0] == 2,
+                'expected native Mach-O executable')
+
+
+def fixture_binary(target):
+    """Header-only synthetic input for archive tests; never executed."""
+    if target == TARGETS[0]:
+        data = bytearray(64)
+        data[:6] = b'\x7fELF\x02\x01'
+        struct.pack_into('<HH', data, 16, 3, 62)
+    elif target == TARGETS[1]:
+        data = bytearray(128)
+        data[:2] = b'MZ'
+        struct.pack_into('<I', data, 60, 64)
+        data[64:68] = b'PE\0\0'
+        struct.pack_into('<H', data, 68, 0x8664)
+        struct.pack_into('<H', data, 88, 0x20b)
+    else:
+        require(target in TARGETS[2:], 'invalid fixture target')
+        data = bytearray(32)
+        data[:4] = b'\xcf\xfa\xed\xfe'
+        struct.pack_into('<I', data, 4, 0x0100000c if target == TARGETS[2] else 0x01000007)
+        struct.pack_into('<I', data, 12, 2)
+    return bytes(data)
+
+
 def package(binary, output, version, target, commit):
     name, archive_name = names(version, target)
     require(SHA.fullmatch(commit), "invalid commit")
     require(binary.name == name and binary.is_file() and not binary.is_symlink(), "invalid executable")
     size = binary.stat().st_size
     require(0 < size <= MAX_BYTES, "invalid executable size")
-    output.mkdir(parents=True, exist_ok=False)
-    archive = output / archive_name
     data = binary.read_bytes()
     require(len(data) == size, "executable size drift")
+    verify_architecture(data, target)
+    output.mkdir(parents=True, exist_ok=False)
+    archive = output / archive_name
     if name.endswith(".exe"):
         info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        # Use the same regular-file metadata on every build host.
         info.create_system = 3
         info.external_attr = (stat.S_IFREG | 0o755) << 16
         info.compress_type = zipfile.ZIP_DEFLATED
@@ -73,22 +120,32 @@ def verify_archive(archive, receipt):
         with zipfile.ZipFile(archive) as z:
             members = z.infolist()
             require(len(members) == 1 and members[0].filename == name and
-                    members[0].file_size == size and not members[0].is_dir() and
-                    members[0].create_system == 3 and
-                    members[0].external_attr >> 16 == stat.S_IFREG | 0o755,
-                    "unexpected ZIP content or executable mode")
+                    members[0].file_size == size and not members[0].is_dir(), "unexpected ZIP content")
+            require(members[0].create_system == 3 and
+                    members[0].external_attr >> 16 == (stat.S_IFREG | 0o755),
+                    "ZIP executable must be a regular file with canonical permissions")
             with z.open(members[0]) as stream:
                 data = stream.read(size + 1)
     else:
-        with tarfile.open(archive, "r:gz") as t:
-            member = t.next()
-            require(member is not None and member.name == name and member.isfile() and
-                    member.size == size and member.mode == 0o755, "unexpected TAR content")
-            with t.extractfile(member) as stream:
-                data = stream.read(size + 1)
-            require(t.next() is None, "extra TAR member")
+        # The writer produces exactly one USTAR file, two end blocks and
+        # record padding. tarfile.next() alone stops at the first end marker
+        # and can miss appended members in a concatenated gzip/TAR stream.
+        import gzip
+        expected_header = tarfile.TarInfo(name)
+        expected_header.mode = 0o755
+        expected_header.size = size
+        header = expected_header.tobuf(format=tarfile.USTAR_FORMAT)
+        file_padding = (-size) % tarfile.BLOCKSIZE
+        used = len(header) + size + file_padding + 2 * tarfile.BLOCKSIZE
+        padding = file_padding + 2 * tarfile.BLOCKSIZE + (-used) % tarfile.RECORDSIZE
+        with gzip.open(archive, "rb") as stream:
+            require(stream.read(len(header)) == header, "unexpected TAR header")
+            data = stream.read(size)
+            require(stream.read(padding + 1) == b"\0" * padding,
+                    "unexpected TAR padding or appended content")
     require(len(data) == size and hashlib.sha256(data).hexdigest() == receipt["binary_sha256"],
             "binary digest mismatch")
+    verify_architecture(data, receipt["target"])
 
 def assemble(source, output, version, commit):
     require(VERSION.fullmatch(version) and SHA.fullmatch(commit), "invalid release identity")
@@ -130,7 +187,7 @@ class Tests(unittest.TestCase):
             for target in TARGETS:
                 name, _ = names("0.1.0", target)
                 binary = root / name
-                binary.write_bytes(target.encode())
+                binary.write_bytes(fixture_binary(target))
                 package(binary, source / ("release-" + target), "0.1.0", target, commit)
             assemble(source, root / "out", "0.1.0", commit)
             self.assertEqual(len((root / "out" / "SHA256SUMS").read_text().splitlines()), 4)
@@ -142,28 +199,90 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assemble(source, root / "bad", "0.1.0", commit)
 
-    def test_windows_zip_rejects_nonregular_and_wrong_modes(self):
+    def test_architecture_binding(self):
+        for target in TARGETS:
+            data = fixture_binary(target)
+            verify_architecture(data, target)
+            for wrong in TARGETS:
+                if wrong != target:
+                    with self.assertRaises(ValueError):
+                        verify_architecture(data, wrong)
+            for invalid in (b"", data[:6], b"not executable"):
+                with self.assertRaises(ValueError):
+                    verify_architecture(invalid, target)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = "x86_64-pc-windows-msvc"
+            binary = root / "repotidy"
+            binary.write_bytes(fixture_binary(TARGETS[3]))
+            with self.assertRaises(ValueError):
+                package(binary, root / "bad", "0.1.0", TARGETS[2], "a" * 40)
+            self.assertFalse((root / "bad").exists())
+
+    def test_zip_member_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = TARGETS[1]
             name, filename = names("0.1.0", target)
             archive = root / filename
-            data = b"test executable"
-            for mode in (stat.S_IFLNK | 0o777, stat.S_IFREG | 0o644,
-                         stat.S_IFIFO | 0o755, stat.S_IFREG | 0o755):
-                info = zipfile.ZipInfo(name)
-                info.create_system = 3
-                info.external_attr = mode << 16
-                with zipfile.ZipFile(archive, "w") as z:
-                    z.writestr(info, data)
-                receipt = {"version": "0.1.0", "target": target,
-                           "binary_size": len(data), "archive_sha256": hash_file(archive),
-                           "binary_sha256": hashlib.sha256(data).hexdigest()}
-                if mode == stat.S_IFREG | 0o755:
-                    verify_archive(archive, receipt)
-                else:
-                    with self.assertRaises(ValueError):
+            data = fixture_binary(target)
+            for system, mode, accepted in (
+                (3, stat.S_IFREG | 0o755, True),
+                (3, stat.S_IFLNK | 0o755, False),
+                (3, stat.S_IFIFO | 0o755, False),
+                (3, stat.S_IFCHR | 0o755, False),
+                (3, stat.S_IFREG | 0o644, False),
+                (3, stat.S_IFREG | 0o777, False),
+                (3, stat.S_IFREG | 0o4755, False),
+                (0, stat.S_IFREG | 0o755, False),
+            ):
+                with self.subTest(system=system, mode=mode):
+                    info = zipfile.ZipInfo(name)
+                    info.create_system = system
+                    info.external_attr = mode << 16
+                    with zipfile.ZipFile(archive, "w") as z:
+                        z.writestr(info, data)
+                    receipt = {"version": "0.1.0", "target": target, "commit": "a" * 40,
+                               "archive": filename, "archive_sha256": hash_file(archive),
+                               "binary_sha256": hashlib.sha256(data).hexdigest(), "binary_size": len(data)}
+                    if accepted:
                         verify_archive(archive, receipt)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "regular file"):
+                            verify_archive(archive, receipt)
+
+    def test_tar_exact_layout(self):
+        import gzip
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = TARGETS[0]
+            name, filename = names("0.1.0", target)
+            binary = root / name
+            binary.write_bytes(fixture_binary(target))
+            package(binary, root / "out", "0.1.0", target, "a" * 40)
+            archive = root / "out" / filename
+            receipt = json.loads((root / "out" / "receipt.json").read_text())
+            original = archive.read_bytes()
+            raw = gzip.decompress(original)
+            appended = io.BytesIO()
+            with tarfile.open(fileobj=appended, mode="w:gz") as t:
+                item = tarfile.TarInfo("unexpected-file")
+                item.size = 3
+                t.addfile(item, io.BytesIO(b"bad"))
+            for label, invalid in (
+                ("concatenated TAR", original + appended.getvalue()),
+                ("extra zero block", gzip.compress(raw + b"\0" * 512)),
+                ("short padding", gzip.compress(raw[:-512])),
+                ("nonzero padding", gzip.compress(raw[:-1] + b"x")),
+                ("altered header", gzip.compress(raw[:100] + b"x" + raw[101:])),
+            ):
+                with self.subTest(label=label):
+                    archive.write_bytes(invalid)
+                    receipt["archive_sha256"] = hash_file(archive)
+                    with self.assertRaisesRegex(ValueError, "TAR"):
+                        verify_archive(archive, receipt)
+            archive.write_bytes(original)
+            receipt["archive_sha256"] = hash_file(archive)
+            verify_archive(archive, receipt)
 
     def test_invalid_inputs(self):
         for v, t in (("../bad", TARGETS[0]), ("0.1.0", "../bad"), ("v0.1.0", TARGETS[0])):
