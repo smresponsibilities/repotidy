@@ -51,8 +51,8 @@ def execute_smoke(binary, base, env):
     for args in (("doctor", "--json"), ("demo", "--json"), ("release", "demo", "--json")):
         require(isinstance(json.loads(invoke(*args)), dict), "expected JSON object")
     with tempfile.TemporaryDirectory(prefix="repotidy-owner-") as directory:
-        base = Path(directory).resolve()
-        selected = base / "selected"
+        fixture = Path(directory).resolve()
+        selected = fixture / "selected"
         selected.mkdir()
         (selected / ".git").mkdir()
         sentinel = selected / ".env"
@@ -62,7 +62,7 @@ def execute_smoke(binary, base, env):
             "selected_machine": "local",
             "machines": [
                 {"id": "local", "roots": [str(selected)]},
-                {"id": "offline", "roots": [str(base / "unavailable")]},
+                {"id": "offline", "roots": [str(fixture / "unavailable")]},
             ],
             "max_depth": 4,
             "max_entries": 100,
