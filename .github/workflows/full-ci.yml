@@ -4,7 +4,7 @@ on:
     branches: [main, docs/lifecycle-research-20261210]
     paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/**', 'deny.toml', '.github/workflows/**', 'README.md', 'ROADMAP.md', 'docs/PRODUCTION_ACCEPTANCE_SCORECARD.md', 'docs/RT_REGRESSION_EVIDENCE.md', 'docs/CANDIDATE_RELEASE_NOTES.md', 'docs/HANDOFF.md']
   pull_request:
-    branches: [main]
+    branches: [main, feat/complete-repotidy-product]
     paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/**', 'deny.toml', '.github/workflows/**', 'README.md', 'ROADMAP.md', 'docs/PRODUCTION_ACCEPTANCE_SCORECARD.md', 'docs/RT_REGRESSION_EVIDENCE.md', 'docs/CANDIDATE_RELEASE_NOTES.md', 'docs/HANDOFF.md']
   workflow_dispatch:
 permissions:

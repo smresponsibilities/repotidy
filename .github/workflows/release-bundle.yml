@@ -1,7 +1,7 @@
 name: Release bundle rehearsal and provenance
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/complete-repotidy-product]
     paths: ['Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/release_bundle.py', 'ci/distribution_candidates.py', 'ci/release_native_validation.py', 'ci/cargo_release_rehearsal.py', 'ci/channel_smoke.py', '.github/workflows/release-bundle.yml']
   workflow_dispatch:
     inputs:
