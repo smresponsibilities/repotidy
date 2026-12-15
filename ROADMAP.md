@@ -44,3 +44,5 @@ Wave 2 candidate: registered local protected paths and metadata-only secret-name
 Wave 3 draft: README current-scope truth pass, owner-only offline smoke and D1/D2/D3 checklist, and combined five-channel acquisition-to-store regression using the established authenticated loopback fixtures plus the crates.io reader seam. Pending exact candidate execution; no new criterion promoted from authored tests.
 
 Wave 3 pre-push review: require 34 GET requests per integrated sync, one historical row per channel, unchanged crate observation on failed refresh, and cross-selection isolation. The owner offline smoke is now a required Linux candidate step with a disposable child home and restricted environment. Native and owner gates are unchanged.
+
+Wave 3 handoff: owner requests continued work without waiting for predecessor CI. Queue one successor while retaining all certification requirements; do not infer predecessor or successor PASS from queued runs. Full-CI concurrency does not cancel an already running run. Fifth push uses the remaining budget except one final correction. No merge/tag/publication.

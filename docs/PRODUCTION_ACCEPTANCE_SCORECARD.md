@@ -24,8 +24,21 @@ The ten V1 engineering partials are 5.1, 5.3, 6.4, 8.2, 8.4, 9.1, 10.1, 10.3, 11
 
 [CI #627](https://github.com/smresponsibilities/repotidy/actions/runs/49552062759) passed 24/24 jobs for PR head `ba8f1e304c489a3b0c7caad8ef8cc554873af4ea`. [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49552062759/job/152661333531) explicitly show the action golden matrix, reopened stack/deployment, fixed GraphQL query transport, authenticated Git boundary, WinGet overlap/incomplete-search refusal, custom update candidate refusal and integrated repeat-release tests passing. Under the locked synthetic V1 scope, 5.1, 5.3, 6.4 and 10.1 are accepted; no live-account completeness or external submission claim. 10.3 remains PARTIAL: actual five-channel orchestration and persistence are implemented, and the synthetic orchestration and store fixtures passed, but a combined acquisition-to-persistence provider fixture is not yet verified. V1 overlay: **39/45 PASS, 6 PARTIAL** (8.2, 8.4, 9.1, 10.3, 11.2, 13.3); prior 58-row historical grades are retained below for audit. Owner/distribution and eight deferred criteria unchanged.
 
-Wave 2 candidate implements protected paths per registered machine, metadata-only secret-name warning, explicit per-root observations, bounded transaction-wide pre/post artifact digest checks, private clone destination binding and shared historical release scope/authority validation for TUI/MCP. New mandatory tests pending exact-candidate CI. No atomic snapshot, credential absence, provider freshness, or safe deletion assertion. No merge or distribution authorization.
- Practical 8.4 scope is the application transport/subprocess boundary plus existing Linux/unit evidence, not an OS-wide security attestation. Keep unknown devices and stale/ambiguous observations fail-closed. No scope reclassification grants release, merge, publication or mutation authority.
+Wave 2 candidate implements protected paths per registered machine, metadata-only secret-name warning, explicit per-root observations, bounded transaction-wide pre/post artifact digest checks, private clone destination binding and shared historical release scope/authority validation for TUI/MCP. [CI #628 Linux candidate](https://github.com/smresponsibilities/repotidy/actions/runs/49620878974/job/152815502192) passed 388 ordinary Rust tests, all four new mandatory regressions, the tightened Git subprocess test and 75 refusal/offline cases (5,552 syscall entries). Full native/credential certification is still outstanding; no status promotion. No atomic snapshot, credential absence, provider freshness, or safe deletion assertion. No merge or distribution authorization.
+### Remaining V1 closure register — Wave 3 candidate
+
+| ID | Evidence now available | Remaining gate |
+|---|---|---|
+| 8.2 | Certified earlier signed/partial clone fixtures; #628 registered protection/secret-name regression | Exact full certification; declared roots only, no remote machine enumeration |
+| 8.4 | #628 positive read-only controls and 75 refusal paths; fixed transport and clone destination guard | Exact full certification; application boundary only |
+| 9.1 | #628 changed-source refusal, prior portable/key/collision tests | Exact full certification; no atomic capture or provider freshness proof |
+| 10.3 | Wave 3 integrated four HTTP-backed adapters plus isolated registry reader and common store, repeated failure/selection checks | Actual candidate execution; no historical fallback or submission authority |
+| 11.2 | #628 shared TUI/MCP historical release validation, prior installed parity | Exact full certification; historical semantics only |
+| 13.3 | Mandatory feature contract, owner offline smoke, current README and RT crosswalk | Candidate execution and explicit residual case dispositions; no safe-delete claim |
+
+Owner D1/D2/D3 remain not run. Eight deferred criteria remain outside V1. Current certified engineering overlay remains 39/45; do not promote a pending candidate or combine platform jobs from unrelated trees.
+
+Practical 8.4 scope is the application transport/subprocess boundary plus existing Linux/unit evidence, not an OS-wide security attestation. Keep unknown devices and stale/ambiguous observations fail-closed. No scope reclassification grants release, merge, publication or mutation authority.
 
 | ID | Required behavior | Implementation/test location | Exact executable test or job | Evidence | Evidence SHA | Status | Remaining limitation / verified scope | Close? |
 |---|---|---|---|---|---|---|---|---|
