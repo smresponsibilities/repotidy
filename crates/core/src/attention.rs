@@ -264,14 +264,70 @@ mod tests {
     #[test]
     fn action_golden_table_preserves_actor_reason_source_and_head() {
         for (check, review, thread, actor, reason, source) in [
-            (Check::Passed, Review::Waiting, false, Actor::Maintainer, Reason::AwaitingReview, Source::Review),
-            (Check::Passed, Review::Approved, false, Actor::None, Reason::Approved, Source::Review),
-            (Check::Passed, Review::ChangesRequested, false, Actor::Contributor, Reason::ReviewRequested, Source::Review),
-            (Check::Failed(Actor::Unknown), Review::Waiting, true, Actor::Contributor, Reason::ThreadRequested, Source::Thread),
-            (Check::Failed(Actor::Unknown), Review::Waiting, false, Actor::Unknown, Reason::ExactHeadCheckFailed, Source::Check),
-            (Check::Running, Review::Waiting, false, Actor::Automation, Reason::ExactHeadCheckRunning, Source::Check),
-            (Check::Approval(Actor::Unknown), Review::Waiting, false, Actor::Unknown, Reason::WorkflowApproval, Source::Check),
-            (Check::Unknown, Review::Approved, false, Actor::Unknown, Reason::IncompleteEvidence, Source::Pull),
+            (
+                Check::Passed,
+                Review::Waiting,
+                false,
+                Actor::Maintainer,
+                Reason::AwaitingReview,
+                Source::Review,
+            ),
+            (
+                Check::Passed,
+                Review::Approved,
+                false,
+                Actor::None,
+                Reason::Approved,
+                Source::Review,
+            ),
+            (
+                Check::Passed,
+                Review::ChangesRequested,
+                false,
+                Actor::Contributor,
+                Reason::ReviewRequested,
+                Source::Review,
+            ),
+            (
+                Check::Failed(Actor::Unknown),
+                Review::Waiting,
+                true,
+                Actor::Contributor,
+                Reason::ThreadRequested,
+                Source::Thread,
+            ),
+            (
+                Check::Failed(Actor::Unknown),
+                Review::Waiting,
+                false,
+                Actor::Unknown,
+                Reason::ExactHeadCheckFailed,
+                Source::Check,
+            ),
+            (
+                Check::Running,
+                Review::Waiting,
+                false,
+                Actor::Automation,
+                Reason::ExactHeadCheckRunning,
+                Source::Check,
+            ),
+            (
+                Check::Approval(Actor::Unknown),
+                Review::Waiting,
+                false,
+                Actor::Unknown,
+                Reason::WorkflowApproval,
+                Source::Check,
+            ),
+            (
+                Check::Unknown,
+                Review::Approved,
+                false,
+                Actor::Unknown,
+                Reason::IncompleteEvidence,
+                Source::Pull,
+            ),
         ] {
             let mut pr = healthy();
             pr.check = Some(obs(check));
@@ -353,8 +409,14 @@ mod tests {
         pr.review = Some(obs(Review::Approved));
         assert_eq!(action(&pr).reason, Reason::Approved);
         for (check, reason) in [
-            (Check::Failed(Actor::None), Reason::ExactHeadCheckFailed),
-            (Check::Approval(Actor::None), Reason::WorkflowApproval),
+            (
+                Check::Failed(Actor::None),
+                Reason::ExactHeadCheckFailed,
+            ),
+            (
+                Check::Approval(Actor::None),
+                Reason::WorkflowApproval,
+            ),
         ] {
             pr.check = Some(obs(check));
             let result = action(&pr);

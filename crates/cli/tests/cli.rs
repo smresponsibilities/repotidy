@@ -468,6 +468,26 @@ fn crate_release_observation_refuses_ci_before_database_creation() {
 }
 
 #[test]
+fn release_sync_refuses_ci_before_database_creation() {
+    let path = std::env::temp_dir().join(format!(
+        "repotidy-blocked-sync-{}.db",
+        std::process::id()
+    ));
+    assert!(!path.exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args(["release", "sync"])
+        .arg(path.with_extension("json"))
+        .arg("--db")
+        .arg(&path)
+        .args(["--token-stdin", "--json"])
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(!path.exists());
+}
+
+#[test]
 fn release_queue_missing_database_is_not_created() {
     let path = std::env::temp_dir().join(format!(
         "repotidy-missing-release-{}.db",

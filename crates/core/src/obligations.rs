@@ -1972,6 +1972,152 @@ mod tests {
         assert_eq!(report["remote_mutation"], false);
     }
 
+    #[test]
+    fn five_channel_store_reconciles_same_product_and_preserves_idempotence() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sync.db");
+        let scope = crate::inventory::Scope {
+            actor: RepoId::new("github.com", 9).unwrap(),
+            selection: 1,
+        };
+        let product = RepoId::new("github.com", 42).unwrap();
+        let artifact = Artifact {
+            arch: Arch::X64,
+            sha256: "a".repeat(64),
+        };
+        let request = ReleaseSyncRequest {
+            github: GithubReleaseRequest {
+                product: product.clone(),
+                path: "fixture/repo".into(),
+                release_id: 7,
+                asset_id: 9,
+                asset_name: "fixture.zip".into(),
+                tag: "v1.0.0".into(),
+                expected: artifact.clone(),
+            },
+            scoop: ScoopReleaseRequest {
+                product: product.clone(),
+                path: "fixture/repo".into(),
+                bucket: "main".into(),
+                package: "fixture".into(),
+                version: "1.0.0".into(),
+                expected: artifact.clone(),
+            },
+            winget: WingetReleaseRequest {
+                product: product.clone(),
+                path: "fixture/repo".into(),
+                package: "Fixture.Package".into(),
+                version: "1.0.0".into(),
+                expected: artifact.clone(),
+            },
+            brew: BrewReleaseRequest {
+                product: product.clone(),
+                path: "fixture/repo".into(),
+                tap: RepoId::new("github.com", 43).unwrap(),
+                tap_path: "fixture/tap".into(),
+                branch: "main".into(),
+                file: "Formula/fixture.rb".into(),
+                version: "1.0.0".into(),
+                expected: artifact.clone(),
+            },
+            crates_io: CrateReleaseRequest {
+                product: product.clone(),
+                package: "fixture".into(),
+                version: "1.0.0".into(),
+                expected_sha256: artifact.sha256.clone(),
+            },
+        };
+        assert!(request.valid());
+        let mut invalid = request.clone();
+        invalid.crates_io.version = "2.0.0".into();
+        assert!(!invalid.valid());
+        invalid = request.clone();
+        invalid.brew.product = RepoId::new("github.com", 44).unwrap();
+        assert!(!invalid.valid());
+        let github = GithubReleaseEvidence {
+            scope: scope.clone(),
+            request: request.github,
+            observed_at: 100,
+            prerelease: false,
+            published_asset: true,
+            digest: Some(artifact.sha256.clone()),
+        };
+        let scoop = ScoopReleaseEvidence {
+            scope: scope.clone(),
+            request: request.scoop,
+            observed_at: 100,
+            manifest_version: "1.0.0".into(),
+            commit_sha: "b".repeat(40),
+            git_blob_sha: "c".repeat(40),
+            declared_sha256: Some(artifact.sha256.clone()),
+            autoupdate_declared: false,
+        };
+        let winget = WingetReleaseEvidence {
+            scope: scope.clone(),
+            request: request.winget,
+            observed_at: 100,
+            commit_sha: "b".repeat(40),
+            files: vec![("Fixture.Package.installer.yaml".into(), "c".repeat(40))],
+        };
+        let brew = BrewReleaseEvidence {
+            scope: scope.clone(),
+            request: request.brew,
+            observed_at: 100,
+            base_commit: "b".repeat(40),
+            git_blob_sha: "c".repeat(40),
+            recipe_sha256: "d".repeat(64),
+            overlapping: vec![7],
+        };
+        let registry = CrateReleaseEvidence::from_report(
+            &scope,
+            &request.crates_io,
+            100,
+            &serde_json::json!({
+                "source":"crates.io_sparse_index","version_record_observed":true,
+                "package":"fixture","version":"1.0.0",
+                "declared_archive_sha256":artifact.sha256,"yanked":false
+            }),
+        )
+        .unwrap();
+        assert!(github.valid() && scoop.valid() && winget.valid() && brew.valid());
+        let mut store = ReleaseStore::open(&path).unwrap();
+        for _ in 0..2 {
+            store.record_github(&github).unwrap();
+            store
+                .record_provider(&scope, &scoop.request, 100, &scoop)
+                .unwrap();
+            store
+                .record_provider(&scope, &winget.request, 100, &winget)
+                .unwrap();
+            store
+                .record_provider(&scope, &brew.request, 100, &brew)
+                .unwrap();
+            store
+                .record_provider(&scope, &registry.request, 100, &registry)
+                .unwrap();
+        }
+        drop(store);
+        let store = ReleaseStore::open_read_only(&path).unwrap();
+        let history = store.queue(&scope, 100).unwrap();
+        let rows = history["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        for channel in [
+            Channel::GitHubReleases,
+            Channel::Scoop,
+            Channel::WinGet,
+            Channel::Homebrew,
+            Channel::CratesIo,
+        ] {
+            let channel = serde_json::to_value(channel).unwrap();
+            let row = rows.iter().find(|row| row["channel"] == channel).unwrap();
+            assert_eq!(row["product"], serde_json::to_value(&product).unwrap());
+            assert_eq!(row["installation_verified"], false);
+            assert_eq!(row["submission_authorized"], false);
+            assert_eq!(row["remote_mutation"], false);
+            assert!(row["decision"]["reason"].is_string());
+        }
+    }
+
     fn fixture() -> (Mapping, Release, Observation) {
         let product = RepoId::new("github.com", 1).unwrap();
         let artifact = Artifact {

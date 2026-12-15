@@ -2768,10 +2768,19 @@ mod tests {
             client.request_with_query(client.endpoint("user").unwrap(), None, Some(&valid)),
             Err(Failure::Forbidden)
         ));
-        client.get::<serde_json::Value>(client.endpoint("user").unwrap()).unwrap();
+        client
+            .get::<serde_json::Value>(client.endpoint("user").unwrap())
+            .unwrap();
         assert!(client.request_with_query(url, None, Some(&valid)).is_ok());
         let trace = m.handle.join().unwrap();
-        assert_eq!(trace, ["GET /user HTTP/1.1", "GET /user HTTP/1.1", "POST /graphql HTTP/1.1"]);
+        assert_eq!(
+            trace,
+            [
+                "GET /user HTTP/1.1",
+                "GET /user HTTP/1.1",
+                "POST /graphql HTTP/1.1"
+            ]
+        );
     }
 
     #[test]
@@ -4375,7 +4384,10 @@ mod tests {
             assert_eq!(row["action"], expected);
             assert_eq!(row["actor"], "unknown");
             assert_eq!(row["action_source"], if stale { "pull" } else { "check" });
-            assert_eq!(report["search_failure"].is_string(), incomplete || !reopened);
+            assert_eq!(
+                report["search_failure"].is_string(),
+                incomplete || !reopened
+            );
             assert_eq!(report["absence_proven"], false);
             assert_eq!(report["remote_mutation"], false);
             assert_eq!(row["deployment_approver_known"], false);
@@ -4400,10 +4412,7 @@ mod tests {
                 &serde_json::to_vec(&report).unwrap(),
             )
             .unwrap();
-            assert_eq!(
-                historical["rows"][1]["historical_action"],
-                expected
-            );
+            assert_eq!(historical["rows"][1]["historical_action"], expected);
             assert_eq!(historical["rows"][1]["merge_authorized"], false);
             let trace = m.handle.join().unwrap();
             assert_eq!(trace.len(), if stale { 7 } else { 9 });

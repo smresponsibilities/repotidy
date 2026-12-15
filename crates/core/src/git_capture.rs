@@ -957,6 +957,25 @@ mod remote_tests {
     use super::*;
 
     #[test]
+    fn authenticated_git_boundary_rejects_writes_and_non_github_origins() {
+        let url = "https://github.com/fixture/repo.git";
+        assert!(authenticated_read_args(&["ls-remote", "--refs", "--", url]));
+        assert!(authenticated_read_args(&[
+            "clone", "--mirror", "--no-local", "--", url, "mirror.git"
+        ]));
+        assert!(!authenticated_read_args(&["push", "--mirror", url]));
+        for hostile in [
+            "https://github.com.evil.test/fixture/repo.git",
+            "https://github.com@evil.test/fixture/repo.git",
+            "https://github.com/fixture/../repo.git",
+            "https://github.com/fixture/repo.git?query",
+            "file:///fixture/repo.git",
+        ] {
+            assert!(!authenticated_read_args(&["ls-remote", "--refs", "--", hostile]));
+        }
+    }
+
+    #[test]
     fn real_git_failed_clone_and_revision_preserve_step_and_exit_status() {
         let root = tempfile::tempdir().unwrap();
         let scratch = fs::canonicalize(root.path()).unwrap();
@@ -1093,25 +1112,5 @@ mod windows_tests {
         assert!(git_path(Path::new(r"\\?\UNC\server\share\bundle")).is_err());
         assert!(git_path(Path::new(r"\\?\C:\fixture.\bundle")).is_err());
         assert!(git_path(Path::new(r"C:relative")).is_err());
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn authenticated_git_boundary_rejects_writes_and_non_github_origins() {
-    let url = "https://github.com/fixture/repo.git";
-    assert!(authenticated_read_args(&["ls-remote", "--refs", "--", url]));
-    assert!(authenticated_read_args(&[
-        "clone", "--mirror", "--no-local", "--", url, "mirror.git"
-    ]));
-    assert!(!authenticated_read_args(&["push", "--mirror", url]));
-    for hostile in [
-        "https://github.com.evil.test/fixture/repo.git",
-        "https://github.com@evil.test/fixture/repo.git",
-        "https://github.com/fixture/../repo.git",
-        "https://github.com/fixture/repo.git?query",
-        "file:///fixture/repo.git",
-    ] {
-        assert!(!authenticated_read_args(&["ls-remote", "--refs", "--", hostile]));
     }
 }
