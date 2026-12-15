@@ -124,7 +124,28 @@ def verify_archive(archive, receipt):
             require(members[0].create_system == 3 and
                     members[0].external_attr >> 16 == (stat.S_IFREG | 0o755),
                     "ZIP executable must be a regular file with canonical permissions")
-            with z.open(members[0]) as stream:
+            member = members[0]
+            require(member.header_offset == 0 and member.flag_bits == 0 and
+                    member.compress_type == zipfile.ZIP_DEFLATED and
+                    member.date_time == (1980, 1, 1, 0, 0, 0) and
+                    not member.extra and not member.comment and not z.comment and
+                    member.external_attr == (stat.S_IFREG | 0o755) << 16,
+                    "unexpected ZIP layout or metadata")
+            # No self-extracting prefix, concatenated archive, trailing bytes,
+            # ZIP64 or extra directory records are emitted by our bounded writer.
+            local_header = member.FileHeader(zip64=False)
+            central_offset = len(local_header) + member.compress_size
+            central_size = 46 + len(name.encode("ascii"))
+            with archive.open("rb") as raw:
+                require(raw.read(len(local_header)) == local_header,
+                        "unexpected ZIP local header")
+                require(archive.stat().st_size == central_offset + central_size + 22,
+                        "unexpected ZIP length")
+                raw.seek(-22, 2)
+                require(raw.read(22) == struct.pack("<4s4H2LH", b"PK\x05\x06",
+                        0, 0, 1, 1, central_size, central_offset, 0),
+                        "unexpected ZIP end record")
+            with z.open(member) as stream:
                 data = stream.read(size + 1)
     else:
         # The writer produces exactly one USTAR file, two end blocks and
@@ -237,6 +258,7 @@ class Tests(unittest.TestCase):
                 with self.subTest(system=system, mode=mode):
                     info = zipfile.ZipInfo(name)
                     info.create_system = system
+                    info.compress_type = zipfile.ZIP_DEFLATED
                     info.external_attr = mode << 16
                     with zipfile.ZipFile(archive, "w") as z:
                         z.writestr(info, data)
@@ -278,6 +300,33 @@ class Tests(unittest.TestCase):
                     archive.write_bytes(invalid)
                     receipt["archive_sha256"] = hash_file(archive)
                     with self.assertRaisesRegex(ValueError, "TAR"):
+                        verify_archive(archive, receipt)
+            archive.write_bytes(original)
+            receipt["archive_sha256"] = hash_file(archive)
+            verify_archive(archive, receipt)
+
+    def test_zip_exact_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = TARGETS[1]
+            name, filename = names("0.1.0", target)
+            binary = root / name
+            binary.write_bytes(fixture_binary(target))
+            package(binary, root / "out", "0.1.0", target, "a" * 40)
+            archive = root / "out" / filename
+            receipt = json.loads((root / "out" / "receipt.json").read_text())
+            original = archive.read_bytes()
+            for label, invalid in (
+                ("prefix", b"hidden" + original),
+                ("suffix", original + b"hidden"),
+                ("concatenation", original + original),
+                ("local timestamp", original[:10] + b"\x01" + original[11:]),
+                ("archive comment", original[:-2] + b"\x01\x00x"),
+            ):
+                with self.subTest(label=label):
+                    archive.write_bytes(invalid)
+                    receipt["archive_sha256"] = hash_file(archive)
+                    with self.assertRaisesRegex(ValueError, "ZIP"):
                         verify_archive(archive, receipt)
             archive.write_bytes(original)
             receipt["archive_sha256"] = hash_file(archive)
