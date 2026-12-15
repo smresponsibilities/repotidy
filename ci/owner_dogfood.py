@@ -13,6 +13,7 @@ def run(binary, *args, payload=None, expected=2, cwd=None, env=None):
         [str(binary), *args],
         input=payload or "",
         text=True,
+        encoding="utf-8",
         capture_output=True,
         timeout=30,
         check=False,
