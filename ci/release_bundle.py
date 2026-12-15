@@ -89,6 +89,8 @@ def package(binary, output, version, target, commit):
     archive = output / archive_name
     if name.endswith(".exe"):
         info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        # Use the same regular-file metadata on every build host.
+        info.create_system = 3
         info.external_attr = (stat.S_IFREG | 0o755) << 16
         info.compress_type = zipfile.ZIP_DEFLATED
         with zipfile.ZipFile(archive, "x") as z:
@@ -119,6 +121,9 @@ def verify_archive(archive, receipt):
             members = z.infolist()
             require(len(members) == 1 and members[0].filename == name and
                     members[0].file_size == size and not members[0].is_dir(), "unexpected ZIP content")
+            require(members[0].create_system == 3 and
+                    members[0].external_attr >> 16 == (stat.S_IFREG | 0o755),
+                    "ZIP executable must be a regular file with canonical permissions")
             with z.open(members[0]) as stream:
                 data = stream.read(size + 1)
     else:
@@ -203,6 +208,37 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 package(binary, root / "bad", "0.1.0", TARGETS[2], "a" * 40)
             self.assertFalse((root / "bad").exists())
+
+    def test_zip_member_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = TARGETS[1]
+            name, filename = names("0.1.0", target)
+            archive = root / filename
+            data = fixture_binary(target)
+            for system, mode, accepted in (
+                (3, stat.S_IFREG | 0o755, True),
+                (3, stat.S_IFLNK | 0o755, False),
+                (3, stat.S_IFIFO | 0o755, False),
+                (3, stat.S_IFCHR | 0o755, False),
+                (3, stat.S_IFREG | 0o777, False),
+                (3, stat.S_IFREG | 0o4755, False),
+                (0, stat.S_IFREG | 0o755, False),
+            ):
+                with self.subTest(system=system, mode=mode):
+                    info = zipfile.ZipInfo(name)
+                    info.create_system = system
+                    info.external_attr = mode << 16
+                    with zipfile.ZipFile(archive, "w") as z:
+                        z.writestr(info, data)
+                    receipt = {"version": "0.1.0", "target": target, "commit": "a" * 40,
+                               "archive": filename, "archive_sha256": hash_file(archive),
+                               "binary_sha256": hashlib.sha256(data).hexdigest(), "binary_size": len(data)}
+                    if accepted:
+                        verify_archive(archive, receipt)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "regular file"):
+                            verify_archive(archive, receipt)
 
     def test_invalid_inputs(self):
         for v, t in (("../bad", TARGETS[0]), ("0.1.0", "../bad"), ("v0.1.0", TARGETS[0])):
