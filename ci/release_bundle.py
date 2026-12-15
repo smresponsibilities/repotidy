@@ -43,6 +43,7 @@ def package(binary, output, version, target, commit):
     require(len(data) == size, "executable size drift")
     if name.endswith(".exe"):
         info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.create_system = 3
         info.external_attr = (stat.S_IFREG | 0o755) << 16
         info.compress_type = zipfile.ZIP_DEFLATED
         with zipfile.ZipFile(archive, "x") as z:
@@ -72,7 +73,10 @@ def verify_archive(archive, receipt):
         with zipfile.ZipFile(archive) as z:
             members = z.infolist()
             require(len(members) == 1 and members[0].filename == name and
-                    members[0].file_size == size and not members[0].is_dir(), "unexpected ZIP content")
+                    members[0].file_size == size and not members[0].is_dir() and
+                    members[0].create_system == 3 and
+                    members[0].external_attr >> 16 == stat.S_IFREG | 0o755,
+                    "unexpected ZIP content or executable mode")
             with z.open(members[0]) as stream:
                 data = stream.read(size + 1)
     else:
@@ -137,6 +141,29 @@ class Tests(unittest.TestCase):
             (source / ("release-" + target) / filename).write_bytes(b"tampered")
             with self.assertRaises(ValueError):
                 assemble(source, root / "bad", "0.1.0", commit)
+
+    def test_windows_zip_rejects_nonregular_and_wrong_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = "x86_64-pc-windows-msvc"
+            name, filename = names("0.1.0", target)
+            archive = root / filename
+            data = b"test executable"
+            for mode in (stat.S_IFLNK | 0o777, stat.S_IFREG | 0o644,
+                         stat.S_IFIFO | 0o755, stat.S_IFREG | 0o755):
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = mode << 16
+                with zipfile.ZipFile(archive, "w") as z:
+                    z.writestr(info, data)
+                receipt = {"version": "0.1.0", "target": target,
+                           "binary_size": len(data), "archive_sha256": hash_file(archive),
+                           "binary_sha256": hashlib.sha256(data).hexdigest()}
+                if mode == stat.S_IFREG | 0o755:
+                    verify_archive(archive, receipt)
+                else:
+                    with self.assertRaises(ValueError):
+                        verify_archive(archive, receipt)
 
     def test_invalid_inputs(self):
         for v, t in (("../bad", TARGETS[0]), ("0.1.0", "../bad"), ("v0.1.0", TARGETS[0])):
