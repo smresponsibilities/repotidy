@@ -4131,6 +4131,166 @@ mod tests {
     }
 
     #[test]
+    fn five_channel_sync_acquires_and_persists_one_product_with_failure_isolation() {
+        use crate::obligations::{ReleaseStore, ReleaseSyncRequest};
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("release.db");
+        let product = serde_json::json!({"host":"github.com","provider_id":42});
+        let expected = serde_json::json!({"arch":"x64","sha256":"a".repeat(64)});
+        let config = serde_json::json!({
+            "github":{"product":product,"path":"fixture/repo","release_id":7,
+                "asset_id":9,"asset_name":"fixture.zip","tag":"v1.2.3","expected":expected},
+            "scoop":{"product":product,"path":"fixture/repo","bucket":"main",
+                "package":"fixture","version":"1.2.3","expected":expected},
+            "winget":{"product":product,"path":"fixture/repo","package":"Microsoft.WindowsTerminal",
+                "version":"1.2.3","expected":expected},
+            "brew":{"product":product,"path":"fixture/repo",
+                "tap":{"host":"github.com","provider_id":43},"tap_path":"fixture/homebrew-tap",
+                "branch":"main","file":"Formula/fixture.rb","version":"1.2.3","expected":expected},
+            "crates_io":{"product":product,"package":"fixture","version":"1.2.3",
+                "expected_sha256":"a".repeat(64)}
+        });
+        let request = ReleaseSyncRequest::parse(&serde_json::to_vec(&config).unwrap()).unwrap();
+        let identity = deep_json(serde_json::json!({
+            "id":42,"full_name":"fixture/repo","has_wiki":false
+        }));
+        let release = deep_json(serde_json::json!({
+            "id":7,"tag_name":"v1.2.3","draft":false,"prerelease":false,
+            "published_at":"2026-12-01T00:00:00Z"
+        }));
+        let assets = deep_json(serde_json::json!([{
+            "id":9,"name":"fixture.zip","size":12,"state":"uploaded",
+            "digest":format!("sha256:{}", "a".repeat(64))
+        }]));
+        let scoop_bytes = b"{\"version\":\"1\"}";
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+        hash.update(format!("blob {}\0", scoop_bytes.len()).as_bytes());
+        hash.update(scoop_bytes);
+        let scoop_sha: String = hash
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let scoop_entry = deep_json(serde_json::json!({
+            "name":"fixture.json","path":"bucket/fixture.json","type":"file","sha":scoop_sha
+        }));
+        let scoop_blob = deep_json(serde_json::json!({
+            "sha":scoop_sha,"size":scoop_bytes.len(),"encoding":"base64",
+            "content":"eyJ2ZXJzaW9uIjoiMSJ9"
+        }));
+        let blob = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0";
+        let winget_entries = deep_json(serde_json::json!([{
+            "name":"Microsoft.WindowsTerminal.installer.yaml",
+            "path":"manifests/m/Microsoft/WindowsTerminal/1.2.3/Microsoft.WindowsTerminal.installer.yaml",
+            "type":"file","sha":blob
+        }]));
+        let bytes = deep_json(serde_json::json!({
+            "sha":blob,"size":5,"encoding":"base64","content":"aGVsbG8="
+        }));
+        let tap = deep_json(serde_json::json!({
+            "id":43,"full_name":"fixture/homebrew-tap","has_wiki":false
+        }));
+        let commit = "a".repeat(40);
+        let reference = deep_json(serde_json::json!({
+            "ref":"refs/heads/main","object":{"type":"commit","sha":commit}
+        }));
+        let pulls = deep_json(serde_json::json!([{
+            "id":71,"number":7,"state":"open",
+            "head":{"sha":"b".repeat(40),"ref":"fixture-update"},
+            "base":{"sha":commit,"ref":"main"}
+        }]));
+        let responses = vec![
+            actor(),
+            identity.clone(),
+            release.clone(),
+            assets.clone(),
+            release,
+            assets,
+            identity.clone(),
+            identity.clone(),
+            winget_ref(),
+            scoop_entry.clone(),
+            scoop_blob.clone(),
+            winget_ref(),
+            scoop_entry,
+            scoop_blob,
+            identity.clone(),
+            identity.clone(),
+            winget_ref(),
+            winget_entries.clone(),
+            bytes.clone(),
+            winget_ref(),
+            winget_entries,
+            bytes.clone(),
+            identity.clone(),
+            identity.clone(),
+            tap.clone(),
+            reference.clone(),
+            deep_json(serde_json::json!({
+                "path":"Formula/fixture.rb","sha":blob,"type":"file"
+            })),
+            bytes,
+            pulls.clone(),
+            deep_json(serde_json::json!([{
+                "filename":"Formula/new.rb","previous_filename":"Formula/fixture.rb"
+            }])),
+            pulls,
+            reference,
+            tap,
+            identity,
+        ];
+        let registry = serde_json::json!({
+            "source":"crates.io_sparse_index","version_record_observed":true,
+            "package":"fixture","version":"1.2.3","declared_archive_sha256":"a".repeat(64),
+            "yanked":false
+        });
+        for fail_registry in [false, true] {
+            let m = mock(responses.clone());
+            let provider = Github::connect_at("fixture-only", m.base).unwrap();
+            let mut reads = 0;
+            let report = ReleaseStore::sync_all_with(&db, &provider, &request, |name, version| {
+                assert_eq!((name, version), ("fixture", "1.2.3"));
+                reads += 1;
+                if fail_registry && reads == 2 {
+                    Err(Failure::RateLimited)
+                } else {
+                    Ok(registry.clone())
+                }
+            })
+            .unwrap();
+            assert_eq!(reads, 2);
+            assert_eq!(
+                report["channels_observed"],
+                if fail_registry { 4 } else { 5 }
+            );
+            assert_eq!(report["submission_authorized"], false);
+            assert_eq!(report["remote_mutation"], false);
+            if fail_registry {
+                assert!(report["rows"][4]["observation"].is_null());
+                assert_eq!(report["rows"][4]["failure"], "rate_limited");
+            }
+            let trace = m.handle.join().unwrap();
+            assert_eq!(trace.len(), responses.len());
+            assert!(trace.iter().all(|line| line.starts_with("GET ")));
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let store = ReleaseStore::open_read_only(&db).unwrap();
+            let history = store.queue(&provider.scope(), now).unwrap();
+            let rows = history["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 5);
+            for row in rows {
+                assert_eq!(row["product"], product);
+                assert_eq!(row["live_authority"], false);
+                assert_eq!(row["installation_verified"], false);
+                assert_eq!(row["submission_authorized"], false);
+            }
+        }
+    }
+
+    #[test]
     fn authenticated_release_observation_reconciles_and_persists_without_authority() {
         use crate::obligations::{Arch, Artifact, GithubReleaseRequest, ReleaseStore};
         let root = tempfile::tempdir().unwrap();

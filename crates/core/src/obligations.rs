@@ -1379,6 +1379,15 @@ impl ReleaseStore {
         provider: &crate::github::Github,
         request: &ReleaseSyncRequest,
     ) -> Result<serde_json::Value, crate::inventory::Failure> {
+        Self::sync_all_with(path, provider, request, crate::registry::crate_report)
+    }
+
+    pub(crate) fn sync_all_with(
+        path: &std::path::Path,
+        provider: &crate::github::Github,
+        request: &ReleaseSyncRequest,
+        mut read_crate: impl FnMut(&str, &str) -> Result<serde_json::Value, crate::inventory::Failure>,
+    ) -> Result<serde_json::Value, crate::inventory::Failure> {
         use crate::inventory::Failure;
         let scope = provider.scope();
         if !path.is_absolute() || !request.valid() || !valid_scope(&scope) {
@@ -1389,7 +1398,9 @@ impl ReleaseStore {
             Channel::Scoop => Self::acquire_scoop(path, provider, &request.scoop),
             Channel::WinGet => Self::acquire_winget(path, provider, &request.winget),
             Channel::Homebrew => Self::acquire_brew(path, provider, &request.brew),
-            Channel::CratesIo => Self::acquire_crate(path, &scope, &request.crates_io),
+            Channel::CratesIo => {
+                Self::acquire_crate_with(path, &scope, &request.crates_io, &mut read_crate)
+            }
             Channel::Manual => Err(Failure::InvalidPath),
         });
         report["scope"] = serde_json::json!(scope);

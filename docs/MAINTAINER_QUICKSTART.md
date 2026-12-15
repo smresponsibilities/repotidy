@@ -74,3 +74,7 @@ Native jobs report rollback from fixture 0.1.1 to 0.1.0: native DEB downgrade or
 | Historical snapshots and groups | Stored observations only; missing or changed rows do not establish deletion or current availability. |
 
 All report families label incomplete coverage; an accepted prefix survives later failure, and a known fork/archived flag is not a retention decision. Cold and warm fixture acquisition each use two HTTP requests (identity plus one page); a warm 304 saves payload retrieval, not proven request count. Switching selection loads zero other-scope pages, and a failed refresh neither emits old cached rows as fresh evidence nor replaces the previous valid cache. Credential slot with a different actor is rejected. Exact historical JSON, organization scope and cache failure assertions passed individually in [candidate job 151740930743](https://github.com/smresponsibilities/repotidy/actions/runs/49314566052/job/151740930743); that run failed unrelated ledger tests, so it is not aggregate certification. No live private-account enumeration is claimed.
+
+## Current V1 candidate and owner gate
+
+Use the [current README](../README.md) and [owner dogfood procedure](OWNER_DOGFOOD.md). Historical artifacts and counts above are retained for audit, not an indication of the current candidate. CI #627 completed 24/24; #628 candidate passed 388 ordinary tests. Verify the full run for the exact candidate before any further wave push or owner release decision. No signing, attestation or public package publication claimed.

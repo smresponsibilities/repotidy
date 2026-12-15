@@ -120,6 +120,7 @@
       "git_evidence::tests::imported_porcelain_reports_never_authorize_retention"
     ],
     "github": [
+      "github::tests::five_channel_sync_acquires_and_persists_one_product_with_failure_isolation",
       "github::tests::transport_refuses_cross_origin_before_sending_credentials",
       "github::tests::git_header_is_scoped_and_identity_requires_exact_provider_id",
       "github::tests::exact_get_trace_and_101_rows",
