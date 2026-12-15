@@ -1,4 +1,5 @@
 """Native Windows console mode evidence, separate from the ConPTY transcript."""
+from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -49,7 +50,8 @@ def worker(binary, result):
         if not ok:
             raise ctypes.WinError(ctypes.get_last_error())
 
-    def console_file(name):
+    @contextmanager
+    def console_fd(name):
         # Both handles need GENERIC_READ for GetConsoleMode; the input
         # handle also needs GENERIC_WRITE for injected keys and flushing.
         handle = kernel.CreateFileW(name, 0xC0000000, 3, None, 3, 0, None)
@@ -60,11 +62,12 @@ def worker(binary, result):
         except BaseException:
             kernel.CloseHandle(handle)
             raise
+        # Popen accepts integer descriptors directly. Avoid WindowsConsoleIO,
+        # which refuses read/write wrappers around a directional console.
         try:
-            return os.fdopen(fd, "r+b", buffering=0)
-        except BaseException:
+            yield fd
+        finally:
             os.close(fd)
-            raise
 
     def mode(handle):
         value = wintypes.DWORD()
@@ -83,9 +86,9 @@ def worker(binary, result):
         env = {k: os.environ[k] for k in ("SystemRoot", "PATH") if k in os.environ}
         env.update(HOME=tmp, USERPROFILE=tmp, TEMP=tmp, TMP=tmp,
                    TERM="xterm-256color", GITHUB_ACTIONS="true")
-        with console_file("CONIN$") as inp, console_file("CONOUT$") as out:
-            ih = msvcrt.get_osfhandle(inp.fileno())
-            oh = msvcrt.get_osfhandle(out.fileno())
+        with console_fd("CONIN$") as inp, console_fd("CONOUT$") as out:
+            ih = msvcrt.get_osfhandle(inp)
+            oh = msvcrt.get_osfhandle(out)
             original_in, original_out = mode(ih), mode(oh)
             # Exercise both ordinary cooked/VT and caller-customized
             # no-echo/non-VT modes. Keep processed input until launch.
