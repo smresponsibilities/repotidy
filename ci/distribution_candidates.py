@@ -85,13 +85,13 @@ def validate_homebrew_formula_bindings(formula, manifest):
     for target in targets:
         row = receipts[target]
         url = f"{HOME}/releases/download/v{manifest['version']}/{row['archive']}"
-        pattern = (r'url\\s+"' + re.escape(url) +
-                   r'"\\s*\\n\\s*sha256\\s+"' + re.escape(row["archive_sha256"]) + r'"')
+        pattern = (r'url\s+"' + re.escape(url) +
+                   r'"\s*\n\s*sha256\s+"' + re.escape(row["archive_sha256"]) + r'"')
         if re.search(pattern, formula) is None:
             raise ValueError(f"Homebrew URL/hash binding missing for {target}")
-    if len(re.findall(r'^\\s*url\\s+"', formula, re.M)) != 3:
+    if len(re.findall(r'^\s*url\s+"', formula, re.M)) != 3:
         raise ValueError("unexpected Homebrew URL count")
-    if len(re.findall(r'^\\s*sha256\\s+"', formula, re.M)) != 3:
+    if len(re.findall(r'^\s*sha256\s+"', formula, re.M)) != 3:
         raise ValueError("unexpected Homebrew SHA-256 count")
     return True
 
