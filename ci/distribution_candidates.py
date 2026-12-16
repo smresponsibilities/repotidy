@@ -61,7 +61,7 @@ def generate(bundle, out, license_id, publisher, winget_id):
     common = f"PackageIdentifier: {q(winget_id)}\nPackageVersion: {q(v)}\n"
     def emit(suffix, kind, body):
         schema = f"https://aka.ms/winget-manifest.{kind}.{MANIFEST_VERSION}.schema.json"
-        text = f"$schema: {schema}\n" + common + body + f"ManifestType: {kind}\nManifestVersion: {MANIFEST_VERSION}\n"
+        text = f"# yaml-language-server: $schema={schema}\n" + common + body + f"ManifestType: {kind}\nManifestVersion: {MANIFEST_VERSION}\n"
         (out / (winget_id + suffix + ".yaml")).write_text(text, encoding="utf-8")
     emit("", "version", "DefaultLocale: en-US\n")
     emit(".installer", "installer", "InstallerType: zip\nNestedInstallerType: portable\nNestedInstallerFiles:\n"
@@ -75,6 +75,26 @@ def generate(bundle, out, license_id, publisher, winget_id):
         "license_input": license_id, "publisher_input": publisher, "winget_identity_input": winget_id,
         "public_release_verified": False, "provenance_verified": False, "native_install_verified": False,
         "submission_authorized": False, "sha256": hashes}, indent=2) + "\n", encoding="utf-8")
+
+def validate_homebrew_formula_bindings(formula, manifest):
+    """Check every Unix formula URL and digest against the certified release manifest."""
+    receipts = {row["target"]: row for row in manifest["assets"]}
+    targets = ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin")
+    if not set(targets).issubset(receipts):
+        raise ValueError("release bundle is missing a Homebrew target")
+    for target in targets:
+        row = receipts[target]
+        url = f"{HOME}/releases/download/v{manifest['version']}/{row['archive']}"
+        pattern = (r'url\\s+"' + re.escape(url) +
+                   r'"\\s*\\n\\s*sha256\\s+"' + re.escape(row["archive_sha256"]) + r'"')
+        if re.search(pattern, formula) is None:
+            raise ValueError(f"Homebrew URL/hash binding missing for {target}")
+    if len(re.findall(r'^\\s*url\\s+"', formula, re.M)) != 3:
+        raise ValueError("unexpected Homebrew URL count")
+    if len(re.findall(r'^\\s*sha256\\s+"', formula, re.M)) != 3:
+        raise ValueError("unexpected Homebrew SHA-256 count")
+    return True
+
 
 class Tests(unittest.TestCase):
     def test_candidates_and_refusals(self):
@@ -95,11 +115,14 @@ class Tests(unittest.TestCase):
             for suffix, manifest_type in (("", "version"), (".installer", "installer"),
                                           (".locale.en-US", "defaultLocale")):
                 text = (out / ("Synthetic.RepoTidy" + suffix + ".yaml")).read_text()
-                expected_schema = f"$schema: https://aka.ms/winget-manifest.{manifest_type}.{MANIFEST_VERSION}.schema.json\n"
+                expected_schema = f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{manifest_type}.{MANIFEST_VERSION}.schema.json\n"
                 self.assertTrue(text.startswith(expected_schema), text)
-                self.assertEqual(text.count("$schema:"), 1)
+                self.assertEqual(text.count("$schema="), 1)
             self.assertFalse(json.loads((out / "review.json").read_text())["submission_authorized"])
             self.assertIn("PortableCommandAlias: repotidy", (out / "Synthetic.RepoTidy.installer.yaml").read_text())
+            self.assertTrue(validate_homebrew_formula_bindings(
+                (out / "repotidy.rb").read_text(encoding="utf-8"),
+                json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))))
             for license_id, publisher, package_id in (("", "Test", "Test.App"), ("MIT", "Test", "../evil"), ("MIT", "x\ny", "Test.App")):
                 with self.assertRaises(ValueError):
                     generate(bundle, root / "bad", license_id, publisher, package_id)
