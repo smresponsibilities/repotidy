@@ -16,7 +16,16 @@ jobs:
       - run: cargo build --release --locked
       - name: Install pinned browser runner
         run: |
+          set -euo pipefail
           python -m pip install playwright==1.56.0
+          # Playwright invokes apt internally. Scope only this disposable
+          # runner step to signed Ubuntu sources, restoring configuration
+          # even if dependency or browser installation fails.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          config=/etc/apt/apt.conf.d/99repotidy-browser-sources
+          test ! -e "$config"
+          trap 'sudo rm -f -- "$config"' EXIT
+          printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee "$config" >/dev/null
           python -m playwright install --with-deps chromium firefox webkit
       - name: Verify real offline report in browser
         run: python ci/browser.py

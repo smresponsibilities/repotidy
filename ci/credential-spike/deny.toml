@@ -1,0 +1,22 @@
+# Separate credential-spike workspace, four target graphs.
+# Narrower allowlist based on CI #555 credential graph; keep advisory/source policy identical.
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+]
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+private = { ignore = true }
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0", "Unlicense"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

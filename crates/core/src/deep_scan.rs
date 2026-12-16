@@ -140,20 +140,22 @@ impl Github {
         Ok(value)
     }
 
-    fn deep_url(&self, path: &str, page: usize) -> Result<Url, Failure> {
+    pub(crate) fn deep_url(&self, path: &str, page: usize) -> Result<Url, Failure> {
         let mut url = self.endpoint(path)?;
         url.query_pairs_mut()
             .append_pair("per_page", "100")
             .append_pair("page", &page.to_string());
         if path.ends_with("/pulls") {
             url.query_pairs_mut().append_pair("state", "open");
+        } else if path.ends_with("/issues") {
+            url.query_pairs_mut().append_pair("state", "all");
         }
         Ok(url)
     }
 
     // Never follow a server-provided URL; verify its fixed next-page identity,
     // including GitHub's numeric repository alias, and reconstruct locally.
-    fn deep_next(
+    pub(crate) fn deep_next(
         &self,
         path: &str,
         repository_id: u64,

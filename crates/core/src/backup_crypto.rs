@@ -34,6 +34,9 @@ pub struct SealedBackup {
 }
 
 fn key(bytes: &[u8; 32]) -> Result<LessSafeKey, EnvelopeError> {
+    if *bytes == [0; 32] {
+        return Err(EnvelopeError::Invalid);
+    }
     UnboundKey::new(&AES_256_GCM, bytes)
         .map(LessSafeKey::new)
         .map_err(|_| EnvelopeError::Authentication)
@@ -45,7 +48,7 @@ fn key(bytes: &[u8; 32]) -> Result<LessSafeKey, EnvelopeError> {
 /// The key must be recovered separately; losing it loses access to the data.
 /// This is a bounded in-memory primitive, not a streaming backup format.
 pub fn seal(
-    mut plaintext: Zeroizing<Vec<u8>>,
+    plaintext: Zeroizing<Vec<u8>>,
     purpose: Purpose,
     context: &[u8; 32],
 ) -> Result<SealedBackup, EnvelopeError> {
@@ -57,16 +60,39 @@ pub fn seal(
     }
     let rng = SystemRandom::new();
     let mut recovery_key = Zeroizing::new([0u8; 32]);
-    let mut nonce = [0u8; 12];
     rng.fill(&mut *recovery_key)
-        .and_then(|()| rng.fill(&mut nonce))
+        .map_err(|_| EnvelopeError::Random)?;
+    let ciphertext = seal_with_key(plaintext, purpose, context, &recovery_key)?;
+    Ok(SealedBackup {
+        ciphertext,
+        recovery_key,
+    })
+}
+
+/// A separately provisioned key is accepted only for portable key wrapping.
+/// The caller must generate a unique uniformly random key for each export.
+pub(crate) fn seal_with_key(
+    mut plaintext: Zeroizing<Vec<u8>>,
+    purpose: Purpose,
+    context: &[u8; 32],
+    recovery_key: &[u8; 32],
+) -> Result<Vec<u8>, EnvelopeError> {
+    if plaintext.is_empty() || *recovery_key == [0; 32] {
+        return Err(EnvelopeError::Invalid);
+    }
+    if plaintext.len() > MAX_PAYLOAD {
+        return Err(EnvelopeError::Oversized);
+    }
+    let mut nonce = [0u8; 12];
+    SystemRandom::new()
+        .fill(&mut nonce)
         .map_err(|_| EnvelopeError::Random)?;
     let mut header = [0u8; HEADER];
     header[..8].copy_from_slice(MAGIC);
     header[8] = purpose as u8;
     header[9..41].copy_from_slice(context);
     header[41..].copy_from_slice(&nonce);
-    let tag = key(&recovery_key)?
+    let tag = key(recovery_key)?
         .seal_in_place_separate_tag(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(&header),
@@ -77,10 +103,7 @@ pub fn seal(
     ciphertext.extend_from_slice(&header);
     ciphertext.extend_from_slice(&plaintext);
     ciphertext.extend_from_slice(tag.as_ref());
-    Ok(SealedBackup {
-        ciphertext,
-        recovery_key,
-    })
+    Ok(ciphertext)
 }
 
 /// No plaintext is returned unless the entire payload and header authenticate.
@@ -183,6 +206,35 @@ mod tests {
             &[8; 32]
         )
         .is_err());
+    }
+
+    #[test]
+    fn authenticated_zero_key_envelope_is_refused() {
+        let context = [7; 32];
+        let nonce = [1; 12];
+        let mut header = [0; HEADER];
+        header[..8].copy_from_slice(MAGIC);
+        header[8] = Purpose::Ledger as u8;
+        header[9..41].copy_from_slice(&context);
+        header[41..].copy_from_slice(&nonce);
+        let mut payload = b"synthetic".to_vec();
+        // Construct a valid tag using the underlying primitive rather than
+        // the public sealing path, which already refuses zero keys.
+        let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[0; 32]).unwrap());
+        let tag = cipher
+            .seal_in_place_separate_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(&header),
+                &mut payload,
+            )
+            .unwrap();
+        let mut ciphertext = header.to_vec();
+        ciphertext.extend_from_slice(&payload);
+        ciphertext.extend_from_slice(tag.as_ref());
+        assert!(matches!(
+            open(&ciphertext, &[0; 32], Purpose::Ledger, &context),
+            Err(EnvelopeError::Invalid)
+        ));
     }
 
     #[test]

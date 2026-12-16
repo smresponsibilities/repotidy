@@ -1,0 +1,256 @@
+name: Release bundle rehearsal and provenance
+on:
+  pull_request:
+    branches: [main]
+    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'crates/**', 'ci/**', 'LICENSE', 'LICENSE.md', 'LICENSE.txt', '.github/workflows/release-bundle.yml']
+  workflow_dispatch:
+    inputs:
+      create_draft:
+        description: 'Create verified draft release after owner gates (never publish)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  # Coalesce pending PR rehearsals, but keep manual/tag runs exact and independent.
+  group: release-bundle-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate release identity and packaging contract
+        id: identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python ci/release_bundle.py test
+          python ci/distribution_candidates.py test
+          python ci/test_release_native_helpers.py
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_REF_NAME" = "v$version"
+            git fetch --no-tags --depth=1 origin main
+            test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+            # A production-tag build must use the exact fully certified main commit.
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/full-ci.yml/runs" \
+              -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -f status=success \
+              --jq '.workflow_runs | length' | grep -Eq '^[1-9][0-9]*$'
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+  build:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, binary: repotidy}
+          - {os: windows-2025, target: x86_64-pc-windows-msvc, binary: repotidy.exe}
+          - {os: macos-15, target: aarch64-apple-darwin, binary: repotidy}
+          - {os: macos-15-intel, target: x86_64-apple-darwin, binary: repotidy}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+      RELEASE_TARGET: ${{ matrix.target }}
+      RELEASE_BINARY: ${{ matrix.binary }}
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - name: Confirm source, native target and locked build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc -vV | grep -Fx "host: $RELEASE_TARGET"
+          cargo build --workspace --release --locked
+          git diff --exit-code HEAD -- Cargo.lock Cargo.toml crates
+          test "$(target/release/"$RELEASE_BINARY" --version)" = "repotidy $RELEASE_VERSION"
+          python ci/release_bundle.py package "target/release/$RELEASE_BINARY" release-out "$RELEASE_VERSION" "$RELEASE_TARGET" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-${{ matrix.target }}
+          path: release-out/
+          if-no-files-found: error
+  assemble:
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: release-*
+          path: incoming
+      - run: |
+          python ci/release_bundle.py assemble incoming dist "$RELEASE_VERSION" "$GITHUB_SHA"
+          cd dist
+          sha256sum --strict --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-release-bundle
+          path: dist/
+          if-no-files-found: error
+  native-package-validation:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
+          - {os: windows-2025, target: x86_64-pc-windows-msvc}
+          - {os: macos-15, target: aarch64-apple-darwin}
+          - {os: macos-15-intel, target: x86_64-apple-darwin}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-release-bundle
+          path: dist
+      - name: Find hosted Linux Homebrew
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v brew >/dev/null; then
+            test -x /home/linuxbrew/.linuxbrew/bin/brew
+            echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+          fi
+      - name: Execute actual release archive and native package fixture
+        shell: bash
+        run: python ci/release_native_validation.py dist "$RELEASE_TARGET" release-native-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: release-native-validation-${{ matrix.target }}
+          path: release-native-evidence/
+          if-no-files-found: error
+  cargo-package-rehearsal:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: python ci/cargo_release_rehearsal.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cargo-package-rehearsal
+          path: cargo-release-evidence/
+          if-no-files-found: error
+  provenance:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    needs: [assemble, native-package-validation, cargo-package-rehearsal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-release-bundle
+          path: dist
+      - run: |
+          cd dist
+          sha256sum --strict --check SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: 'dist/*'
+      - name: Verify every artifact and manifest attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir verified
+          for file in dist/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners --format json > "verified/$(basename "$file").json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-attestation-verification
+          path: verified/
+          if-no-files-found: error
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') && inputs.create_draft
+    needs: [preflight, provenance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-release-bundle
+          path: dist
+      - name: Verify approval prerequisites and exact signed bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF_NAME" = "v$RELEASE_VERSION"
+          test -s LICENSE || test -s LICENSE.md || test -s LICENSE.txt
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          (cd dist && sha256sum --strict --check SHA256SUMS)
+          python -c 'import json,os; from pathlib import Path; p=Path("dist"); m=json.loads((p/"release-manifest.json").read_text()); assert m["commit"]==os.environ["GITHUB_SHA"] and m["version"]==os.environ["RELEASE_VERSION"]; assert len(m["assets"])==4; assert {f.name for f in p.iterdir()}=={"SHA256SUMS","release-manifest.json"}|{a["archive"] for a in m["assets"]}'
+          for file in dist/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-bundle.yml" --deny-self-hosted-runners
+          done
+          # Refuse an existing release; never clobber or implicitly resume an uncertain upload.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > existing-tags.txt
+          if grep -Fxq "$GITHUB_REF_NAME" existing-tags.txt; then
+            echo "Release already exists; review it manually." >&2
+            exit 1
+          fi
+      - name: Create draft and independently re-download exact assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --title "RepoTidy $RELEASE_VERSION" --notes "Verified portable V1 release candidate. Read-only and selected encrypted backup scope; no automatic deletion, remote mutation or complete coverage guarantee. Owner review required before publishing."
+          gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -Fx true
+          mkdir downloaded
+          gh release download "$GITHUB_REF_NAME" --dir downloaded
+          diff <(cd dist && ls -1 | sort) <(cd downloaded && ls -1 | sort)
+          (cd downloaded && sha256sum --strict --check SHA256SUMS)
+          for file in dist/*; do
+            cmp "$file" "downloaded/$(basename "$file")"
+          done
+          echo "Draft assets re-downloaded and verified byte-for-byte; owner publication remains required."

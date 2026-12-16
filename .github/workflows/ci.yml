@@ -44,11 +44,18 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust
         run: rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
+      - name: Prepare private Windows fixture directories
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ci/windows-private-fixture.ps1
       - name: Execute native validation
         run: python ci/native.py
         env:
           EXPECTED_TARGET: ${{ matrix.target }}
           EXPECTED_ARCH: ${{ matrix.arch }}
+      - name: Native local package-manager fixture (not publication)
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        run: python ci/channel_smoke.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

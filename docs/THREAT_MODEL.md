@@ -17,3 +17,5 @@ Assets: repository work, contribution intelligence, tokens, approvals, backup ke
 | Supply chain | pinned lockfile, cargo audit/deny review, signed release checks, no untrusted install on live machine |
 
 Residual risks: API cannot atomically assert all conditions with delete, undiscovered external references and offline clones, GitHub may not restore metadata, compromised OS defeats local secrets. Fail closed, report unknown, no claim of absolute safety. Destructive operations require user consent independent of AI.
+
+Fixture-only mutation rehearsal uses a separate SQLite journal, no network transport. Plan digest binds stable target, action, current retention evidence, policy, nonce and expiry. Exact confirmation is a test gate, not authenticated human approval. Uncertain attempts block another plan for the same target until explicit simulated reconciliation. Journal file is trusted local state, not tamper-proof. Production mutation remains disabled; remote postconditions and authority require separate review and implementation.

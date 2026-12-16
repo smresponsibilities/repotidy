@@ -1,5 +1,6 @@
 //! Experimental streaming authenticated artifact format. Caller-controlled,
 //! quiescent private directories only; no arbitrary tree traversal or extraction.
+use crate::backup::ArtifactDigest;
 use crate::backup_crypto::Purpose;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -25,6 +26,9 @@ pub enum StreamError {
 }
 
 fn key(bytes: &[u8; 32]) -> Result<LessSafeKey, StreamError> {
+    if *bytes == [0; 32] {
+        return Err(StreamError::Invalid);
+    }
     UnboundKey::new(&AES_256_GCM, bytes)
         .map(LessSafeKey::new)
         .map_err(|_| StreamError::Authentication)
@@ -55,7 +59,26 @@ fn ordinary_file(path: &Path) -> Result<File, StreamError> {
             return Err(StreamError::Invalid);
         }
     }
-    File::open(path).map_err(|_| StreamError::Io)
+    let file = File::open(path).map_err(|_| StreamError::Io)?;
+    let actual = file.metadata().map_err(|_| StreamError::Io)?;
+    if !actual.is_file() || actual.len() != meta.len() {
+        return Err(StreamError::Invalid);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if actual.dev() != meta.dev() || actual.ino() != meta.ino() {
+            return Err(StreamError::Invalid);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if actual.file_attributes() & 0x400 != 0 {
+            return Err(StreamError::Invalid);
+        }
+    }
+    Ok(file)
 }
 
 fn staging(destination: &Path) -> Result<tempfile::NamedTempFile, StreamError> {
@@ -67,6 +90,7 @@ fn staging(destination: &Path) -> Result<tempfile::NamedTempFile, StreamError> {
         _ => return Err(StreamError::Exists),
     }
     let parent = destination.parent().ok_or(StreamError::Invalid)?;
+    crate::private_root::require_backup_root(parent)?;
     tempfile::NamedTempFile::new_in(parent).map_err(|_| StreamError::Io)
 }
 
@@ -106,6 +130,26 @@ pub fn seal_file(
     context: &[u8; 32],
     save_and_verify_key: impl FnOnce(&[u8; 32]) -> Result<(), StreamError>,
 ) -> Result<(), StreamError> {
+    seal_file_with_writer(
+        source,
+        destination,
+        purpose,
+        context,
+        save_and_verify_key,
+        |staged, bytes| staged.write_all(bytes),
+    )
+}
+
+// Private injection seam exercises the same staging and publication path.
+// The public API always uses real filesystem writes.
+fn seal_file_with_writer(
+    source: &Path,
+    destination: &Path,
+    purpose: Purpose,
+    context: &[u8; 32],
+    save_and_verify_key: impl FnOnce(&[u8; 32]) -> Result<(), StreamError>,
+    mut write: impl FnMut(&mut tempfile::NamedTempFile, &[u8]) -> std::io::Result<()>,
+) -> Result<(), StreamError> {
     if !source.is_absolute() || *context == [0; 32] {
         return Err(StreamError::Invalid);
     }
@@ -125,7 +169,7 @@ pub fn seal_file(
     header[9..41].copy_from_slice(context);
     header[41..].copy_from_slice(&size.to_be_bytes());
     let mut staged = staging(destination)?;
-    staged.write_all(&header).map_err(|_| StreamError::Io)?;
+    write(&mut staged, &header).map_err(|_| StreamError::Io)?;
     let mut remaining = size;
     let frames = size.div_ceil(CHUNK as u64).max(1);
     let mut buf = Zeroizing::new(vec![0; CHUNK]);
@@ -137,10 +181,8 @@ pub fn seal_file(
         let tag = cipher
             .seal_in_place_separate_tag(nonce(index), Aad::from(aad(&header, index)), &mut buf[..n])
             .map_err(|_| StreamError::Authentication)?;
-        staged.write_all(&buf[..n]).map_err(|_| StreamError::Io)?;
-        staged
-            .write_all(tag.as_ref())
-            .map_err(|_| StreamError::Io)?;
+        write(&mut staged, &buf[..n]).map_err(|_| StreamError::Io)?;
+        write(&mut staged, tag.as_ref()).map_err(|_| StreamError::Io)?;
         remaining -= n as u64;
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
@@ -161,9 +203,51 @@ pub fn restore_file(
     context: &[u8; 32],
     recovery: &[u8; 32],
 ) -> Result<(), StreamError> {
+    restore_file_with_writer(
+        source,
+        destination,
+        purpose,
+        context,
+        recovery,
+        None,
+        |staged, bytes| staged.write_all(bytes),
+    )
+}
+
+/// Restore only the exact ciphertext declared by the authenticated manifest.
+/// Hash the bytes consumed by AEAD, not an earlier read of the same path.
+pub(crate) fn restore_file_verified(
+    source: &Path,
+    destination: &Path,
+    purpose: Purpose,
+    context: &[u8; 32],
+    recovery: &[u8; 32],
+    expected: &ArtifactDigest,
+) -> Result<(), StreamError> {
+    restore_file_with_writer(
+        source,
+        destination,
+        purpose,
+        context,
+        recovery,
+        Some(expected),
+        |staged, bytes| staged.write_all(bytes),
+    )
+}
+
+fn restore_file_with_writer(
+    source: &Path,
+    destination: &Path,
+    purpose: Purpose,
+    context: &[u8; 32],
+    recovery: &[u8; 32],
+    declared: Option<&ArtifactDigest>,
+    mut write: impl FnMut(&mut tempfile::NamedTempFile, &[u8]) -> std::io::Result<()>,
+) -> Result<(), StreamError> {
     if !source.is_absolute() || *context == [0; 32] {
         return Err(StreamError::Invalid);
     }
+    let cipher = key(recovery)?;
     let mut input = ordinary_file(source)?;
     let mut header = [0; HEADER];
     input.read_exact(&mut header).map_err(|_| StreamError::Io)?;
@@ -179,7 +263,11 @@ pub fn restore_file(
     if input.metadata().map_err(|_| StreamError::Io)?.len() != expected {
         return Err(StreamError::Invalid);
     }
-    let cipher = key(recovery)?;
+    if declared.is_some_and(|artifact| artifact.bytes != expected) {
+        return Err(StreamError::Authentication);
+    }
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    digest.update(&header);
     let mut staged = staging(destination)?;
     let mut buf = Zeroizing::new(vec![0; CHUNK + TAG]);
     let mut remaining = size;
@@ -188,6 +276,7 @@ pub fn restore_file(
         input
             .read_exact(&mut buf[..n + TAG])
             .map_err(|_| StreamError::Io)?;
+        digest.update(&buf[..n + TAG]);
         let plaintext = cipher
             .open_in_place(
                 nonce(index),
@@ -195,11 +284,22 @@ pub fn restore_file(
                 &mut buf[..n + TAG],
             )
             .map_err(|_| StreamError::Authentication)?;
-        staged.write_all(plaintext).map_err(|_| StreamError::Io)?;
+        write(&mut staged, plaintext).map_err(|_| StreamError::Io)?;
         remaining -= n as u64;
     }
     if input.read(&mut [0]).map_err(|_| StreamError::Io)? != 0 {
         return Err(StreamError::Invalid);
+    }
+    if let Some(artifact) = declared {
+        let actual: String = digest
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if actual != artifact.sha256 {
+            return Err(StreamError::Authentication);
+        }
     }
     publish(staged, destination)
 }
@@ -207,6 +307,41 @@ pub fn restore_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authenticated_zero_key_stream_is_refused_before_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("zero-key");
+        let destination = root.path().join("restored");
+        let context = [7; 32];
+        let mut payload = b"synthetic".to_vec();
+        let mut header = [0; HEADER];
+        header[..8].copy_from_slice(b"RTBAS001");
+        header[8] = Purpose::LocalState as u8;
+        header[9..41].copy_from_slice(&context);
+        header[41..].copy_from_slice(&(payload.len() as u64).to_be_bytes());
+        let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[0; 32]).unwrap());
+        let tag = cipher
+            .seal_in_place_separate_tag(nonce(0), Aad::from(aad(&header, 0)), &mut payload)
+            .unwrap();
+        let mut ciphertext = header.to_vec();
+        ciphertext.extend_from_slice(&payload);
+        ciphertext.extend_from_slice(tag.as_ref());
+        fs::write(&source, &ciphertext).unwrap();
+        assert_eq!(
+            restore_file(
+                &source,
+                &destination,
+                Purpose::LocalState,
+                &context,
+                &[0; 32],
+            ),
+            Err(StreamError::Invalid)
+        );
+        assert!(!destination.exists());
+        assert_eq!(fs::read(&source).unwrap(), ciphertext);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn large_artifact_roundtrip_no_clobber_and_recovery_failure() {
@@ -239,6 +374,148 @@ mod tests {
             Err(StreamError::Exists)
         );
         assert_eq!(fs::read(&restored).unwrap(), bytes);
+    }
+
+    #[test]
+    fn injected_storage_full_during_sealing_never_publishes_or_persists_key() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let prior = root.path().join("prior");
+        let destination = root.path().join("failed");
+        let bytes = vec![5; CHUNK + 7];
+        fs::write(&source, &bytes).unwrap();
+        seal_file(&source, &prior, Purpose::LocalState, &[1; 32], |_| Ok(())).unwrap();
+        let original = fs::read(&prior).unwrap();
+
+        // Header, first ciphertext, first tag, second ciphertext, second tag.
+        for fail_at in 0..5 {
+            let mut writes = 0;
+            let result = seal_file_with_writer(
+                &source,
+                &destination,
+                Purpose::LocalState,
+                &[2; 32],
+                |_| panic!("key must not be persisted after failed write"),
+                |staged, data| {
+                    let index = writes;
+                    writes += 1;
+                    if index == fail_at {
+                        staged.write_all(&data[..data.len() / 2])?;
+                        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+                    }
+                    staged.write_all(data)
+                },
+            );
+            assert_eq!(result, Err(StreamError::Io));
+            assert_eq!(writes, fail_at + 1);
+            assert!(!destination.exists());
+            assert_eq!(fs::read(&prior).unwrap(), original);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn injected_storage_full_during_restore_preserves_existing_files() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let sealed = root.path().join("sealed");
+        let destination = root.path().join("restored");
+        let bytes = vec![7; CHUNK + 3];
+        fs::write(&source, &bytes).unwrap();
+        let mut recovery = Zeroizing::new([0; 32]);
+        let context = [8; 32];
+        seal_file(&source, &sealed, Purpose::LocalState, &context, |key| {
+            recovery.copy_from_slice(key);
+            Ok(())
+        })
+        .unwrap();
+        let original = fs::read(&sealed).unwrap();
+        for fail_at in 0..2 {
+            let mut writes = 0;
+            let result = restore_file_with_writer(
+                &sealed,
+                &destination,
+                Purpose::LocalState,
+                &context,
+                &recovery,
+                None,
+                |staged, data| {
+                    let index = writes;
+                    writes += 1;
+                    if index == fail_at {
+                        staged.write_all(&data[..data.len() / 2])?;
+                        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+                    }
+                    staged.write_all(data)
+                },
+            );
+            assert_eq!(result, Err(StreamError::Io));
+            assert_eq!(writes, fail_at + 1);
+            assert!(!destination.exists());
+            assert_eq!(fs::read(&sealed).unwrap(), original);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+        restore_file(
+            &sealed,
+            &destination,
+            Purpose::LocalState,
+            &context,
+            &recovery,
+        )
+        .unwrap();
+        assert_eq!(fs::read(destination).unwrap(), bytes);
+    }
+
+    #[test]
+    fn authenticated_stream_must_match_declared_ciphertext_digest() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let sealed = root.path().join("sealed");
+        let restored = root.path().join("restored");
+        let context = [7; 32];
+        let mut recovery = Zeroizing::new([0; 32]);
+        fs::write(&source, vec![5; CHUNK + 1]).unwrap();
+        seal_file(&source, &sealed, Purpose::LocalState, &context, |key| {
+            recovery.copy_from_slice(key);
+            Ok(())
+        })
+        .unwrap();
+        let expected = crate::backup::hash_artifact(&sealed, MAX_ARTIFACT).unwrap();
+        let mut wrong = expected.clone();
+        wrong.sha256 = "f".repeat(64);
+        for mismatch in [
+            wrong,
+            ArtifactDigest {
+                bytes: expected.bytes + 1,
+                sha256: expected.sha256.clone(),
+            },
+        ] {
+            assert_eq!(
+                restore_file_verified(
+                    &sealed,
+                    &restored,
+                    Purpose::LocalState,
+                    &context,
+                    &recovery,
+                    &mismatch,
+                ),
+                Err(StreamError::Authentication)
+            );
+            assert!(!restored.exists());
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+        restore_file_verified(
+            &sealed,
+            &restored,
+            Purpose::LocalState,
+            &context,
+            &recovery,
+            &expected,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&restored).unwrap(), fs::read(&source).unwrap());
     }
 
     #[test]

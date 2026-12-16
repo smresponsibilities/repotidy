@@ -102,7 +102,7 @@ pub struct Action {
 }
 
 fn fresh(observed: u64, now: u64, max_age: u64) -> bool {
-    observed <= now && now - observed <= max_age
+    observed > 0 && observed <= now && now - observed <= max_age
 }
 
 fn current<'a, T>(
@@ -114,6 +114,14 @@ fn current<'a, T>(
     value
         .as_ref()
         .filter(|obs| obs.head == head && fresh(obs.observed_at, now, max_age))
+}
+
+// An actionable check cannot establish that no actor is needed.
+fn actionable_actor(actor: Actor) -> Actor {
+    match actor {
+        Actor::None => Actor::Unknown,
+        actor => actor,
+    }
 }
 
 pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
@@ -179,7 +187,7 @@ pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
         match check.value {
             Check::Failed(actor) => {
                 return out(
-                    actor,
+                    actionable_actor(actor),
                     Reason::ExactHeadCheckFailed,
                     Source::Check,
                     check.observed_at,
@@ -195,7 +203,7 @@ pub fn recommend(pr: &Pull, now: u64, max_age: u64) -> Action {
             }
             Check::Approval(actor) => {
                 return out(
-                    actor,
+                    actionable_actor(actor),
                     Reason::WorkflowApproval,
                     Source::Check,
                     check.observed_at,
@@ -254,6 +262,91 @@ mod tests {
     }
 
     #[test]
+    fn action_golden_table_preserves_actor_reason_source_and_head() {
+        for (check, review, thread, actor, reason, source) in [
+            (
+                Check::Passed,
+                Review::Waiting,
+                false,
+                Actor::Maintainer,
+                Reason::AwaitingReview,
+                Source::Review,
+            ),
+            (
+                Check::Passed,
+                Review::Approved,
+                false,
+                Actor::None,
+                Reason::Approved,
+                Source::Review,
+            ),
+            (
+                Check::Passed,
+                Review::ChangesRequested,
+                false,
+                Actor::Contributor,
+                Reason::ReviewRequested,
+                Source::Review,
+            ),
+            (
+                Check::Failed(Actor::Unknown),
+                Review::Waiting,
+                true,
+                Actor::Contributor,
+                Reason::ThreadRequested,
+                Source::Thread,
+            ),
+            (
+                Check::Failed(Actor::Unknown),
+                Review::Waiting,
+                false,
+                Actor::Unknown,
+                Reason::ExactHeadCheckFailed,
+                Source::Check,
+            ),
+            (
+                Check::Running,
+                Review::Waiting,
+                false,
+                Actor::Automation,
+                Reason::ExactHeadCheckRunning,
+                Source::Check,
+            ),
+            (
+                Check::Approval(Actor::Unknown),
+                Review::Waiting,
+                false,
+                Actor::Unknown,
+                Reason::WorkflowApproval,
+                Source::Check,
+            ),
+            (
+                Check::Unknown,
+                Review::Approved,
+                false,
+                Actor::Unknown,
+                Reason::IncompleteEvidence,
+                Source::Pull,
+            ),
+        ] {
+            let mut pr = healthy();
+            pr.check = Some(obs(check));
+            pr.review = Some(obs(review));
+            pr.unresolved_contributor_request = Some(obs(thread));
+            assert_eq!(
+                action(&pr),
+                Action {
+                    actor,
+                    reason,
+                    source,
+                    observed_at: if source == Source::Pull { 95 } else { 90 },
+                    head: pr.head.clone(),
+                }
+            );
+        }
+    }
+
+    #[test]
     fn stale_and_old_head_never_assign_wrong_actor() {
         let mut pr = healthy();
         pr.check = Some(Observation {
@@ -266,6 +359,29 @@ mod tests {
         assert_eq!(action(&pr).reason, Reason::StalePr);
         pr.observed_at = 101;
         assert_eq!(action(&pr).reason, Reason::StalePr);
+
+        for observed_at in [0, 69, 101] {
+            let mut pr = healthy();
+            pr.check.as_mut().unwrap().observed_at = observed_at;
+            assert_eq!(action(&pr).reason, Reason::IncompleteEvidence);
+            let mut pr = healthy();
+            pr.review.as_mut().unwrap().observed_at = observed_at;
+            assert_eq!(action(&pr).reason, Reason::IncompleteEvidence);
+            let mut pr = healthy();
+            pr.unresolved_contributor_request
+                .as_mut()
+                .unwrap()
+                .observed_at = observed_at;
+            assert_eq!(action(&pr).reason, Reason::IncompleteEvidence);
+        }
+        for observed_at in [70, 100] {
+            let mut pr = healthy();
+            pr.review.as_mut().unwrap().observed_at = observed_at;
+            let result = action(&pr);
+            assert_eq!(result.reason, Reason::AwaitingReview);
+            assert_eq!(result.source, Source::Review);
+            assert_eq!(result.observed_at, observed_at);
+        }
     }
 
     #[test]
@@ -292,6 +408,17 @@ mod tests {
         pr.unresolved_contributor_request = Some(obs(false));
         pr.review = Some(obs(Review::Approved));
         assert_eq!(action(&pr).reason, Reason::Approved);
+        for (check, reason) in [
+            (Check::Failed(Actor::None), Reason::ExactHeadCheckFailed),
+            (Check::Approval(Actor::None), Reason::WorkflowApproval),
+        ] {
+            pr.check = Some(obs(check));
+            let result = action(&pr);
+            assert_eq!(result.actor, Actor::Unknown);
+            assert_eq!(result.reason, reason);
+            assert_eq!(result.source, Source::Check);
+            assert_eq!(result.observed_at, 90);
+        }
     }
 
     #[test]
