@@ -243,6 +243,21 @@ def brew_fixture(root, binary, evidence, release_formula=None, release_archives=
         files = {archive.name: archive}
     else:
         files = {path.name: path for path in release_archives}
+    if shutil.which("brew") is None:
+        # Do not claim a Homebrew installation on a runner without Homebrew.
+        # Still validate formula syntax and the exact native binary smoke.
+        with serve_exact_files(files) as (base, requests):
+            formula = build_brew_formula(base, archive, files, release_formula)
+            formula_path = evidence.out / "local-formula.rb"
+            formula_path.write_text(formula, encoding="utf-8")
+            evidence.run("brew-formula-ruby-syntax", ["ruby", "-c", formula_path])
+            evidence.verify_binary("brew-unavailable-binary", binary, binary)
+            evidence.info["homebrew_installation"] = (
+                "not run: this hosted runner has no Homebrew executable; "
+                "Ruby formula syntax and native binary smoke passed"
+            )
+            evidence.info["homebrew_local_requests"] = list(requests)
+        return
     env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1",
                HOMEBREW_NO_INSTALL_CLEANUP="1", HOMEBREW_NO_ENV_HINTS="1",
                HOMEBREW_CACHE=str(root / "brew-cache"))
@@ -474,8 +489,9 @@ def main():
                     ("winget", lambda isolated: winget_fixture(isolated, binary, msi_path, evidence)),
                 ])
             else:
+                channel_name = "homebrew" if shutil.which("brew") is not None else "homebrew-static-no-install"
                 run_channels(root, evidence, [
-                    ("homebrew", lambda isolated: brew_fixture(isolated, binary, evidence)),
+                    (channel_name, lambda isolated: brew_fixture(isolated, binary, evidence)),
                 ])
         evidence.run("clean-source", ["git", "diff", "--exit-code"])
     finally:

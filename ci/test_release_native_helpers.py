@@ -4,8 +4,9 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from channel_smoke import build_brew_formula
+from channel_smoke import build_brew_formula, brew_fixture
 from owner_dogfood import run
 
 
@@ -61,6 +62,35 @@ class NativeRehearsalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_homebrew_formula_bindings(
                     formula.replace(manifest["assets"][0]["archive_sha256"], "0" * 64), manifest)
+
+    def test_homebrew_unavailable_does_not_claim_install(self):
+        class StubEvidence:
+            def __init__(self, out):
+                self.out = out
+                self.info = {}
+                self.calls = []
+
+            def run(self, label, args, expected=0, env=None, cwd=None):
+                self.calls.append((label, [str(value) for value in args]))
+                return "Syntax OK\\n" if label == "brew-formula-ruby-syntax" else ""
+
+            def verify_binary(self, label, path, candidate):
+                self.calls.append((label, [str(path), str(candidate)]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "repotidy"
+            binary.write_bytes(b"synthetic native executable")
+            fixture = root / "fixture"
+            fixture.mkdir()
+            evidence = StubEvidence(root / "evidence")
+            evidence.out.mkdir()
+            with patch("channel_smoke.shutil.which", return_value=None):
+                brew_fixture(fixture, binary, evidence)
+            self.assertTrue(any(name == "brew-formula-ruby-syntax" for name, _ in evidence.calls))
+            self.assertTrue(any(name == "brew-unavailable-binary" for name, _ in evidence.calls))
+            self.assertFalse(any(args and args[0] == "brew" for _, args in evidence.calls))
+            self.assertIn("not run", evidence.info["homebrew_installation"])
 
 
 if __name__ == "__main__":
