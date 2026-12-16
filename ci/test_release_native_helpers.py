@@ -1,5 +1,6 @@
 """Offline regression tests for native package rehearsal helpers."""
 import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
