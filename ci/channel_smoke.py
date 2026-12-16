@@ -146,7 +146,7 @@ class Evidence:
 
 @contextlib.contextmanager
 def intel_brew_runner_directory(prefix, evidence):
-    """Narrow temporary repair for one observed hosted-runner directory only."""
+    """Temporarily make only the Intel Homebrew libexec path writable on hosted CI."""
     path = Path("/usr/local/libexec")
     if (sys.platform != "darwin" or os.uname().machine != "x86_64"
             or prefix != "/usr/local" or os.access(path, os.W_OK)):
@@ -154,11 +154,34 @@ def intel_brew_runner_directory(prefix, evidence):
         return
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-    before = path.lstat()
+
+    parent = path.parent
+    parent_info = parent.lstat()
+    assert stat.S_ISDIR(parent_info.st_mode) and parent.resolve() == parent
+    assert parent_info.st_uid == 0
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        before = None
+    created = before is None
+    if created:
+        # This hosted runner had /usr/local but lacked its usual libexec child.
+        # Create exactly that child; never recursively alter the Homebrew prefix.
+        evidence.run("brew-runner-create-libexec",
+                     ["sudo", "-n", "mkdir", "-m", "755", path])
+        evidence.run("brew-runner-set-libexec-owner",
+                     ["sudo", "-n", "chown", f"{parent_info.st_uid}:{parent_info.st_gid}", path])
+        before = path.lstat()
+        mode = 0o755
+    else:
+        mode = stat.S_IMODE(before.st_mode)
     assert stat.S_ISDIR(before.st_mode) and path.resolve() == path
     assert before.st_uid == 0
-    mode = stat.S_IMODE(before.st_mode)
-    evidence.info["intel_brew_runner_directory_repair"] = "single directory, nonrecursive"
+    original = (before.st_uid, before.st_gid, mode)
+    evidence.info["intel_brew_runner_directory_repair"] = (
+        "created exact missing /usr/local/libexec directory" if created
+        else "temporarily changed exact existing /usr/local/libexec directory"
+    )
     changed = False
     try:
         evidence.run("brew-runner-owner", ["sudo", "-n", "chown", str(os.getuid()), path])
@@ -168,12 +191,16 @@ def intel_brew_runner_directory(prefix, evidence):
         yield
     finally:
         if changed:
-            evidence.run("brew-runner-restore-mode", ["sudo", "-n", "chmod", oct(mode)[2:], path])
-            evidence.run("brew-runner-restore-owner", ["sudo", "-n", "chown", str(before.st_uid), path])
+            evidence.run("brew-runner-restore-mode",
+                         ["sudo", "-n", "chmod", oct(mode)[2:], path])
+            evidence.run("brew-runner-restore-owner",
+                         ["sudo", "-n", "chown", f"{before.st_uid}:{before.st_gid}", path])
             after = path.lstat()
-            assert (after.st_uid, after.st_gid, stat.S_IMODE(after.st_mode)) == (
-                before.st_uid, before.st_gid, mode
-            )
+            assert (after.st_uid, after.st_gid, stat.S_IMODE(after.st_mode)) == original
+            if created and not any(path.iterdir()):
+                evidence.run("brew-runner-remove-empty-libexec",
+                             ["sudo", "-n", "rmdir", path])
+
 
 
 def build_brew_formula(base, archive, files, release_formula):

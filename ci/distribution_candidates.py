@@ -60,7 +60,7 @@ def generate(bundle, out, license_id, publisher, winget_id):
     (out / "repotidy.rb").write_text("\n".join(formula), encoding="utf-8")
     common = f"PackageIdentifier: {q(winget_id)}\nPackageVersion: {q(v)}\n"
     def emit(suffix, kind, body):
-        text = common + body + f"ManifestType: {kind}\nManifestVersion: {MANIFEST_VERSION}\n"
+        schema = f"https://aka.ms/winget-manifest.{kind}.{MANIFEST_VERSION}.schema.json"\n        text = f"$schema: {schema}\\n" + common + body + f"ManifestType: {kind}\\nManifestVersion: {MANIFEST_VERSION}\\n"
         (out / (winget_id + suffix + ".yaml")).write_text(text, encoding="utf-8")
     emit("", "version", "DefaultLocale: en-US\n")
     emit(".installer", "installer", "InstallerType: zip\nNestedInstallerType: portable\nNestedInstallerFiles:\n"
@@ -91,6 +91,12 @@ class Tests(unittest.TestCase):
             out = root / "out"
             generate(bundle, out, "MIT", "Synthetic Publisher", "Synthetic.RepoTidy")
             self.assertEqual(len(list(out.iterdir())), 6)
+            for suffix, manifest_type in (("", "version"), (".installer", "installer"),
+                                          (".locale.en-US", "defaultLocale")):
+                text = (out / ("Synthetic.RepoTidy" + suffix + ".yaml")).read_text()
+                expected_schema = f"$schema: https://aka.ms/winget-manifest.{manifest_type}.{MANIFEST_VERSION}.schema.json\\n"
+                self.assertTrue(text.startswith(expected_schema), text)
+                self.assertEqual(text.count("$schema:"), 1)
             self.assertFalse(json.loads((out / "review.json").read_text())["submission_authorized"])
             self.assertIn("PortableCommandAlias: repotidy", (out / "Synthetic.RepoTidy.installer.yaml").read_text())
             for license_id, publisher, package_id in (("", "Test", "Test.App"), ("MIT", "Test", "../evil"), ("MIT", "x\ny", "Test.App")):
