@@ -51,15 +51,16 @@ def winget_portable(root, binary, archive, candidates, evidence):
             evidence.verify_binary("winget-release-installed", installed[0], binary)
             require(any(x["method"] == "GET" and x["status"] in (200,206) for x in requests), "no archive download")
             evidence.run("winget-release-uninstall", ["winget", "uninstall", "--id", pkg, "--exact",
-                "--scope", "user", "--silent", "--disable-interactivity"], env=env)
+                "--source", "winget", "--scope", "user", "--silent", "--disable-interactivity"], env=env)
             attempted = False
             require(not installed[0].exists(), "portable executable remains")
         finally:
             if attempted:
                 # Best-effort exact fixture cleanup after a failed installation; original failure stays visible.
                 import subprocess
-                subprocess.run(["winget", "uninstall", "--id", pkg, "--exact", "--scope", "user",
-                                "--silent", "--disable-interactivity"], env=env, check=False, timeout=120)
+                subprocess.run(["winget", "uninstall", "--id", pkg, "--exact", "--source", "winget",
+                                "--scope", "user", "--silent", "--disable-interactivity"],
+                                env=env, check=False, timeout=120)
             if enabled:
                 evidence.run("winget-release-local-disable", ["winget", "settings", "--disable", "LocalManifestFiles"], env=env)
             evidence.info["winget_release_requests"] = requests
