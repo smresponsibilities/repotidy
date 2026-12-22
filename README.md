@@ -53,6 +53,13 @@ Keep databases and capture scratch private. Never put a real token or wrapping k
 
 [CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
 
+Release rehearsal hardening after #630: the native package rehearsal no longer
+treats a `brew` PATH entry as a usable Homebrew, and it accepts WinGet's
+documented validation-warning exit (`0x8A150028`) while still failing a validation
+failure. `docs/V1_RELEASE_GATE.md` records both. The rehearsal is a PR-only
+fixture and the tag-gated provenance/draft jobs remain skipped until the owner
+dispatches them against a certified `main` tag; no release exists.
+
 45/45 engineering criteria accepted within locked synthetic V1 scope; five owner/distribution criteria remain open and eight remain deferred. Historical 58-row grades remain unchanged. No release, live owner testing, automatic deletion, global completeness or publication authority is implied. See the [scorecard](docs/PRODUCTION_ACCEPTANCE_SCORECARD.md).
 
 All four native targets, application credentials, browser, security and competitor fixture families must pass on the same candidate. Synthetic CI only; owner performs D1/D2/D3 locally. SHA-256 and build provenance attestation are distribution targets, not an assertion that attestation has been published. Paid signing/notarization and remote mutation are deferred. No merge, tag or public distribution without owner decision.
