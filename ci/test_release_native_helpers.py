@@ -97,19 +97,23 @@ class NativeRehearsalTests(unittest.TestCase):
 
     def test_winget_validation_warning_is_distinct_from_failure(self):
         from channel_smoke import WINGET_MANIFEST_WARNING, Evidence
+        # Documented as APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING.
+        self.assertEqual(WINGET_MANIFEST_WARNING, -1978335192)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             evidence = Evidence(out)
-            self.assertEqual(WINGET_MANIFEST_WARNING, -1978335192)
-            evidence.rows.append({"case": "winget-release-validate",
-                                  "exit": WINGET_MANIFEST_WARNING})
-            self.assertEqual(
-                "warnings" if evidence.rows[-1]["exit"] == WINGET_MANIFEST_WARNING else "clean",
-                "warnings")
-            # A different non-zero code stays a failure and is never in the allowed set.
+            # Only the allowed codes pass, and the row records the allowance.
+            evidence.run("allowed-code", [sys.executable, "-c", "raise SystemExit(7)"],
+                         allowed=(0, 7))
+            self.assertEqual(evidence.rows[-1]["allowed"], [0, 7])
+            # Any other non-zero code stays a failure.
             with self.assertRaises(RuntimeError):
-                evidence.run("winget-validate-refusal", [sys.executable, "-c", "raise SystemExit(3)"],
+                evidence.run("winget-validate-refusal",
+                             [sys.executable, "-c", "raise SystemExit(3)"],
                              allowed=(0, WINGET_MANIFEST_WARNING))
+            # The default remains a strict zero exit.
+            with self.assertRaises(RuntimeError):
+                evidence.run("strict-zero", [sys.executable, "-c", "raise SystemExit(1)"])
 
 
 if __name__ == "__main__":
