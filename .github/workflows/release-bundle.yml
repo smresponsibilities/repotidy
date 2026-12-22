@@ -12,10 +12,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Coalesce pending PR rehearsals, but keep manual/tag runs exact and independent.
-  group: release-bundle-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
-  # A pull-request rehearsal only ever verifies the commit it ran on, so a newer
-  # push supersedes it; manual and tag runs must never be cancelled.
+  # Key a PR rehearsal by its head commit: a rerun or queued run for an older
+  # commit must never pre-empt, or wait behind, the head that actually matters.
+  # Duplicate runs of one commit still collapse.
+  group: release-bundle-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, github.sha) || format('{0}-{1}', github.ref, github.sha) }}
+  # Manual and tag runs must never be cancelled; they are keyed per ref and SHA.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   preflight:
