@@ -49,7 +49,7 @@ Keep databases and capture scratch private. Never put a real token or wrapping k
 
 ## Verification and release gates
 
-[PR #14](https://github.com/smresponsibilities/repotidy/pull/14) · [CI](https://github.com/smresponsibilities/repotidy/actions) · [production acceptance scorecard](docs/PRODUCTION_ACCEPTANCE_SCORECARD.md) · [RT regression evidence](docs/RT_REGRESSION_EVIDENCE.md).
+[PR #14](https://github.com/smresponsibilities/repotidy/pull/14) · [CI](https://github.com/smresponsibilities/repotidy/actions) · [V1 status in one page](docs/V1_STATUS.md) · [production acceptance scorecard](docs/PRODUCTION_ACCEPTANCE_SCORECARD.md) · [RT regression evidence](docs/RT_REGRESSION_EVIDENCE.md).
 
 [CI #630](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647) passed 24/24 jobs at `ef8a4a36f743bebaa380fb3079cadd0d32d625a7` (four native targets, credentials, browser, security, six comparator jobs and aggregate certification). [Candidate logs](https://github.com/smresponsibilities/repotidy/actions/runs/49629006647/job/152936566989) confirm the feature contract, seven offline smoke commands and 75 refusal/offline cases with 5,552 syscall entries. D1/D2/D3 were explicitly NOT RUN. This documentation successor requires its own exact-head certification.
 
