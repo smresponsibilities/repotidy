@@ -139,11 +139,21 @@ Earlier commits on the branch, each with a stated reason:
    `docs/` here is engineering documentation. The page lives in the RepoTidy Dry
    Run project.
 10. `532ed98` (run evidence) — Linux, Intel macOS and ARM macOS native
-   validation passed, including the partial formula and Homebrew installation;
-   Windows failed only on `winget uninstall --id`, because a portable install is
-   keyed by a product code derived from the package id and source. The fixture
-   now resolves the installed entry by `WinGetPackageIdentifier` and uninstalls
-   by product code with `--purge`.
+    validation passed, including the partial formula and Homebrew installation;
+    Windows failed only on `winget uninstall --id`, because a portable install is
+    keyed by a product code derived from the package id and source. The fixture
+    now resolves the installed entry by `WinGetPackageIdentifier` and uninstalls
+    by product code with `--purge`. Scoop passed in the same job.
+11. `cc9584b` (run evidence) — every job that ran passed; five `macos-15`
+    aarch64 jobs were cancelled after 15–18 minutes for hosted runner capacity,
+    so `release-bundle` skipped `assemble` and `native-package-validation` and
+    `full-ci`'s `certification` failed on its own rule that a cancelled family
+    does not certify. The WinGet product-code uninstall still has not run.
+    `assemble` now runs under `!cancelled()` and accepts a cancelled build on a
+    PR only; `native-package-validation` has its own `!cancelled()` guard; the
+    rehearsal asks `brew shellenv sh`; the live Homebrew validation at
+    `532ed98` used the full multi-arch formula, and the `on_intel`-only partial
+    formula is unit-tested only.
 
 None of items 2, 3, 5, 8 has been exercised by a run, because
 `native-package-validation` had not executed since item 2. They are authored and

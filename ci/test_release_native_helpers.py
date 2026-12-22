@@ -222,9 +222,11 @@ class NativeRehearsalTests(unittest.TestCase):
 
         cleared = {k: v for k, v in os.environ.items() if not k.startswith("HOMEBREW_")}
         with patch.dict(os.environ, cleared, clear=True), \
-                patch("channel_smoke.subprocess.run", return_value=Shellenv()):
+                patch("channel_smoke.subprocess.run", return_value=Shellenv()) as run:
             before = os.environ.get("PATH")
             homebrew_environment("/opt/homebrew/bin/brew")
+            # The shell is named, so a fish or csh $SHELL cannot change the syntax.
+            self.assertEqual(run.call_args.args[0], ["/opt/homebrew/bin/brew", "shellenv", "sh"])
             self.assertEqual(os.environ["HOMEBREW_PREFIX"], "/opt/homebrew")
             self.assertEqual(os.environ["HOMEBREW_CELLAR"], "/opt/homebrew/Cellar")
             # Apple Silicon's repository is the prefix itself, not prefix/Homebrew.

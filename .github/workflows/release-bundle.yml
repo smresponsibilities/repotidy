@@ -96,7 +96,13 @@ jobs:
     # A pull-request rehearsal still assembles when a runner pool starved one
     # platform, so the platforms that did build can be exercised; the manifest
     # then records targets_complete=false and the release path stays strict.
-    if: always() && (needs.build.result == 'success' || (github.event_name == 'pull_request' && needs.build.result == 'failure'))
+    # !cancelled() drops the implicit success() over the whole needs chain;
+    # a cancelled build (runner capacity) is allowed on a PR, a failed one is not.
+    if: >-
+      ${{ !cancelled() &&
+          needs.preflight.result == 'success' &&
+          (needs.build.result == 'success' ||
+            (github.event_name == 'pull_request' && needs.build.result == 'cancelled')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -127,6 +133,9 @@ jobs:
           if-no-files-found: error
   native-package-validation:
     needs: assemble
+    # Without a status check function this job's implicit success() would walk the
+    # whole needs chain and skip the job when a build was merely cancelled.
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:

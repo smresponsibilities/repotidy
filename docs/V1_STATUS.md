@@ -59,10 +59,8 @@ attestations.
 
 ## What is left on the engineering side
 
-Apple-silicon capacity returned at `532ed98`: `build (macos-15, aarch64)` passed
-in 2m19s and `native-package-validation (macos-15, aarch64)` in 1m34s, so the
-earlier runner starvation did not recur. What is left is one green Windows
-package validation and one green `certification` on the same head:
+Only hosted macOS ARM64 runner capacity. Every code path that has run is green;
+each red gate on `cc9584b` is a cancelled `macos-15` aarch64 job:
 
 - `87d20a3`: Linux, Windows, Intel macOS, security, browser, credentials and all
   six comparators passed; `build (macos-15, aarch64)`, `native (macos-15,
@@ -72,6 +70,12 @@ package validation and one green `certification` on the same head:
 - `655e9c2`: same pattern at 29m40s; `assemble` and
   `native-package-validation` never executed.
 - `532ed98`: capacity returned; see the run record below.
+- `cc9584b`: `release-bundle`'s ARM64 build cancelled at 15m 0s; `full-ci`'s
+  `native (macos-15)` and both `macos-15` credential jobs cancelled at 18m 18s,
+  15m 43s and 15m 1s. `certification` then reported `native: abandoned`,
+  `credentials: abandoned`, everything else `success`, and failed on its own
+  rule that a cancelled family does not certify. Every job that ran passed. The
+  WinGet product-code uninstall still has not executed.
 
 ### Second round after the review (2026-12-22, `46aa72f` onward)
 
@@ -95,6 +99,12 @@ package validation and one green `certification` on the same head:
   prefix/Homebrew on Intel and Linux). Missing Homebrew on a GitHub-hosted runner
   (`GITHUB_ACTIONS=true`) is a hard failure instead of a quieter pass; only a
   local run records "not run".
+- The dry-run page (`docs/index.html`, `docs/robots.txt`, `docs/sitemap.xml`) was
+  removed from this repository and from PR #14. Its canonical URL is
+  `https://shivammahajan.com/repotidy/`, so it belongs to the site repository;
+  `docs/` here is engineering documentation, not a webroot. It was added in
+  `3f6a6be` and removed in the next commit; the page itself lives in the
+  RepoTidy Dry Run project.
 - `1ca2666` failed its preflight in 6 s on the new partial-bundle test, which
   wrongly expected WinGet files in a bundle with no Windows archive; the
   generator itself was correct. Fixed in the next commit, which also moves the
@@ -102,20 +112,28 @@ package validation and one green `certification` on the same head:
 - `532ed98`: preflight, all four `build` jobs (including `macos-15` aarch64),
   `assemble`, `cargo-package-rehearsal` and `native-package-validation` on
   Linux, Intel macOS and ARM macOS all passed — Homebrew installed and ran on
-  both Intel and Linux after the `shellenv` change. Only
+  all three Unix platforms, against the **full** multi-arch formula, because all
+  four archives were present. The `on_intel`-only partial formula is covered by
+  the preflight unit test only, not by a live Homebrew install. Only
   `native-package-validation` on `windows-2025` failed: `winget uninstall
   --id RepoTidy.CIBundle --exact --source winget` exited `0x8A150014`
   (`APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND`) after the install and the
-  binary verification had passed. The fixture now finds the installed package's
-  Apps and Features entry by `WinGetPackageIdentifier` and uninstalls by its
-  product code with `--purge`, which is the key winget itself records for a
-  portable install. `provenance` and `draft-release` are skipped on a PR.
-- The dry-run page (`docs/index.html`, `docs/robots.txt`, `docs/sitemap.xml`) was
-  removed from this repository and from PR #14. Its canonical URL is
-  `https://shivammahajan.com/repotidy/`, so it belongs to the site repository;
-  `docs/` here is engineering documentation, not a webroot. It was added in
-  `3f6a6be` and removed in the next commit; the page itself lives in the
-  RepoTidy Dry Run project.
+  binary verification had passed; `scoop-release` had already passed in the
+  same job. The fixture now finds the installed package's Apps and Features
+  entry by `WinGetPackageIdentifier` and uninstalls by its product code with
+  `--purge`, which is the key winget itself records for a portable install.
+  `provenance` and `draft-release` are skipped on a PR.
+- Next commit — a cancellation-aware guard and `shellenv sh`: `assemble` now
+  runs under `!cancelled()` with `needs.preflight.result == 'success'` and
+  accepts a PR build result of `success` or `cancelled`, so a starved ARM64
+  runner produces a partial rehearsal instead of skipping it, while a failed
+  build still skips. `native-package-validation` has its own
+  `!cancelled() && needs.assemble.result == 'success'` guard, because without
+  a status check function its implicit `success()` walks the whole needs chain.
+  The rehearsal now asks `brew shellenv sh` explicitly (valid shells per the
+  man page: `bash|csh|fish|pwsh|sh|tcsh|zsh`), so a fish or csh `$SHELL` cannot
+  change the syntax the parser reads. `provenance` and `draft-release` keep
+  their strict conditions.
 
 ## What the owner still has to decide or do
 

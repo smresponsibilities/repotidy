@@ -225,7 +225,9 @@ def homebrew_environment(path):
     kept. Only the three prefix variables are read; PATH is the caller's.
     """
     try:
-        result = subprocess.run([path, "shellenv"], capture_output=True, encoding="utf-8",
+        # Ask for POSIX `sh` syntax explicitly: a bare shellenv adapts to $SHELL
+        # (fish and csh use a different syntax), and the parser reads export lines.
+        result = subprocess.run([path, "shellenv", "sh"], capture_output=True, encoding="utf-8",
                                 errors="replace", timeout=120)
     except (OSError, subprocess.SubprocessError):
         return
