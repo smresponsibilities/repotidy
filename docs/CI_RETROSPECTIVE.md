@@ -55,8 +55,11 @@ has been a Rust, Python, or packaging failure.
   uninstall), which would otherwise have shipped as green.
 - Docs-only commits under `docs/` that are not listed in the workflow path
   filters (`V1_STATUS.md`, this file) trigger no CI, so they are free.
-- No automatic retries are added because AGENTS.md asks for none; reruns were
-  made by hand and only when asked.
+- A retry job (`ci/retry_cancelled.py`) now closes each pull-request run in
+  both workflows: through the API it reruns each job cancelled on its first
+  attempt, once. It never retries a failed job, never retries a job that already
+  ran twice, and does nothing on dispatch or tag runs; a read-only token prints
+  and exits 0. This is the only automatic retry, and it was asked for.
 
 ## Still open (owner decisions)
 

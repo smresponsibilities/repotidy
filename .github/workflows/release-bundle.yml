@@ -40,6 +40,7 @@ jobs:
           python ci/release_bundle.py test
           python ci/distribution_candidates.py test
           python ci/test_release_native_helpers.py
+          python ci/retry_cancelled.py test
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -281,3 +282,23 @@ jobs:
             cmp "$file" "downloaded/$(basename "$file")"
           done
           echo "Draft assets re-downloaded and verified byte-for-byte; owner publication remains required."
+  retry:
+    needs: [preflight, build, assemble, native-package-validation, cargo-package-rehearsal, provenance, draft-release]
+    # A cancelled job cannot retry itself from inside the run. On a pull request
+    # this job reruns each job cancelled on its first attempt, through the API,
+    # once: a failed job is never retried and a job already retried is left.
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Retry jobs cancelled by hosted runner capacity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python ci/retry_cancelled.py run --run-id "$GITHUB_RUN_ID"

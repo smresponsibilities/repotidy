@@ -63,3 +63,23 @@ jobs:
           name: full-certification
           path: certification/
           if-no-files-found: error
+  retry:
+    needs: [dry-run, native, security, browser, credentials, competitor, certification]
+    # A cancelled job cannot retry itself from inside the run. On a pull request
+    # this job reruns each job cancelled on its first attempt, through the API,
+    # once: a failed job is never retried and a job already retried is left.
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Retry jobs cancelled by hosted runner capacity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python ci/retry_cancelled.py run --run-id "$GITHUB_RUN_ID"
