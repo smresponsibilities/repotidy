@@ -89,7 +89,8 @@ class NativeRehearsalTests(unittest.TestCase):
             with patch("channel_smoke.shutil.which", return_value=None):
                 brew_fixture(fixture, binary, evidence)
             self.assertTrue(any(name == "brew-formula-ruby-syntax" for name, _ in evidence.calls))
-            self.assertTrue(any(name == "brew-unavailable-binary" for name, _ in evidence.calls))
+            # No self-comparison row: the caller owns the binary digest binding.
+            self.assertFalse(any(name == "brew-unavailable-binary" for name, _ in evidence.calls))
             self.assertFalse(any(args and args[0] == "brew" for _, args in evidence.calls))
             self.assertIn("not run", evidence.info["homebrew_installation"])
 

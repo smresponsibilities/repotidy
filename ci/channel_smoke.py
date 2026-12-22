@@ -245,16 +245,16 @@ def brew_fixture(root, binary, evidence, release_formula=None, release_archives=
         files = {path.name: path for path in release_archives}
     if shutil.which("brew") is None:
         # Do not claim a Homebrew installation on a runner without Homebrew.
-        # Still validate formula syntax and the exact native binary smoke.
+        # The caller has already bound the native binary digest and executed it,
+        # so only the formula syntax is checked here; no install is claimed.
         with serve_exact_files(files) as (base, requests):
             formula = build_brew_formula(base, archive, files, release_formula)
             formula_path = evidence.out / "local-formula.rb"
             formula_path.write_text(formula, encoding="utf-8")
             evidence.run("brew-formula-ruby-syntax", ["ruby", "-c", formula_path])
-            evidence.verify_binary("brew-unavailable-binary", binary, binary)
             evidence.info["homebrew_installation"] = (
                 "not run: this hosted runner has no Homebrew executable; "
-                "Ruby formula syntax and native binary smoke passed"
+                "Ruby formula syntax passed and the caller already verified the native binary digest"
             )
             evidence.info["homebrew_local_requests"] = list(requests)
         return
