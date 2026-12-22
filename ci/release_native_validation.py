@@ -9,9 +9,16 @@ import tarfile
 import zipfile
 from release_bundle import names, verify_archive, require, hash_file
 from distribution_candidates import generate, validate_homebrew_formula_bindings
-from channel_smoke import (Evidence, require_hosted_runner, run_channels,
-                           scoop_fixture, brew_fixture, serve_exact_files)
+from channel_smoke import (WINGET_MANIFEST_WARNING, Evidence, require_hosted_runner,
+                           run_channels, scoop_fixture, brew_fixture, serve_exact_files)
 from owner_dogfood import smoke
+
+def winget_validate(evidence, label, manifest_dir, env=None):
+    """Accept a clean pass or winget's documented validation-warning code only."""
+    output = evidence.run(label, ["winget", "validate", "--manifest", manifest_dir],
+                          env=env, allowed=(0, WINGET_MANIFEST_WARNING))
+    require("Manifest validation succeeded" in output, "unexpected WinGet validation output")
+    return "warnings" if evidence.rows[-1]["exit"] == WINGET_MANIFEST_WARNING else "clean"
 
 def winget_portable(root, binary, archive, candidates, evidence):
     # Fixture identity only; no registry submission or production package ID.
@@ -22,7 +29,8 @@ def winget_portable(root, binary, archive, candidates, evidence):
     for path in originals:
         shutil.copyfile(path, manifest_dir / path.name)
     evidence.run("winget-release-version", ["winget", "--version"])
-    evidence.run("winget-release-validate", ["winget", "validate", "--manifest", manifest_dir])
+    evidence.info["winget_release_validation"] = winget_validate(
+        evidence, "winget-release-validate", manifest_dir)
     pkg = "RepoTidy.CIBundle"
     location = root / "installed"
     require(not location.exists(), "unexpected existing install path")
@@ -41,7 +49,8 @@ def winget_portable(root, binary, archive, candidates, evidence):
         try:
             evidence.run("winget-release-local-enable", ["winget", "settings", "--enable", "LocalManifestFiles"], env=env)
             enabled = True
-            evidence.run("winget-release-local-validate", ["winget", "validate", "--manifest", manifest_dir], env=env)
+            evidence.info["winget_release_local_validation"] = winget_validate(
+                evidence, "winget-release-local-validate", manifest_dir, env)
             attempted = True
             evidence.run("winget-release-install", ["winget", "install", "--manifest", manifest_dir,
                 "--scope", "user", "--location", location, "--silent", "--disable-interactivity",

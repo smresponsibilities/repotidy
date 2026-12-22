@@ -17,6 +17,11 @@ import threading
 
 SCOOP_SHA = "e6aa3b366bdee8ed138c1e0f7b85192ebdd35d0f"
 SCOOP_TREE = "8373debc297cf9be96521a08737471c2744a6fda"
+# https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
+# APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING: the manifest validated and
+# winget reported non-blocking warnings. Any other code, including
+# APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_FAILURE (0x8A150029), still fails.
+WINGET_MANIFEST_WARNING = 0x8A150028 - (1 << 32)
 
 
 def digest(path):
@@ -112,7 +117,7 @@ class Evidence:
         self.rows = []
         self.info = {}
 
-    def run(self, label, args, expected=0, env=None, cwd=None):
+    def run(self, label, args, expected=0, env=None, cwd=None, allowed=None):
         result = subprocess.run(
             [str(arg) for arg in args], env=env, cwd=cwd, capture_output=True,
             encoding="utf-8", errors="replace", timeout=240,
@@ -120,8 +125,12 @@ class Evidence:
         (self.out / f"channel-{label}.log").write_text(
             result.stdout + result.stderr, encoding="utf-8"
         )
-        self.rows.append({"case": label, "exit": result.returncode, "expected": expected})
-        if result.returncode != expected:
+        codes = (expected,) if allowed is None else tuple(allowed)
+        row = {"case": label, "exit": result.returncode, "expected": expected}
+        if allowed is not None:
+            row["allowed"] = list(codes)
+        self.rows.append(row)
+        if result.returncode not in codes:
             # Keep the native exit status even on a legacy Windows console.
             print(label, f"exit={result.returncode} (0x{result.returncode & 0xffffffff:08x})",
                   "expected=", expected, flush=True)

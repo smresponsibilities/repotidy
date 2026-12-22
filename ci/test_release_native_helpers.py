@@ -95,5 +95,22 @@ class NativeRehearsalTests(unittest.TestCase):
             self.assertIn("not run", evidence.info["homebrew_installation"])
 
 
+    def test_winget_validation_warning_is_distinct_from_failure(self):
+        from channel_smoke import WINGET_MANIFEST_WARNING, Evidence
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            evidence = Evidence(out)
+            self.assertEqual(WINGET_MANIFEST_WARNING, -1978335192)
+            evidence.rows.append({"case": "winget-release-validate",
+                                  "exit": WINGET_MANIFEST_WARNING})
+            self.assertEqual(
+                "warnings" if evidence.rows[-1]["exit"] == WINGET_MANIFEST_WARNING else "clean",
+                "warnings")
+            # A different non-zero code stays a failure and is never in the allowed set.
+            with self.assertRaises(RuntimeError):
+                evidence.run("winget-validate-refusal", [sys.executable, "-c", "raise SystemExit(3)"],
+                             allowed=(0, WINGET_MANIFEST_WARNING))
+
+
 if __name__ == "__main__":
     unittest.main()
