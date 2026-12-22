@@ -25,7 +25,14 @@ def generate(bundle, out, license_id, publisher, winget_id):
     v, commit = m["version"], m["commit"]
     require(VERSION.fullmatch(v) and SHA.fullmatch(commit), "invalid release binding")
     receipts = m["assets"]
-    require(len(receipts) == 4 and {r["target"] for r in receipts} == set(TARGETS), "incorrect target matrix")
+    present = {r["target"] for r in receipts}
+    require(present <= set(TARGETS) and receipts, "incorrect target matrix")
+    # A release requires the exact four-target matrix; a pull-request rehearsal may
+    # carry only the platforms that built, and says so in its manifest.
+    if not m.get("targets_complete", True):
+        require(present < set(TARGETS), "incomplete manifest claims a complete matrix")
+    else:
+        require(len(receipts) == 4 and present == set(TARGETS), "incorrect target matrix")
     expected = {"release-manifest.json", "SHA256SUMS"}
     urls, hashes = {}, {}
     for r in receipts:
@@ -43,38 +50,53 @@ def generate(bundle, out, license_id, publisher, winget_id):
         f'{r["archive_sha256"]}  {r["archive"]}\n' for r in sorted(receipts, key=lambda x: x["archive"])), "checksum manifest mismatch")
     win, linux, arm, intel = TARGETS[1], TARGETS[0], TARGETS[2], TARGETS[3]
     out.mkdir(parents=True, exist_ok=False)
-    scoop = {"version": v, "description": DESC, "homepage": HOME, "license": license_id,
-             "architecture": {"64bit": {"url": urls[win], "hash": hashes[win]}}, "bin": "repotidy.exe"}
-    (out / "repotidy.json").write_text(json.dumps(scoop, indent=2) + "\n", encoding="utf-8")
-    formula = [
-        "class Repotidy < Formula", "  desc " + q(DESC), "  homepage " + q(HOME),
-        "  version " + q(v), "  license " + q(license_id),
-        "  on_macos do", "    on_arm do", "      url " + q(urls[arm]),
-        "      sha256 " + q(hashes[arm]), "    end", "    on_intel do",
-        "      url " + q(urls[intel]), "      sha256 " + q(hashes[intel]),
-        "    end", "  end", "  on_linux do", "    depends_on arch: :x86_64",
-        "    url " + q(urls[linux]), "    sha256 " + q(hashes[linux]), "  end",
-        "  def install", '    bin.install "repotidy"', "  end", "  test do",
-        '    assert_match "repotidy #{version}", shell_output("#{bin}/repotidy --version")',
-        "  end", "end", ""]
-    (out / "repotidy.rb").write_text("\n".join(formula), encoding="utf-8")
-    common = f"PackageIdentifier: {q(winget_id)}\nPackageVersion: {q(v)}\n"
-    def emit(suffix, kind, body):
-        schema = f"https://aka.ms/winget-manifest.{kind}.{MANIFEST_VERSION}.schema.json"
-        text = f"# yaml-language-server: $schema={schema}\n" + common + body + f"ManifestType: {kind}\nManifestVersion: {MANIFEST_VERSION}\n"
-        (out / (winget_id + suffix + ".yaml")).write_text(text, encoding="utf-8")
-    emit("", "version", "DefaultLocale: en-US\n")
-    emit(".installer", "installer", "InstallerType: zip\nNestedInstallerType: portable\nNestedInstallerFiles:\n"
-         "- RelativeFilePath: repotidy.exe\n  PortableCommandAlias: repotidy\n"
-         "Installers:\n- Architecture: x64\n  InstallerUrl: " + q(urls[win]) +
-         "\n  InstallerSha256: " + hashes[win].upper() + "\n")
-    emit(".locale.en-US", "defaultLocale", "PackageLocale: en-US\nPublisher: " + q(publisher) +
-         "\nPackageName: RepoTidy\nLicense: " + q(license_id) + "\nShortDescription: " + q(DESC) +
-         "\nPackageUrl: " + q(HOME) + "\n")
+    generated, skipped = [], []
+    if win in urls:
+        scoop = {"version": v, "description": DESC, "homepage": HOME, "license": license_id,
+                 "architecture": {"64bit": {"url": urls[win], "hash": hashes[win]}}, "bin": "repotidy.exe"}
+        (out / "repotidy.json").write_text(json.dumps(scoop, indent=2) + "\n", encoding="utf-8")
+        generated.append("scoop")
+    else:
+        skipped.append("scoop: windows archive absent from this bundle")
+    if {linux, arm, intel} <= set(urls):
+        formula = [
+            "class Repotidy < Formula", "  desc " + q(DESC), "  homepage " + q(HOME),
+            "  version " + q(v), "  license " + q(license_id),
+            "  on_macos do", "    on_arm do", "      url " + q(urls[arm]),
+            "      sha256 " + q(hashes[arm]), "    end", "    on_intel do",
+            "      url " + q(urls[intel]), "      sha256 " + q(hashes[intel]),
+            "    end", "  end", "  on_linux do", "    depends_on arch: :x86_64",
+            "    url " + q(urls[linux]), "    sha256 " + q(hashes[linux]), "  end",
+            "  def install", '    bin.install "repotidy"', "  end", "  test do",
+            '    assert_match "repotidy #{version}", shell_output("#{bin}/repotidy --version")',
+            "  end", "end", ""]
+        (out / "repotidy.rb").write_text("\n".join(formula), encoding="utf-8")
+        generated.append("homebrew")
+    else:
+        skipped.append("homebrew: formula declares three Unix platforms; bundle is missing one")
+    if win in urls:
+        common = f"PackageIdentifier: {q(winget_id)}\nPackageVersion: {q(v)}\n"
+        def emit(suffix, kind, body):
+            schema = f"https://aka.ms/winget-manifest.{kind}.{MANIFEST_VERSION}.schema.json"
+            text = f"# yaml-language-server: $schema={schema}\n" + common + body + f"ManifestType: {kind}\nManifestVersion: {MANIFEST_VERSION}\n"
+            (out / (winget_id + suffix + ".yaml")).write_text(text, encoding="utf-8")
+        emit("", "version", "DefaultLocale: en-US\n")
+        emit(".installer", "installer", "InstallerType: zip\nNestedInstallerType: portable\nNestedInstallerFiles:\n"
+             "- RelativeFilePath: repotidy.exe\n  PortableCommandAlias: repotidy\n"
+             "Installers:\n- Architecture: x64\n  InstallerUrl: " + q(urls[win]) +
+             "\n  InstallerSha256: " + hashes[win].upper() + "\n")
+        emit(".locale.en-US", "defaultLocale", "PackageLocale: en-US\nPublisher: " + q(publisher) +
+             "\nPackageName: RepoTidy\nLicense: " + q(license_id) + "\nShortDescription: " + q(DESC) +
+             "\nPackageUrl: " + q(HOME) + "\n")
+        generated.append("winget")
+    else:
+        skipped.append("winget: windows archive absent from this bundle")
     (out / "review.json").write_text(json.dumps({"status": "offline_review_only", "version": v, "commit": commit,
         "license_input": license_id, "publisher_input": publisher, "winget_identity_input": winget_id,
         "public_release_verified": False, "provenance_verified": False, "native_install_verified": False,
-        "submission_authorized": False, "sha256": hashes}, indent=2) + "\n", encoding="utf-8")
+        "submission_authorized": False, "targets_complete": bool(m.get("targets_complete", True)),
+        "targets_present": sorted(urls), "generated": generated, "skipped": skipped,
+        "sha256": hashes}, indent=2) + "\n", encoding="utf-8")
 
 def validate_homebrew_formula_bindings(formula, manifest):
     """Check every Unix formula URL and digest against the certified release manifest."""

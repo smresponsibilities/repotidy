@@ -168,13 +168,27 @@ def verify_archive(archive, receipt):
             "binary digest mismatch")
     verify_architecture(data, receipt["target"])
 
-def assemble(source, output, version, commit):
+def assemble(source, output, version, commit, allow_partial=False):
+    """Assemble present target archives.
+
+    A pull-request rehearsal may assemble only the platforms that actually built,
+    so one stalled runner cannot stop the other platforms from being exercised;
+    the manifest then records targets_complete=false. A release path never passes
+    allow_partial and still requires the exact four-target matrix.
+    """
     require(VERSION.fullmatch(version) and SHA.fullmatch(commit), "invalid release identity")
-    require(set(p.name for p in source.iterdir()) == {"release-" + t for t in TARGETS},
-            "missing or extra targets")
+    present = sorted(p.name for p in source.iterdir())
+    expected = {"release-" + t for t in TARGETS}
+    complete = set(present) == expected
+    if not complete:
+        require(allow_partial, "missing or extra targets")
+        require(present and set(present) < expected
+                and all(name.startswith("release-") and name[8:] in TARGETS for name in present),
+                "missing or extra targets")
     receipts = []
-    for target in TARGETS:
-        folder = source / ("release-" + target)
+    for folder_name in present:
+        target = folder_name[len("release-"):]
+        folder = source / folder_name
         _, filename = names(version, target)
         require(folder.is_dir() and not folder.is_symlink() and
                 set(p.name for p in folder.iterdir()) == {filename, "receipt.json"}, "wrong target contents")
@@ -196,7 +210,8 @@ def assemble(source, output, version, commit):
                                                 for r in sorted(receipts, key=lambda x: x["archive"])),
                                        encoding="ascii")
     (output / "release-manifest.json").write_text(json.dumps({"commit": commit, "version": version,
-        "assets": receipts}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        "targets_complete": complete, "assets": receipts}, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8")
 
 class Tests(unittest.TestCase):
     def test_complete_matrix_and_tamper(self):
@@ -340,6 +355,30 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assemble(Path(tmp), Path(tmp) / "out", "0.1.0", "a" * 40)
 
+    def test_partial_matrix_only_when_explicitly_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in"
+            source.mkdir()
+            commit = "a" * 40
+            for target in TARGETS[:3]:
+                name, _ = names("0.1.0", target)
+                binary = root / name
+                binary.write_bytes(fixture_binary(target))
+                package(binary, source / ("release-" + target), "0.1.0", target, commit)
+            # A stalled runner must not be able to assemble a release silently.
+            with self.assertRaisesRegex(ValueError, "missing or extra targets"):
+                assemble(source, root / "release", "0.1.0", commit)
+            assemble(source, root / "rehearsal", "0.1.0", commit, allow_partial=True)
+            manifest = json.loads((root / "rehearsal" / "release-manifest.json").read_text(encoding="utf-8"))
+            self.assertFalse(manifest["targets_complete"])
+            self.assertEqual({a["target"] for a in manifest["assets"]}, set(TARGETS[:3]))
+            self.assertEqual(len((root / "rehearsal" / "SHA256SUMS").read_text().splitlines()), 3)
+            # An unexpected directory is refused even when partial is allowed.
+            (source / "release-not-a-target").mkdir()
+            with self.assertRaises(ValueError):
+                assemble(source, root / "junk", "0.1.0", commit, allow_partial=True)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -355,6 +394,7 @@ if __name__ == "__main__":
     all_.add_argument("output", type=Path)
     all_.add_argument("version")
     all_.add_argument("commit")
+    all_.add_argument("--allow-partial", action="store_true")
     a = parser.parse_args()
     if a.command == "test":
         if not unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful():
@@ -362,4 +402,4 @@ if __name__ == "__main__":
     elif a.command == "package":
         package(a.binary, a.output, a.version, a.target, a.commit)
     else:
-        assemble(a.source, a.output, a.version, a.commit)
+        assemble(a.source, a.output, a.version, a.commit, a.allow_partial)

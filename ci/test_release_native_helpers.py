@@ -136,5 +136,42 @@ class NativeRehearsalTests(unittest.TestCase):
                 self.assertIsNone(homebrew_executable())
 
 
+    def test_winget_validation_refuses_a_fixable_schema_warning(self):
+        from channel_smoke import WINGET_MANIFEST_WARNING
+        from release_native_validation import winget_validate
+
+        class StubEvidence:
+            def __init__(self, exit_code, output):
+                self.info = {}
+                self.rows = [{"case": "validate", "exit": exit_code}]
+                self.output = output
+
+            def run(self, label, args, expected=0, env=None, cwd=None, allowed=None):
+                self.rows[-1] = {"case": label, "exit": self.rows[-1]["exit"]}
+                return self.output
+
+        clean = "Manifest validation succeeded.\n"
+        self.assertEqual(winget_validate(StubEvidence(0, clean), "v", Path(".")), "clean")
+        tolerated = StubEvidence(WINGET_MANIFEST_WARNING,
+                                 "Manifest validation succeeded with warnings.\n"
+                                 "Manifest Warning: Optional field PublisherUrl is absent.\n")
+        self.assertEqual(winget_validate(tolerated, "v", Path(".")), "warnings")
+        self.assertTrue(tolerated.info["v_warnings"])
+        with self.assertRaisesRegex(ValueError, "schema header"):
+            winget_validate(StubEvidence(
+                WINGET_MANIFEST_WARNING,
+                "Manifest validation succeeded with warnings.\n"
+                "Manifest Warning: Schema header not found. File: RepoTidy.CIBundle.installer.yaml\n"),
+                "v", Path("."))
+
+    def test_homebrew_unavailable_only_when_no_candidate_runs(self):
+        from channel_smoke import homebrew_executable
+        # An unusable PATH entry must not stop the standard prefixes being probed,
+        # and the result is unavailable only when no candidate runs at all.
+        with patch("channel_smoke.shutil.which", return_value=None):
+            with patch("channel_smoke.Path.is_file", return_value=False):
+                self.assertIsNone(homebrew_executable())
+
+
 if __name__ == "__main__":
     unittest.main()

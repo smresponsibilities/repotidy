@@ -215,17 +215,31 @@ def intel_brew_runner_directory(prefix, evidence):
 def homebrew_executable():
     """Return a Homebrew that actually runs, else None.
 
-    A PATH entry is not proof of a usable Homebrew: hosted runners have been
-    observed with a stale shim that fails on invocation.
+    A PATH entry is not proof of a usable Homebrew, and its absence is not proof
+    that there is none: hosted runners have been observed with a stale shim that
+    fails on invocation, and with Homebrew installed at a prefix missing from
+    PATH. Probe the standard prefixes before concluding it is unavailable.
     """
-    path = shutil.which("brew")
-    if path is None:
-        return None
-    try:
-        result = subprocess.run([path, "--version"], capture_output=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return path if result.returncode == 0 else None
+    candidates = []
+    found = shutil.which("brew")
+    if found is not None:
+        candidates.append(found)
+    for prefix in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew",
+                   "/home/linuxbrew/.linuxbrew/bin/brew"):
+        path = Path(prefix)
+        if path.is_file() and prefix not in candidates:
+            candidates.append(prefix)
+    for candidate in candidates:
+        try:
+            result = subprocess.run([candidate, "--version"], capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode == 0:
+            directory = str(Path(candidate).parent)
+            if directory not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = directory + os.pathsep + os.environ.get("PATH", "")
+            return candidate
+    return None
 
 
 def build_brew_formula(base, archive, files, release_formula):

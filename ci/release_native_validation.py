@@ -19,6 +19,12 @@ def winget_validate(evidence, label, manifest_dir, env=None):
     output = evidence.run(label, ["winget", "validate", "--manifest", manifest_dir],
                           env=env, allowed=(0, WINGET_MANIFEST_WARNING))
     require("Manifest validation succeeded" in output, "unexpected WinGet validation output")
+    warnings = [line.strip() for line in output.splitlines() if line.strip().startswith("Manifest Warning:")]
+    # A missing schema header is a defect in the generated manifest, not an
+    # acceptable warning: upstream winget-pkgs may reject it.
+    require(not any("Schema header" in warning for warning in warnings),
+            "generated WinGet manifest is missing its schema header")
+    evidence.info[label + "_warnings"] = warnings
     return "warnings" if evidence.rows[-1]["exit"] == WINGET_MANIFEST_WARNING else "clean"
 
 def winget_portable(root, binary, archive, candidates, evidence):
@@ -85,10 +91,16 @@ def main(bundle, target, out):
         with tempfile.TemporaryDirectory(prefix="repotidy-release-", dir=os.environ["RUNNER_TEMP"]) as tmp:
             root = Path(tmp)
             candidates = root / "candidates"
-            generate(bundle, candidates, "MIT", "RepoTidy CI Fixture", "RepoTidy.CIBundle")
             manifest = json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))
             require(manifest["commit"] == os.environ["GITHUB_SHA"], "wrong candidate commit")
-            r = next(r for r in manifest["assets"] if r["target"] == target)
+            r = next((row for row in manifest["assets"] if row["target"] == target), None)
+            if r is None:
+                # A partial rehearsal assembles only the platforms that built;
+                # record the absence instead of failing for someone else's runner.
+                evidence.info["skipped"] = f"{target} archive absent from this rehearsal bundle"
+                evidence.info["target"] = target
+                return
+            generate(bundle, candidates, "MIT", "RepoTidy CI Fixture", "RepoTidy.CIBundle")
             name, filename = names(manifest["version"], target)
             archive = bundle / filename
             verify_archive(archive, r)
@@ -113,23 +125,32 @@ def main(bundle, target, out):
                     ("winget-portable-release", lambda path: winget_portable(path, binary, archive, candidates, evidence)),
                 ])
             else:
-                formula = (candidates / "repotidy.rb").read_text(encoding="utf-8")
-                require(validate_homebrew_formula_bindings(formula, manifest),
-                        "Homebrew formula URLs or hashes do not match the exact release bundle")
-                evidence.info["homebrew_formula_bindings"] = "Linux, Intel macOS and ARM macOS URLs and digests match exact bundle"
-                if os.uname().machine == "x86_64" and homebrew_executable() is None:
-                    # The Intel hosted runner does not provide a working Homebrew.
-                    # Test the native Intel binary above and verify formula syntax and binding;
-                    # the actual formula install is executed on ARM macOS and Linux.
-                    evidence.run("homebrew-formula-ruby-syntax", ["ruby", "-c", candidates / "repotidy.rb"])
+                formula_path = candidates / "repotidy.rb"
+                if not formula_path.is_file():
+                    # The formula declares three Unix platforms, so a partial
+                    # rehearsal without one of them cannot produce or install it.
                     evidence.info["homebrew_installation"] = (
-                        "not available on this Intel hosted runner; Intel binary smoke, Ruby syntax and "
-                        "formula URL/hash binding passed; native Homebrew installation is exercised on ARM macOS and Linux"
-                    )
+                        "not run: this rehearsal bundle is missing a Unix archive the formula declares")
                 else:
-                    archives = [bundle / a["archive"] for a in manifest["assets"] if a["archive"].endswith(".tar.gz")]
-                    run_channels(root, evidence, [("homebrew-release", lambda path: brew_fixture(
-                        path, binary, evidence, formula, archives))])
+                    formula = formula_path.read_text(encoding="utf-8")
+                    require(validate_homebrew_formula_bindings(formula, manifest),
+                            "Homebrew formula URLs or hashes do not match the exact release bundle")
+                    evidence.info["homebrew_formula_bindings"] = (
+                        "Linux, Intel macOS and ARM macOS URLs and digests match exact bundle")
+                    if os.uname().machine == "x86_64" and homebrew_executable() is None:
+                        # The Intel hosted runner does not provide a working Homebrew.
+                        # Test the native Intel binary above and verify formula syntax and binding;
+                        # the actual formula install is executed on ARM macOS and Linux.
+                        evidence.run("homebrew-formula-ruby-syntax", ["ruby", "-c", formula_path])
+                        evidence.info["homebrew_installation"] = (
+                            "not available on this Intel hosted runner; Intel binary smoke, Ruby syntax and "
+                            "formula URL/hash binding passed; native Homebrew installation is exercised on ARM macOS and Linux"
+                        )
+                    else:
+                        archives = [bundle / a["archive"] for a in manifest["assets"]
+                                    if a["archive"].endswith(".tar.gz")]
+                        run_channels(root, evidence, [("homebrew-release", lambda path: brew_fixture(
+                            path, binary, evidence, formula, archives))])
             evidence.info["target"] = target
     finally:
         evidence.report()
