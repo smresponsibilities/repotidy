@@ -98,7 +98,7 @@ more before them, lost the same jobs to runner capacity.
 
 ## 5. What I changed in this session
 
-Seven commits, all on the branch, each with a stated reason:
+Earlier commits on the branch, each with a stated reason:
 
 1. `aac3504` — removed a self-comparing assertion in the no-Homebrew rehearsal
    path (`verify_binary(binary, binary)` can only pass) and recorded why.
@@ -120,13 +120,27 @@ Seven commits, all on the branch, each with a stated reason:
    by its head commit, so a queued or rerun job for an older commit can neither
    pre-empt nor block the current head, and duplicates of one commit collapse.
    Manual and tag runs are never cancelled.
-7. `87d20a3`, `e65729a` — `docs/V1_STATUS.md`, one authoritative page replacing a
-   dozen disagreeing status documents, plus the runner-capacity record. PR #15
-   (`feat/release-distribution-dispatch`) was closed as superseded, with a comment
-   explaining that merging it would revert the tag-gated release design.
+7. `87d20a3`, `e65729a` — `docs/V1_STATUS.md`, one authoritative page replacing
+   a dozen disagreeing status documents, plus the runner-capacity record. PR #15
+   (`feat/release-distribution-dispatch`) was closed as superseded.
+8. `3f6a6be` (this review) — decoupled package validation from the four-target
+   bundle: a PR rehearsal assembles only the target archives that built and records
+   `targets_complete: false`; a release path stays strict and the generator
+   refuses an incomplete bundle unless the manifest says so; channels whose
+   archives are absent are listed as skipped. WinGet now refuses a "Schema header
+   not found" warning (the only warning the observed log showed) while recording
+   other warnings; Homebrew probes the standard prefixes before being called
+   unavailable. Regressions added for each.
 
-None of items 2, 3, 5 has been exercised by a run, because `native-package-validation`
-has not executed since. They are authored and reviewed, not certified.
+None of items 2, 3, 5, 8 has been exercised by a run, because
+`native-package-validation` had not executed since item 2. They are authored and
+reviewed, not certified. Item 8 makes it possible for the Windows and Intel jobs
+to run without the ARM runner.
+
+`docs/index.html`, `docs/robots.txt` and `docs/sitemap.xml` (the dry-run page)
+were written outside this session and were committed with `3f6a6be`; they are not
+part of the changes above and were not modified here. No Pages workflow exists in
+this repository, so nothing publishes that page from here.
 
 ## 6. What remains, separated by kind
 
@@ -134,10 +148,11 @@ has not executed since. They are authored and reviewed, not certified.
 (build, native, two credential jobs). Nothing in the repository can create hosted
 Apple-silicon capacity, and cross-compiling aarch64 on Intel would break the
 rehearsal's own check that `rustc -vV` reports the target host. Until those jobs
-run, the aggregate fails and the rehearsal's bundle step is skipped.
+run, the aggregate fails and the release bundle is incomplete; after item 8 the
+Windows, WinGet, Scoop, Intel macOS and Homebrew paths no longer wait on them.
 
-**Engineering, unverified.** The three fixed gates above need one green
-`native-package-validation` on windows and intel macOS to be called verified.
+**Engineering, unverified.** The gates fixed in items 2, 3, 5 and 8 need one run
+to be called verified.
 
 **Owner/manual, not mine to do.** D1/D2/D3 dogfood on a real account with
 recorded redacted results (`docs/OWNER_DOGFOOD.md`); the review and merge of PR
@@ -160,9 +175,9 @@ paid signing/notarization.
   loopback mock; the CLI refuses live commands under `GITHUB_ACTIONS` before
   reading credentials. "Read-only in practice" is therefore proven synthetically,
   not against the real API.
+- The green runs at `0156b53` and `4f689d8` again cancelled the macOS arm64
+  jobs, so `assemble` and `native-package-validation` were skipped there too.
 - Test counts quoted from earlier runs are per-checkpoint, not current.
-- `assemble`/`native-package-validation` results do not exist for any recent
-  head. Do not read the passing `build` jobs as a verified bundle.
 - The native DEB/MSI/PKG fixtures contain the same binary twice under two
   versions; they prove packaging lifecycle, not cross-version upgrade of two
   distinct builds.

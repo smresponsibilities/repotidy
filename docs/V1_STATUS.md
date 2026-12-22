@@ -74,12 +74,28 @@ skips `assemble`/`native-package-validation`:
 Nothing in the repository can create runner capacity, and substituting a
 cross-compiled aarch64 binary would break the "built on its own host" property
 the rehearsal checks (`rustc -vV` host equality). Re-run or push once
-Apple-silicon capacity returns; the workflow now lets a newer PR rehearsal
-supersede a queued one so a retry does not sit behind stale commits.
+Apple-silicon capacity returns.
 
-The rehearsal defects found while doing this are fixed and await that run:
-WinGet's `0x8A150028` success-with-warnings exit, a `brew` PATH entry that is not
-a working Homebrew, and a Homebrew check that compared a binary with itself.
+### What changed after the review (2026-12-22)
+
+- A pull-request rehearsal now assembles only the target archives that built and
+  records `targets_complete: false`, so a starved ARM runner can no longer stop
+  Windows, WinGet, Scoop, Intel macOS or Homebrew from being exercised. A release
+  path (`workflow_dispatch`/tag) still requires the exact four-target matrix and
+  the manifest generator refuses an incomplete bundle unless the manifest says it is
+  incomplete. The candidate generator emits only the channels whose archives are
+  present and lists the rest as skipped; the native validation records a missing
+  platform instead of failing on another platform's runner.
+- WinGet: a "Schema header not found" warning is now refused as a defect in the
+  generated manifest (the only warning the earlier log actually showed was that
+  one); other warnings are tolerated, recorded in the evidence, and the gate still
+  fails `0x8A150029` and any other code.
+- Homebrew: the standard prefixes (`/opt/homebrew/bin`, `/usr/local/bin`,
+  `/home/linuxbrew/.linuxbrew/bin`) are probed before Homebrew is called
+  unavailable, and the PATH is extended when one runs; "not run" is still recorded
+  visibly in the evidence.
+- The rehearsal concurrency group is keyed by the PR's head commit, so a queued or
+  re-run job for an older commit cannot pre-empt the current head.
 
 ## What the owner still has to decide or do
 
