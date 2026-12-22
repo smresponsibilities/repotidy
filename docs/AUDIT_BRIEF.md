@@ -123,15 +123,21 @@ Earlier commits on the branch, each with a stated reason:
 7. `87d20a3`, `e65729a` — `docs/V1_STATUS.md`, one authoritative page replacing
    a dozen disagreeing status documents, plus the runner-capacity record. PR #15
    (`feat/release-distribution-dispatch`) was closed as superseded.
-8. `3f6a6be`, `46aa72f` (this review) — decoupled package validation from the
-   four-target bundle: a PR rehearsal assembles only the target archives that
-   built and records `targets_complete: false`, with a `::warning::` and a
+8. `3f6a6be`, `46aa72f`, `92e48d6` (this review) — decoupled package validation
+   from the four-target bundle: a PR rehearsal assembles only the target archives
+   that built and records `targets_complete: false`, with a `::warning::` and a
    coverage table in the step summary; a release path stays strict and the
    generator refuses an incomplete bundle unless the manifest says so. WinGet
-   passes `0x8A150028` only for warnings on an explicit allowlist (empty
-   today); Homebrew generates a formula for the present Unix platforms, probes
-   the standard prefixes and now fails closed on a hosted runner without a
-   working Homebrew. Regressions added for each.
+   passes `0x8A150028` only for warnings on an explicit allowlist (empty today)
+   and refuses a warning exit with no readable warning line; Homebrew generates a
+   formula for the present Unix platforms, exports its prefix variables when a
+   standard-prefix Homebrew is found, and fails closed on a hosted runner
+   without a working Homebrew. Regressions added for each.
+9. Next commit — removed `docs/index.html`, `docs/robots.txt` and
+   `docs/sitemap.xml` from this repository and PR #14: they were added in
+   `3f6a6be`, their canonical URL is `https://shivammahajan.com/repotidy/`, and
+   `docs/` here is engineering documentation. The page lives in the RepoTidy Dry
+   Run project.
 
 None of items 2, 3, 5, 8 has been exercised by a run, because
 `native-package-validation` had not executed since item 2. They are authored and
@@ -139,9 +145,9 @@ reviewed, not certified. Item 8 makes it possible for the Windows and Intel jobs
 to run without the ARM runner.
 
 `docs/index.html`, `docs/robots.txt` and `docs/sitemap.xml` (the dry-run page)
-were written outside this session and were committed with `3f6a6be`; they are not
-part of the changes above and were not modified here. No Pages workflow exists in
-this repository, so nothing publishes that page from here.
+were written outside this session and were committed with `3f6a6be`; they were
+removed again in item 9. No Pages workflow exists in this repository, so nothing
+publishes that page from here.
 
 ## 6. What remains, separated by kind
 

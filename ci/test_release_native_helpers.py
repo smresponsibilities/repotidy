@@ -158,6 +158,11 @@ class NativeRehearsalTests(unittest.TestCase):
         self.assertEqual(WINGET_TOLERATED_WARNINGS, ())
         clean = "Manifest validation succeeded.\n"
         self.assertEqual(winget_validate(StubEvidence(0, clean), "v", Path(".")), "clean")
+        # The warning exit code alone is not a pass: readable warning text is required.
+        with self.assertRaisesRegex(ValueError, "no Manifest Warning line"):
+            winget_validate(StubEvidence(
+                WINGET_MANIFEST_WARNING, "Manifest validation succeeded with warnings.\n"),
+                "v", Path("."))
         with self.assertRaisesRegex(ValueError, "beyond the allowlist"):
             winget_validate(StubEvidence(
                 WINGET_MANIFEST_WARNING,
@@ -203,6 +208,24 @@ class NativeRehearsalTests(unittest.TestCase):
         with patch("channel_smoke.shutil.which", return_value=None):
             with patch("channel_smoke.Path.is_file", return_value=False):
                 self.assertIsNone(homebrew_executable())
+
+    @unittest.skipIf(os.name == "nt", "Homebrew runs on a POSIX prefix layout")
+    def test_homebrew_environment_is_derived_only_from_a_standard_prefix(self):
+        from channel_smoke import homebrew_environment
+        cleared = {k: v for k, v in os.environ.items() if not k.startswith("HOMEBREW_")}
+        with patch.dict(os.environ, cleared, clear=True):
+            homebrew_environment("/home/linuxbrew/.linuxbrew/bin/brew")
+            self.assertEqual(os.environ["HOMEBREW_PREFIX"], "/home/linuxbrew/.linuxbrew")
+            self.assertEqual(os.environ["HOMEBREW_CELLAR"], "/home/linuxbrew/.linuxbrew/Cellar")
+            self.assertEqual(os.environ["HOMEBREW_REPOSITORY"], "/home/linuxbrew/.linuxbrew/Homebrew")
+        # An already-set value is never overwritten, and other prefixes are left alone.
+        with patch.dict(os.environ, {"HOMEBREW_PREFIX": "/custom"}, clear=True):
+            homebrew_environment("/opt/homebrew/bin/brew")
+            self.assertEqual(os.environ["HOMEBREW_PREFIX"], "/custom")
+            self.assertEqual(os.environ["HOMEBREW_CELLAR"], "/opt/homebrew/Cellar")
+        with patch.dict(os.environ, {"HOMEBREW_PREFIX": "/custom"}, clear=True):
+            homebrew_environment("/srv/brew/bin/brew")
+            self.assertNotIn("HOMEBREW_CELLAR", os.environ)
 
 
 if __name__ == "__main__":

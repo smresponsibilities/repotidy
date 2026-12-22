@@ -216,6 +216,22 @@ def intel_brew_runner_directory(prefix, evidence):
 
 
 
+def homebrew_environment(path):
+    """Export Homebrew's prefix variables when they are not already set.
+
+    A hosted runner can carry Homebrew outside PATH and without `brew shellenv`
+    having been evaluated. Derive the three variables from a standard prefix only,
+    and never overwrite a value that is already set.
+    """
+    prefix = Path(path).resolve().parent.parent
+    if str(prefix) not in ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"):
+        return
+    for key, value in (("HOMEBREW_PREFIX", str(prefix)),
+                       ("HOMEBREW_CELLAR", str(prefix / "Cellar")),
+                       ("HOMEBREW_REPOSITORY", str(prefix / "Homebrew"))):
+        os.environ.setdefault(key, value)
+
+
 def homebrew_executable():
     """Return a Homebrew that actually runs, else None.
 
@@ -242,6 +258,7 @@ def homebrew_executable():
             directory = str(Path(candidate).parent)
             if directory not in os.environ.get("PATH", "").split(os.pathsep):
                 os.environ["PATH"] = directory + os.pathsep + os.environ.get("PATH", "")
+            homebrew_environment(candidate)
             return candidate
     return None
 

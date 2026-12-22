@@ -84,19 +84,24 @@ Apple-silicon capacity returns.
   present, targets absent) to the run's step summary. A green check on a partial
   bundle is not a full-matrix pass.
 - WinGet is strict again: `0x8A150028` passes only when every
-  `Manifest Warning:` line matches an explicit allowlist, which is empty today.
-  Any unallowlisted warning fails the gate and its text appears in the job log.
+  `Manifest Warning:` line is readable and matches an explicit allowlist, which
+  is empty today. Any unallowlisted warning, or a warning exit with no readable
+  `Manifest Warning:` line, fails the gate and its text appears in the job log.
   If the rehearsal reports an unavoidable warning, add that exact text to
   `WINGET_TOLERATED_WARNINGS` in `ci/channel_smoke.py`.
 - Homebrew: the formula now declares only the Unix platforms present in the
   bundle, so an Intel runner can install its own formula while the ARM runner is
-  starved. Missing Homebrew on a GitHub-hosted runner (`GITHUB_ACTIONS=true`) is
-  now a hard failure instead of a quieter pass; only a local run records "not
-  run".
-- `docs/index.html`, `docs/robots.txt` and `docs/sitemap.xml` were checked: the
-  page calls only `api.github.com`, carries no token, no machine path and no
-  private name. No Pages workflow exists in this repository, so nothing here
-  publishes it.
+  starved. When a standard-prefix Homebrew is found, `HOMEBREW_PREFIX`,
+  `HOMEBREW_CELLAR` and `HOMEBREW_REPOSITORY` are exported if unset, since the
+  hosted Linux image does not evaluate `brew shellenv`. Missing Homebrew on a
+  GitHub-hosted runner (`GITHUB_ACTIONS=true`) is now a hard failure instead of a
+  quieter pass; only a local run records "not run".
+- The dry-run page (`docs/index.html`, `docs/robots.txt`, `docs/sitemap.xml`) was
+  removed from this repository and from PR #14. Its canonical URL is
+  `https://shivammahajan.com/repotidy/`, so it belongs to the site repository;
+  `docs/` here is engineering documentation, not a webroot. It was added in
+  `3f6a6be` and removed in the next commit; the page itself lives in the
+  RepoTidy Dry Run project.
 
 ## What the owner still has to decide or do
 

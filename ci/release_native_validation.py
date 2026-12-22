@@ -20,6 +20,11 @@ def winget_validate(evidence, label, manifest_dir, env=None, tolerated=WINGET_TO
                           env=env, allowed=(0, WINGET_MANIFEST_WARNING))
     require("Manifest validation succeeded" in output, "unexpected WinGet validation output")
     warnings = [line.strip() for line in output.splitlines() if line.strip().startswith("Manifest Warning:")]
+    # The warning code must be accompanied by readable warning text: an exit
+    # code that says "warnings" with no parsed "Manifest Warning:" line (text
+    # on stderr, say) fails closed instead of passing as a clean run.
+    require(evidence.rows[-1]["exit"] != WINGET_MANIFEST_WARNING or warnings,
+            "WinGet exited with the validation-warning code but no Manifest Warning line was read")
     unexpected = [w for w in warnings if not any(text in w for text in tolerated)]
     require(not unexpected, "WinGet validation warned beyond the allowlist: " + "; ".join(unexpected))
     evidence.info[label + "_warnings"] = warnings
