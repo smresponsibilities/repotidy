@@ -14,7 +14,9 @@ permissions:
 concurrency:
   # Coalesce pending PR rehearsals, but keep manual/tag runs exact and independent.
   group: release-bundle-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
-  cancel-in-progress: false
+  # A pull-request rehearsal only ever verifies the commit it ran on, so a newer
+  # push supersedes it; manual and tag runs must never be cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   preflight:
     runs-on: ubuntu-24.04
