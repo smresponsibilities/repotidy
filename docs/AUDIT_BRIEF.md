@@ -138,6 +138,12 @@ Earlier commits on the branch, each with a stated reason:
    `3f6a6be`, their canonical URL is `https://shivammahajan.com/repotidy/`, and
    `docs/` here is engineering documentation. The page lives in the RepoTidy Dry
    Run project.
+10. `532ed98` (run evidence) — Linux, Intel macOS and ARM macOS native
+   validation passed, including the partial formula and Homebrew installation;
+   Windows failed only on `winget uninstall --id`, because a portable install is
+   keyed by a product code derived from the package id and source. The fixture
+   now resolves the installed entry by `WinGetPackageIdentifier` and uninstalls
+   by product code with `--purge`.
 
 None of items 2, 3, 5, 8 has been exercised by a run, because
 `native-package-validation` had not executed since item 2. They are authored and

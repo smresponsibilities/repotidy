@@ -30,6 +30,24 @@ def winget_validate(evidence, label, manifest_dir, env=None, tolerated=WINGET_TO
     evidence.info[label + "_warnings"] = warnings
     return "warnings" if evidence.rows[-1]["exit"] == WINGET_MANIFEST_WARNING else "clean"
 
+def winget_portable_arp(package_id):
+    """Apps and Features entries a portable manifest install wrote for this id."""
+    import winreg
+    path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+    rows = []
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0,
+                        winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+        for index in range(winreg.QueryInfoKey(key)[0]):
+            name = winreg.EnumKey(key, index)
+            with winreg.OpenKey(key, name) as item:
+                try:
+                    identifier = winreg.QueryValueEx(item, "WinGetPackageIdentifier")[0]
+                except FileNotFoundError:
+                    continue
+                if identifier == package_id:
+                    rows.append((name, winreg.QueryValueEx(item, "DisplayVersion")[0]))
+    return rows
+
 def winget_portable(root, binary, archive, candidates, evidence):
     # Fixture identity only; no registry submission or production package ID.
     manifest_dir = root / "manifests"
@@ -69,17 +87,25 @@ def winget_portable(root, binary, archive, candidates, evidence):
             require(len(installed) == 1, "portable executable not uniquely installed in selected location")
             evidence.verify_binary("winget-release-installed", installed[0], binary)
             require(any(x["method"] == "GET" and x["status"] in (200,206) for x in requests), "no archive download")
-            evidence.run("winget-release-uninstall", ["winget", "uninstall", "--id", pkg, "--exact",
-                "--source", "winget", "--scope", "user", "--silent", "--disable-interactivity"], env=env)
+            entries = winget_portable_arp(pkg)
+            require(len(entries) == 1, "portable Apps and Features entry missing or not unique")
+            evidence.info["winget_release_product_code"] = entries[0][0]
+            evidence.info["winget_release_arp_version"] = entries[0][1]
+            # A portable install is keyed by a product code built from the package
+            # id and its source; uninstalling by --id found no installed package.
+            evidence.run("winget-release-uninstall", ["winget", "uninstall", "--product-code",
+                entries[0][0], "--purge", "--silent", "--disable-interactivity"], env=env)
             attempted = False
-            require(not installed[0].exists(), "portable executable remains")
+            require(winget_portable_arp(pkg) == [] and not installed[0].exists(),
+                    "portable package remains")
         finally:
             if attempted:
                 # Best-effort exact fixture cleanup after a failed installation; original failure stays visible.
                 import subprocess
-                subprocess.run(["winget", "uninstall", "--id", pkg, "--exact", "--source", "winget",
-                                "--scope", "user", "--silent", "--disable-interactivity"],
-                                env=env, check=False, timeout=120)
+                for name, _ in winget_portable_arp(pkg):
+                    subprocess.run(["winget", "uninstall", "--product-code", name, "--purge",
+                                    "--silent", "--disable-interactivity"],
+                                   env=env, check=False, timeout=120)
             if enabled:
                 evidence.run("winget-release-local-disable", ["winget", "settings", "--disable", "LocalManifestFiles"], env=env)
             evidence.info["winget_release_requests"] = requests

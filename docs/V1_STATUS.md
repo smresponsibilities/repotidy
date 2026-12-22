@@ -59,9 +59,10 @@ attestations.
 
 ## What is left on the engineering side
 
-One thing, and it is not code: the two macOS arm64 jobs must acquire a hosted
-runner. Every run since has lost them to capacity, which fails the aggregate and
-skips `assemble`/`native-package-validation`:
+Apple-silicon capacity returned at `532ed98`: `build (macos-15, aarch64)` passed
+in 2m19s and `native-package-validation (macos-15, aarch64)` in 1m34s, so the
+earlier runner starvation did not recur. What is left is one green Windows
+package validation and one green `certification` on the same head:
 
 - `87d20a3`: Linux, Windows, Intel macOS, security, browser, credentials and all
   six comparators passed; `build (macos-15, aarch64)`, `native (macos-15,
@@ -70,11 +71,7 @@ skips `assemble`/`native-package-validation`:
   rehearsal jobs were skipped.
 - `655e9c2`: same pattern at 29m40s; `assemble` and
   `native-package-validation` never executed.
-
-Nothing in the repository can create runner capacity, and substituting a
-cross-compiled aarch64 binary would break the "built on its own host" property
-the rehearsal checks (`rustc -vV` host equality). Re-run or push once
-Apple-silicon capacity returns.
+- `532ed98`: capacity returned; see the run record below.
 
 ### Second round after the review (2026-12-22, `46aa72f` onward)
 
@@ -102,6 +99,17 @@ Apple-silicon capacity returns.
   wrongly expected WinGet files in a bundle with no Windows archive; the
   generator itself was correct. Fixed in the next commit, which also moves the
   Homebrew prefix variables to `brew shellenv` output.
+- `532ed98`: preflight, all four `build` jobs (including `macos-15` aarch64),
+  `assemble`, `cargo-package-rehearsal` and `native-package-validation` on
+  Linux, Intel macOS and ARM macOS all passed — Homebrew installed and ran on
+  both Intel and Linux after the `shellenv` change. Only
+  `native-package-validation` on `windows-2025` failed: `winget uninstall
+  --id RepoTidy.CIBundle --exact --source winget` exited `0x8A150014`
+  (`APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND`) after the install and the
+  binary verification had passed. The fixture now finds the installed package's
+  Apps and Features entry by `WinGetPackageIdentifier` and uninstalls by its
+  product code with `--purge`, which is the key winget itself records for a
+  portable install. `provenance` and `draft-release` are skipped on a PR.
 - The dry-run page (`docs/index.html`, `docs/robots.txt`, `docs/sitemap.xml`) was
   removed from this repository and from PR #14. Its canonical URL is
   `https://shivammahajan.com/repotidy/`, so it belongs to the site repository;
