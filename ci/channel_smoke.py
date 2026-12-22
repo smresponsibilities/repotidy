@@ -219,17 +219,22 @@ def intel_brew_runner_directory(prefix, evidence):
 def homebrew_environment(path):
     """Export Homebrew's prefix variables when they are not already set.
 
-    A hosted runner can carry Homebrew outside PATH and without `brew shellenv`
-    having been evaluated. Derive the three variables from a standard prefix only,
-    and never overwrite a value that is already set.
+    Ask `brew shellenv` rather than assuming a layout: HOMEBREW_REPOSITORY is
+    the prefix itself on Apple Silicon but prefix/Homebrew on Intel and Linux,
+    and an installation may use a custom prefix. A value that is already set is
+    kept. Only the three prefix variables are read; PATH is the caller's.
     """
-    prefix = Path(path).resolve().parent.parent
-    if str(prefix) not in ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"):
+    try:
+        result = subprocess.run([path, "shellenv"], capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=120)
+    except (OSError, subprocess.SubprocessError):
         return
-    for key, value in (("HOMEBREW_PREFIX", str(prefix)),
-                       ("HOMEBREW_CELLAR", str(prefix / "Cellar")),
-                       ("HOMEBREW_REPOSITORY", str(prefix / "Homebrew"))):
-        os.environ.setdefault(key, value)
+    if result.returncode != 0:
+        return
+    for line in result.stdout.splitlines():
+        match = re.fullmatch(r'export (HOMEBREW_(?:PREFIX|CELLAR|REPOSITORY))="([^"]*)";?', line.strip())
+        if match:
+            os.environ.setdefault(match.group(1), match.group(2))
 
 
 def homebrew_executable():

@@ -194,7 +194,7 @@ class NativeRehearsalTests(unittest.TestCase):
                 binary = root / name
                 binary.write_bytes(fixture_binary(target))
                 package(binary, source / ("release-" + target), "0.1.0", target, "a" * 40)
-            assemble(source, root / "rehearsal", "0.1.0", "a" * 40, allow_partial=True)
+            assemble(source, root / "rehearsal", "0.1.0", "a" * 40, allow_partial=True, annotate=False)
             lines = coverage(root / "rehearsal")
             text = "\n".join(lines)
             self.assertIn("partial rehearsal", text)
@@ -210,22 +210,41 @@ class NativeRehearsalTests(unittest.TestCase):
                 self.assertIsNone(homebrew_executable())
 
     @unittest.skipIf(os.name == "nt", "Homebrew runs on a POSIX prefix layout")
-    def test_homebrew_environment_is_derived_only_from_a_standard_prefix(self):
+    def test_homebrew_environment_asks_shellenv_and_keeps_existing_values(self):
         from channel_smoke import homebrew_environment
+
+        class Shellenv:
+            returncode = 0
+            stdout = ('export HOMEBREW_PREFIX="/opt/homebrew";\n'
+                      'export HOMEBREW_CELLAR="/opt/homebrew/Cellar";\n'
+                      'export HOMEBREW_REPOSITORY="/opt/homebrew";\n'
+                      'export PATH="/opt/homebrew/bin:/opt/homebrew/sbin${PATH+:$PATH}";\n')
+
         cleared = {k: v for k, v in os.environ.items() if not k.startswith("HOMEBREW_")}
-        with patch.dict(os.environ, cleared, clear=True):
-            homebrew_environment("/home/linuxbrew/.linuxbrew/bin/brew")
-            self.assertEqual(os.environ["HOMEBREW_PREFIX"], "/home/linuxbrew/.linuxbrew")
-            self.assertEqual(os.environ["HOMEBREW_CELLAR"], "/home/linuxbrew/.linuxbrew/Cellar")
-            self.assertEqual(os.environ["HOMEBREW_REPOSITORY"], "/home/linuxbrew/.linuxbrew/Homebrew")
-        # An already-set value is never overwritten, and other prefixes are left alone.
-        with patch.dict(os.environ, {"HOMEBREW_PREFIX": "/custom"}, clear=True):
+        with patch.dict(os.environ, cleared, clear=True), \
+                patch("channel_smoke.subprocess.run", return_value=Shellenv()):
+            before = os.environ.get("PATH")
+            homebrew_environment("/opt/homebrew/bin/brew")
+            self.assertEqual(os.environ["HOMEBREW_PREFIX"], "/opt/homebrew")
+            self.assertEqual(os.environ["HOMEBREW_CELLAR"], "/opt/homebrew/Cellar")
+            # Apple Silicon's repository is the prefix itself, not prefix/Homebrew.
+            self.assertEqual(os.environ["HOMEBREW_REPOSITORY"], "/opt/homebrew")
+            # The shellenv PATH line uses ${PATH+:$PATH} and is left to the caller.
+            self.assertEqual(os.environ.get("PATH"), before)
+        # An already-set value is never overwritten.
+        with patch.dict(os.environ, {"HOMEBREW_PREFIX": "/custom"}, clear=True), \
+                patch("channel_smoke.subprocess.run", return_value=Shellenv()):
             homebrew_environment("/opt/homebrew/bin/brew")
             self.assertEqual(os.environ["HOMEBREW_PREFIX"], "/custom")
             self.assertEqual(os.environ["HOMEBREW_CELLAR"], "/opt/homebrew/Cellar")
-        with patch.dict(os.environ, {"HOMEBREW_PREFIX": "/custom"}, clear=True):
-            homebrew_environment("/srv/brew/bin/brew")
-            self.assertNotIn("HOMEBREW_CELLAR", os.environ)
+        # A shellenv that fails sets nothing.
+        class Failing:
+            returncode = 1
+            stdout = ""
+        with patch.dict(os.environ, {}, clear=True), \
+                patch("channel_smoke.subprocess.run", return_value=Failing()):
+            homebrew_environment("/opt/homebrew/bin/brew")
+            self.assertEqual(os.environ, {})
 
 
 if __name__ == "__main__":

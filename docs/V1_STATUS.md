@@ -91,11 +91,17 @@ Apple-silicon capacity returns.
   `WINGET_TOLERATED_WARNINGS` in `ci/channel_smoke.py`.
 - Homebrew: the formula now declares only the Unix platforms present in the
   bundle, so an Intel runner can install its own formula while the ARM runner is
-  starved. When a standard-prefix Homebrew is found, `HOMEBREW_PREFIX`,
-  `HOMEBREW_CELLAR` and `HOMEBREW_REPOSITORY` are exported if unset, since the
-  hosted Linux image does not evaluate `brew shellenv`. Missing Homebrew on a
-  GitHub-hosted runner (`GITHUB_ACTIONS=true`) is now a hard failure instead of a
-  quieter pass; only a local run records "not run".
+  starved. When a Homebrew is found, `HOMEBREW_PREFIX`, `HOMEBREW_CELLAR` and
+  `HOMEBREW_REPOSITORY` are taken from its own `brew shellenv` if unset, since
+  the hosted Linux image does not evaluate `brew shellenv`; the layout is not
+  assumed (`HOMEBREW_REPOSITORY` is the prefix itself on Apple Silicon, but
+  prefix/Homebrew on Intel and Linux). Missing Homebrew on a GitHub-hosted runner
+  (`GITHUB_ACTIONS=true`) is a hard failure instead of a quieter pass; only a
+  local run records "not run".
+- `1ca2666` failed its preflight in 6 s on the new partial-bundle test, which
+  wrongly expected WinGet files in a bundle with no Windows archive; the
+  generator itself was correct. Fixed in the next commit, which also moves the
+  Homebrew prefix variables to `brew shellenv` output.
 - The dry-run page (`docs/index.html`, `docs/robots.txt`, `docs/sitemap.xml`) was
   removed from this repository and from PR #14. Its canonical URL is
   `https://shivammahajan.com/repotidy/`, so it belongs to the site repository;

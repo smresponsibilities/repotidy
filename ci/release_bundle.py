@@ -168,13 +168,14 @@ def verify_archive(archive, receipt):
             "binary digest mismatch")
     verify_architecture(data, receipt["target"])
 
-def assemble(source, output, version, commit, allow_partial=False):
+def assemble(source, output, version, commit, allow_partial=False, annotate=True):
     """Assemble present target archives.
 
     A pull-request rehearsal may assemble only the platforms that actually built,
     so one stalled runner cannot stop the other platforms from being exercised;
     the manifest then records targets_complete=false. A release path never passes
-    allow_partial and still requires the exact four-target matrix.
+    allow_partial and still requires the exact four-target matrix. annotate is
+    off in tests, so a fixture does not raise a workflow warning of its own.
     """
     require(VERSION.fullmatch(version) and SHA.fullmatch(commit), "invalid release identity")
     present = sorted(p.name for p in source.iterdir())
@@ -212,7 +213,7 @@ def assemble(source, output, version, commit, allow_partial=False):
     (output / "release-manifest.json").write_text(json.dumps({"commit": commit, "version": version,
         "targets_complete": complete, "assets": receipts}, sort_keys=True, indent=2) + "\n",
         encoding="utf-8")
-    if not complete:
+    if not complete and annotate:
         missing = sorted(t for t in TARGETS if "release-" + t not in present)
         # A workflow command, so a partial rehearsal is visibly not a full matrix.
         print(f"::warning::Partial rehearsal: assembled {len(receipts)} of {len(TARGETS)} targets; "
@@ -392,7 +393,7 @@ class Tests(unittest.TestCase):
             # A stalled runner must not be able to assemble a release silently.
             with self.assertRaisesRegex(ValueError, "missing or extra targets"):
                 assemble(source, root / "release", "0.1.0", commit)
-            assemble(source, root / "rehearsal", "0.1.0", commit, allow_partial=True)
+            assemble(source, root / "rehearsal", "0.1.0", commit, allow_partial=True, annotate=False)
             manifest = json.loads((root / "rehearsal" / "release-manifest.json").read_text(encoding="utf-8"))
             self.assertFalse(manifest["targets_complete"])
             self.assertEqual({a["target"] for a in manifest["assets"]}, set(TARGETS[:3]))

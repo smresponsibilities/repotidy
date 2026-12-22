@@ -130,9 +130,9 @@ Earlier commits on the branch, each with a stated reason:
    generator refuses an incomplete bundle unless the manifest says so. WinGet
    passes `0x8A150028` only for warnings on an explicit allowlist (empty today)
    and refuses a warning exit with no readable warning line; Homebrew generates a
-   formula for the present Unix platforms, exports its prefix variables when a
-   standard-prefix Homebrew is found, and fails closed on a hosted runner
-   without a working Homebrew. Regressions added for each.
+   formula for the present Unix platforms, reads its prefix variables from
+   `brew shellenv` when unset (not an assumed layout), and fails closed on a
+   hosted runner without a working Homebrew. Regressions added for each.
 9. Next commit — removed `docs/index.html`, `docs/robots.txt` and
    `docs/sitemap.xml` from this repository and PR #14: they were added in
    `3f6a6be`, their canonical URL is `https://shivammahajan.com/repotidy/`, and

@@ -173,7 +173,7 @@ class Tests(unittest.TestCase):
                 binary.write_bytes(fixture_binary(target))
                 package(binary, incoming / ("release-" + target), "0.1.0", target, "a" * 40)
             bundle = root / "bundle"
-            assemble(incoming, bundle, "0.1.0", "a" * 40, allow_partial=True)
+            assemble(incoming, bundle, "0.1.0", "a" * 40, allow_partial=True, annotate=False)
             out = root / "out"
             generate(bundle, out, "MIT", "Synthetic Publisher", "Synthetic.RepoTidy")
             formula = (out / "repotidy.rb").read_text(encoding="utf-8")
@@ -182,10 +182,13 @@ class Tests(unittest.TestCase):
             self.assertIn("on_linux", formula)
             manifest = json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))
             self.assertTrue(validate_homebrew_formula_bindings(formula, manifest))
-            self.assertTrue((out / "Synthetic.RepoTidy.installer.yaml").is_file())
+            self.assertFalse((out / "Synthetic.RepoTidy.installer.yaml").exists())
             self.assertFalse((out / "repotidy.json").exists())
+            self.assertEqual({p.name for p in out.iterdir()}, {"repotidy.rb", "review.json"})
             review = json.loads((out / "review.json").read_text(encoding="utf-8"))
-            self.assertIn("scoop: windows archive absent from this bundle", review["skipped"])
+            self.assertEqual(review["generated"], ["homebrew"])
+            self.assertEqual(review["skipped"], ["scoop: windows archive absent from this bundle",
+                                                "winget: windows archive absent from this bundle"])
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
