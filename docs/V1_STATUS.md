@@ -57,6 +57,30 @@ Never treat the CI fixture MSI/PKG/DEB or portable archives as release installer
 and never publish a draft without independently re-verifying `SHA256SUMS` and the
 attestations.
 
+## What is left on the engineering side
+
+One thing, and it is not code: the two macOS arm64 jobs must acquire a hosted
+runner. Every run since has lost them to capacity, which fails the aggregate and
+skips `assemble`/`native-package-validation`:
+
+- `87d20a3`: Linux, Windows, Intel macOS, security, browser, credentials and all
+  six comparators passed; `build (macos-15, aarch64)`, `native (macos-15,
+  aarch64)` and both ARM credential jobs were cancelled with "The job was not
+  acquired by Runner of type hosted", so `certification` failed and the two
+  rehearsal jobs were skipped.
+- `655e9c2`: same pattern at 29m40s; `assemble` and
+  `native-package-validation` never executed.
+
+Nothing in the repository can create runner capacity, and substituting a
+cross-compiled aarch64 binary would break the "built on its own host" property
+the rehearsal checks (`rustc -vV` host equality). Re-run or push once
+Apple-silicon capacity returns; the workflow now lets a newer PR rehearsal
+supersede a queued one so a retry does not sit behind stale commits.
+
+The rehearsal defects found while doing this are fixed and await that run:
+WinGet's `0x8A150028` success-with-warnings exit, a `brew` PATH entry that is not
+a working Homebrew, and a Homebrew check that compared a binary with itself.
+
 ## What the owner still has to decide or do
 
 1. Select the project license. The repository is unlicensed today, and that alone
@@ -82,6 +106,7 @@ count from them without checking the newer disposition in the scorecard.
 
 ## Outgoing branch note
 
-`feat/release-distribution-dispatch` (PR #15) predates the current tag-gated
-release design and would revert parts of it if merged; its own failures were the
-two rehearsal defects described above. Close it rather than merging it.
+`feat/release-distribution-dispatch` (PR #15) was closed on 2026-12-22: it
+predates the tag-gated release design and would revert parts of it if merged, and
+its three failing checks were the two rehearsal defects described above. The
+closing comment records both. Reopen only to redo that design on the current base.
