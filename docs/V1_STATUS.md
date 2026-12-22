@@ -2,7 +2,8 @@
 
 Authoritative summary as of this branch tip. The long documents below are the
 evidence trail; this page is what to read first. If they disagree with this page,
-this page is newer and the others are history.
+this page is newer and the others are history. The CI tuning loop has its own
+[retrospective](CI_RETROSPECTIVE.md).
 
 ## What RepoTidy is in V1
 
