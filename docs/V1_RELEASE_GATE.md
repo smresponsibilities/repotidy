@@ -37,9 +37,10 @@ warnings) and `0x8A150029` (`..._VALIDATION_FAILURE`). The rehearsal accepts onl
 0 and the warning code, requires the "Manifest validation succeeded" text and
 records whether the result was clean or warning-bearing; every other exit fails,
 and the install/launch/uninstall assertions are unchanged. A hosted Intel macOS
-runner without an executable Homebrew validates the generated formula syntax and
-its URL/digest binding but performs no formula installation, which is exercised on
-ARM macOS and Linux. Return codes: https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md .
+runner without a *working* Homebrew — a PATH entry is not proof, since a stale
+shim has been observed failing on invocation — validates the generated formula
+syntax and its URL/digest binding but performs no formula installation, which is
+exercised on ARM macOS and Linux. Return codes: https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md .
 
 ## Owner-triggered draft creation
 

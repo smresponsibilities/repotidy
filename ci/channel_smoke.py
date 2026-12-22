@@ -212,6 +212,22 @@ def intel_brew_runner_directory(prefix, evidence):
 
 
 
+def homebrew_executable():
+    """Return a Homebrew that actually runs, else None.
+
+    A PATH entry is not proof of a usable Homebrew: hosted runners have been
+    observed with a stale shim that fails on invocation.
+    """
+    path = shutil.which("brew")
+    if path is None:
+        return None
+    try:
+        result = subprocess.run([path, "--version"], capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return path if result.returncode == 0 else None
+
+
 def build_brew_formula(base, archive, files, release_formula):
     if release_formula is None:
         formula = (
@@ -252,8 +268,8 @@ def brew_fixture(root, binary, evidence, release_formula=None, release_archives=
         files = {archive.name: archive}
     else:
         files = {path.name: path for path in release_archives}
-    if shutil.which("brew") is None:
-        # Do not claim a Homebrew installation on a runner without Homebrew.
+    if homebrew_executable() is None:
+        # Do not claim a Homebrew installation on a runner without a working Homebrew.
         # The caller has already bound the native binary digest and executed it,
         # so only the formula syntax is checked here; no install is claimed.
         with serve_exact_files(files) as (base, requests):
@@ -498,7 +514,7 @@ def main():
                     ("winget", lambda isolated: winget_fixture(isolated, binary, msi_path, evidence)),
                 ])
             else:
-                channel_name = "homebrew" if shutil.which("brew") is not None else "homebrew-static-no-install"
+                channel_name = "homebrew" if homebrew_executable() is not None else "homebrew-static-no-install"
                 run_channels(root, evidence, [
                     (channel_name, lambda isolated: brew_fixture(isolated, binary, evidence)),
                 ])

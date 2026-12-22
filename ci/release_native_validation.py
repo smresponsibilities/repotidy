@@ -10,7 +10,8 @@ import zipfile
 from release_bundle import names, verify_archive, require, hash_file
 from distribution_candidates import generate, validate_homebrew_formula_bindings
 from channel_smoke import (WINGET_MANIFEST_WARNING, Evidence, require_hosted_runner,
-                           run_channels, scoop_fixture, brew_fixture, serve_exact_files)
+                           run_channels, scoop_fixture, brew_fixture, serve_exact_files,
+                           homebrew_executable)
 from owner_dogfood import smoke
 
 def winget_validate(evidence, label, manifest_dir, env=None):
@@ -116,8 +117,8 @@ def main(bundle, target, out):
                 require(validate_homebrew_formula_bindings(formula, manifest),
                         "Homebrew formula URLs or hashes do not match the exact release bundle")
                 evidence.info["homebrew_formula_bindings"] = "Linux, Intel macOS and ARM macOS URLs and digests match exact bundle"
-                if os.uname().machine == "x86_64" and shutil.which("brew") is None:
-                    # The Intel hosted runner does not provide an executable Homebrew.
+                if os.uname().machine == "x86_64" and homebrew_executable() is None:
+                    # The Intel hosted runner does not provide a working Homebrew.
                     # Test the native Intel binary above and verify formula syntax and binding;
                     # the actual formula install is executed on ARM macOS and Linux.
                     evidence.run("homebrew-formula-ruby-syntax", ["ruby", "-c", candidates / "repotidy.rb"])

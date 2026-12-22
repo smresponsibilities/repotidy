@@ -1,6 +1,7 @@
 """Offline regression tests for native package rehearsal helpers."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -114,6 +115,25 @@ class NativeRehearsalTests(unittest.TestCase):
             # The default remains a strict zero exit.
             with self.assertRaises(RuntimeError):
                 evidence.run("strict-zero", [sys.executable, "-c", "raise SystemExit(1)"])
+
+
+    def test_stale_homebrew_shim_counts_as_unavailable(self):
+        from channel_smoke import homebrew_executable
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            if os.name == "nt":
+                shim = root / "brew.bat"
+                shim.write_text("@exit /b 1\n", encoding="ascii")
+            else:
+                shim = root / "brew"
+                shim.write_text("#!/bin/sh\nexit 1\n", encoding="ascii")
+                shim.chmod(0o755)
+            # A path entry that fails on invocation is not a usable Homebrew.
+            with patch("channel_smoke.shutil.which", return_value=str(shim)):
+                self.assertIsNone(homebrew_executable())
+            # Nothing on PATH is also unavailable.
+            with patch("channel_smoke.shutil.which", return_value=None):
+                self.assertIsNone(homebrew_executable())
 
 
 if __name__ == "__main__":
