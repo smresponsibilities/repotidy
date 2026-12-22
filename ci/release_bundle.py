@@ -212,6 +212,29 @@ def assemble(source, output, version, commit, allow_partial=False):
     (output / "release-manifest.json").write_text(json.dumps({"commit": commit, "version": version,
         "targets_complete": complete, "assets": receipts}, sort_keys=True, indent=2) + "\n",
         encoding="utf-8")
+    if not complete:
+        missing = sorted(t for t in TARGETS if "release-" + t not in present)
+        # A workflow command, so a partial rehearsal is visibly not a full matrix.
+        print(f"::warning::Partial rehearsal: assembled {len(receipts)} of {len(TARGETS)} targets; "
+              f"not a full-matrix release bundle. Missing: {', '.join(missing)}", flush=True)
+
+def coverage(bundle):
+    """Return the GitHub step-summary lines describing a rehearsal bundle."""
+    manifest = json.loads((Path(bundle) / "release-manifest.json").read_text(encoding="utf-8"))
+    present = sorted(a["target"] for a in manifest["assets"])
+    missing = sorted(t for t in TARGETS if t not in present)
+    complete = bool(manifest.get("targets_complete", False))
+    lines = [
+        "### Release rehearsal coverage", "",
+        f"- Version: `{manifest['version']}`",
+        f"- Commit: `{manifest['commit']}`",
+        f"- Status: {'complete, full four-target matrix' if complete else '**partial rehearsal — not a full-matrix bundle**'}",
+        f"- Targets present ({len(present)} of {len(TARGETS)}): " + ", ".join(f"`{t}`" for t in present),
+    ]
+    if missing:
+        lines.append("- Targets absent: " + ", ".join(f"`{t}`" for t in missing))
+        lines.append("- A package channel is exercised only for a target whose archive is present.")
+    return lines
 
 class Tests(unittest.TestCase):
     def test_complete_matrix_and_tamper(self):
@@ -395,11 +418,15 @@ if __name__ == "__main__":
     all_.add_argument("version")
     all_.add_argument("commit")
     all_.add_argument("--allow-partial", action="store_true")
+    cover = sub.add_parser("coverage")
+    cover.add_argument("bundle", type=Path)
     a = parser.parse_args()
     if a.command == "test":
         if not unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful():
             raise SystemExit(1)
     elif a.command == "package":
         package(a.binary, a.output, a.version, a.target, a.commit)
+    elif a.command == "coverage":
+        print("\n".join(coverage(a.bundle)))
     else:
         assemble(a.source, a.output, a.version, a.commit, a.allow_partial)

@@ -22,6 +22,10 @@ SCOOP_TREE = "8373debc297cf9be96521a08737471c2744a6fda"
 # winget reported non-blocking warnings. Any other code, including
 # APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_FAILURE (0x8A150029), still fails.
 WINGET_MANIFEST_WARNING = 0x8A150028 - (1 << 32)
+# An explicit allowlist of the only validation warnings tolerated with that code.
+# It is empty: any "Manifest Warning:" line fails the gate until the exact
+# unavoidable text is observed and added here, so a new defect cannot be absorbed.
+WINGET_TOLERATED_WARNINGS = ()
 
 
 def digest(path):

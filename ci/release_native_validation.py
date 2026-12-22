@@ -9,21 +9,19 @@ import tarfile
 import zipfile
 from release_bundle import names, verify_archive, require, hash_file
 from distribution_candidates import generate, validate_homebrew_formula_bindings
-from channel_smoke import (WINGET_MANIFEST_WARNING, Evidence, require_hosted_runner,
-                           run_channels, scoop_fixture, brew_fixture, serve_exact_files,
-                           homebrew_executable)
+from channel_smoke import (WINGET_MANIFEST_WARNING, WINGET_TOLERATED_WARNINGS, Evidence,
+                           require_hosted_runner, run_channels, scoop_fixture, brew_fixture,
+                           serve_exact_files, homebrew_executable)
 from owner_dogfood import smoke
 
-def winget_validate(evidence, label, manifest_dir, env=None):
-    """Accept a clean pass or winget's documented validation-warning code only."""
+def winget_validate(evidence, label, manifest_dir, env=None, tolerated=WINGET_TOLERATED_WARNINGS):
+    """Accept a clean pass, or the warning exit only for allowlisted warning text."""
     output = evidence.run(label, ["winget", "validate", "--manifest", manifest_dir],
                           env=env, allowed=(0, WINGET_MANIFEST_WARNING))
     require("Manifest validation succeeded" in output, "unexpected WinGet validation output")
     warnings = [line.strip() for line in output.splitlines() if line.strip().startswith("Manifest Warning:")]
-    # A missing schema header is a defect in the generated manifest, not an
-    # acceptable warning: upstream winget-pkgs may reject it.
-    require(not any("Schema header" in warning for warning in warnings),
-            "generated WinGet manifest is missing its schema header")
+    unexpected = [w for w in warnings if not any(text in w for text in tolerated)]
+    require(not unexpected, "WinGet validation warned beyond the allowlist: " + "; ".join(unexpected))
     evidence.info[label + "_warnings"] = warnings
     return "warnings" if evidence.rows[-1]["exit"] == WINGET_MANIFEST_WARNING else "clean"
 
@@ -137,14 +135,16 @@ def main(bundle, target, out):
                             "Homebrew formula URLs or hashes do not match the exact release bundle")
                     evidence.info["homebrew_formula_bindings"] = (
                         "Linux, Intel macOS and ARM macOS URLs and digests match exact bundle")
-                    if os.uname().machine == "x86_64" and homebrew_executable() is None:
-                        # The Intel hosted runner does not provide a working Homebrew.
-                        # Test the native Intel binary above and verify formula syntax and binding;
-                        # the actual formula install is executed on ARM macOS and Linux.
+                    if homebrew_executable() is None:
+                        # Homebrew is preinstalled on GitHub-hosted macOS and Linux
+                        # runners: on CI this is a runner or subprocess defect, not
+                        # grounds for a quieter pass. Locally it is recorded as not run.
+                        require(os.environ.get("GITHUB_ACTIONS") != "true",
+                                "Homebrew is expected on a hosted runner but none runs")
                         evidence.run("homebrew-formula-ruby-syntax", ["ruby", "-c", formula_path])
                         evidence.info["homebrew_installation"] = (
-                            "not available on this Intel hosted runner; Intel binary smoke, Ruby syntax and "
-                            "formula URL/hash binding passed; native Homebrew installation is exercised on ARM macOS and Linux"
+                            "not run: no working Homebrew on this local machine; local fallback checks "
+                            "formula Ruby syntax and URL/hash binding, which CI exercises with Homebrew"
                         )
                     else:
                         archives = [bundle / a["archive"] for a in manifest["assets"]

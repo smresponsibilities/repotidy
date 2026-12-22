@@ -87,7 +87,7 @@ class NativeRehearsalTests(unittest.TestCase):
             fixture.mkdir()
             evidence = StubEvidence(root / "evidence")
             evidence.out.mkdir()
-            with patch("channel_smoke.shutil.which", return_value=None):
+            with patch("channel_smoke.homebrew_executable", return_value=None):
                 brew_fixture(fixture, binary, evidence)
             self.assertTrue(any(name == "brew-formula-ruby-syntax" for name, _ in evidence.calls))
             # No self-comparison row: the caller owns the binary digest binding.
@@ -129,15 +129,19 @@ class NativeRehearsalTests(unittest.TestCase):
                 shim.write_text("#!/bin/sh\nexit 1\n", encoding="ascii")
                 shim.chmod(0o755)
             # A path entry that fails on invocation is not a usable Homebrew.
-            with patch("channel_smoke.shutil.which", return_value=str(shim)):
+            # The standard prefixes are hidden too, so the test does not depend on
+            # whether the machine running it has Homebrew installed.
+            with patch("channel_smoke.shutil.which", return_value=str(shim)), \
+                    patch("channel_smoke.Path.is_file", return_value=False):
                 self.assertIsNone(homebrew_executable())
             # Nothing on PATH is also unavailable.
-            with patch("channel_smoke.shutil.which", return_value=None):
+            with patch("channel_smoke.shutil.which", return_value=None), \
+                    patch("channel_smoke.Path.is_file", return_value=False):
                 self.assertIsNone(homebrew_executable())
 
 
-    def test_winget_validation_refuses_a_fixable_schema_warning(self):
-        from channel_smoke import WINGET_MANIFEST_WARNING
+    def test_winget_validation_tolerates_only_allowlisted_warnings(self):
+        from channel_smoke import WINGET_MANIFEST_WARNING, WINGET_TOLERATED_WARNINGS
         from release_native_validation import winget_validate
 
         class StubEvidence:
@@ -150,19 +154,47 @@ class NativeRehearsalTests(unittest.TestCase):
                 self.rows[-1] = {"case": label, "exit": self.rows[-1]["exit"]}
                 return self.output
 
+        # Nothing is allowlisted by default: any warning fails the gate.
+        self.assertEqual(WINGET_TOLERATED_WARNINGS, ())
         clean = "Manifest validation succeeded.\n"
         self.assertEqual(winget_validate(StubEvidence(0, clean), "v", Path(".")), "clean")
-        tolerated = StubEvidence(WINGET_MANIFEST_WARNING,
-                                 "Manifest validation succeeded with warnings.\n"
-                                 "Manifest Warning: Optional field PublisherUrl is absent.\n")
-        self.assertEqual(winget_validate(tolerated, "v", Path(".")), "warnings")
-        self.assertTrue(tolerated.info["v_warnings"])
-        with self.assertRaisesRegex(ValueError, "schema header"):
+        with self.assertRaisesRegex(ValueError, "beyond the allowlist"):
             winget_validate(StubEvidence(
                 WINGET_MANIFEST_WARNING,
                 "Manifest validation succeeded with warnings.\n"
                 "Manifest Warning: Schema header not found. File: RepoTidy.CIBundle.installer.yaml\n"),
                 "v", Path("."))
+        tolerated = StubEvidence(WINGET_MANIFEST_WARNING,
+                                 "Manifest validation succeeded with warnings.\n"
+                                 "Manifest Warning: Optional field PublisherUrl is absent.\n")
+        self.assertEqual(winget_validate(tolerated, "v", Path("."),
+                                         tolerated=("Optional field PublisherUrl is absent",)), "warnings")
+        self.assertTrue(tolerated.info["v_warnings"])
+        with self.assertRaisesRegex(ValueError, "beyond the allowlist"):
+            winget_validate(StubEvidence(
+                WINGET_MANIFEST_WARNING,
+                "Manifest validation succeeded with warnings.\n"
+                "Manifest Warning: Schema header not found. File: RepoTidy.CIBundle.installer.yaml\n"),
+                "v", Path("."), tolerated=("Optional field PublisherUrl is absent",))
+
+    def test_partial_rehearsal_is_visible(self):
+        from release_bundle import assemble, coverage, names, package, fixture_binary
+        from release_bundle import TARGETS
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in"
+            source.mkdir()
+            for target in TARGETS[:3]:
+                name, _ = names("0.1.0", target)
+                binary = root / name
+                binary.write_bytes(fixture_binary(target))
+                package(binary, source / ("release-" + target), "0.1.0", target, "a" * 40)
+            assemble(source, root / "rehearsal", "0.1.0", "a" * 40, allow_partial=True)
+            lines = coverage(root / "rehearsal")
+            text = "\n".join(lines)
+            self.assertIn("partial rehearsal", text)
+            self.assertIn("not a full-matrix bundle", text)
+            self.assertIn(TARGETS[3], text)
 
     def test_homebrew_unavailable_only_when_no_candidate_runs(self):
         from channel_smoke import homebrew_executable

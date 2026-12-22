@@ -76,26 +76,27 @@ cross-compiled aarch64 binary would break the "built on its own host" property
 the rehearsal checks (`rustc -vV` host equality). Re-run or push once
 Apple-silicon capacity returns.
 
-### What changed after the review (2026-12-22)
+### Second round after the review (2026-12-22, `46aa72f` onward)
 
-- A pull-request rehearsal now assembles only the target archives that built and
-  records `targets_complete: false`, so a starved ARM runner can no longer stop
-  Windows, WinGet, Scoop, Intel macOS or Homebrew from being exercised. A release
-  path (`workflow_dispatch`/tag) still requires the exact four-target matrix and
-  the manifest generator refuses an incomplete bundle unless the manifest says it is
-  incomplete. The candidate generator emits only the channels whose archives are
-  present and lists the rest as skipped; the native validation records a missing
-  platform instead of failing on another platform's runner.
-- WinGet: a "Schema header not found" warning is now refused as a defect in the
-  generated manifest (the only warning the earlier log actually showed was that
-  one); other warnings are tolerated, recorded in the evidence, and the gate still
-  fails `0x8A150029` and any other code.
-- Homebrew: the standard prefixes (`/opt/homebrew/bin`, `/usr/local/bin`,
-  `/home/linuxbrew/.linuxbrew/bin`) are probed before Homebrew is called
-  unavailable, and the PATH is extended when one runs; "not run" is still recorded
-  visibly in the evidence.
-- The rehearsal concurrency group is keyed by the PR's head commit, so a queued or
-  re-run job for an older commit cannot pre-empt the current head.
+- A partial rehearsal is now unmistakable: `assemble` emits a `::warning::`
+  naming the missing targets, and both `assemble` and every
+  `native-package-validation` job write a coverage table (status, targets
+  present, targets absent) to the run's step summary. A green check on a partial
+  bundle is not a full-matrix pass.
+- WinGet is strict again: `0x8A150028` passes only when every
+  `Manifest Warning:` line matches an explicit allowlist, which is empty today.
+  Any unallowlisted warning fails the gate and its text appears in the job log.
+  If the rehearsal reports an unavoidable warning, add that exact text to
+  `WINGET_TOLERATED_WARNINGS` in `ci/channel_smoke.py`.
+- Homebrew: the formula now declares only the Unix platforms present in the
+  bundle, so an Intel runner can install its own formula while the ARM runner is
+  starved. Missing Homebrew on a GitHub-hosted runner (`GITHUB_ACTIONS=true`) is
+  now a hard failure instead of a quieter pass; only a local run records "not
+  run".
+- `docs/index.html`, `docs/robots.txt` and `docs/sitemap.xml` were checked: the
+  page calls only `api.github.com`, carries no token, no machine path and no
+  private name. No Pages workflow exists in this repository, so nothing here
+  publishes it.
 
 ## What the owner still has to decide or do
 

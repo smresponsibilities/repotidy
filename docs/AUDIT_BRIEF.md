@@ -123,14 +123,15 @@ Earlier commits on the branch, each with a stated reason:
 7. `87d20a3`, `e65729a` — `docs/V1_STATUS.md`, one authoritative page replacing
    a dozen disagreeing status documents, plus the runner-capacity record. PR #15
    (`feat/release-distribution-dispatch`) was closed as superseded.
-8. `3f6a6be` (this review) — decoupled package validation from the four-target
-   bundle: a PR rehearsal assembles only the target archives that built and records
-   `targets_complete: false`; a release path stays strict and the generator
-   refuses an incomplete bundle unless the manifest says so; channels whose
-   archives are absent are listed as skipped. WinGet now refuses a "Schema header
-   not found" warning (the only warning the observed log showed) while recording
-   other warnings; Homebrew probes the standard prefixes before being called
-   unavailable. Regressions added for each.
+8. `3f6a6be`, `46aa72f` (this review) — decoupled package validation from the
+   four-target bundle: a PR rehearsal assembles only the target archives that
+   built and records `targets_complete: false`, with a `::warning::` and a
+   coverage table in the step summary; a release path stays strict and the
+   generator refuses an incomplete bundle unless the manifest says so. WinGet
+   passes `0x8A150028` only for warnings on an explicit allowlist (empty
+   today); Homebrew generates a formula for the present Unix platforms, probes
+   the standard prefixes and now fails closed on a hosted runner without a
+   working Homebrew. Regressions added for each.
 
 None of items 2, 3, 5, 8 has been exercised by a run, because
 `native-package-validation` had not executed since item 2. They are authored and

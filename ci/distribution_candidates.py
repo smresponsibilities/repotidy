@@ -58,22 +58,31 @@ def generate(bundle, out, license_id, publisher, winget_id):
         generated.append("scoop")
     else:
         skipped.append("scoop: windows archive absent from this bundle")
-    if {linux, arm, intel} <= set(urls):
-        formula = [
-            "class Repotidy < Formula", "  desc " + q(DESC), "  homepage " + q(HOME),
-            "  version " + q(v), "  license " + q(license_id),
-            "  on_macos do", "    on_arm do", "      url " + q(urls[arm]),
-            "      sha256 " + q(hashes[arm]), "    end", "    on_intel do",
-            "      url " + q(urls[intel]), "      sha256 " + q(hashes[intel]),
-            "    end", "  end", "  on_linux do", "    depends_on arch: :x86_64",
-            "    url " + q(urls[linux]), "    sha256 " + q(hashes[linux]), "  end",
-            "  def install", '    bin.install "repotidy"', "  end", "  test do",
-            '    assert_match "repotidy #{version}", shell_output("#{bin}/repotidy --version")',
-            "  end", "end", ""]
+    unix = [t for t in (arm, intel, linux) if t in urls]
+    if unix:
+        # The formula declares only the Unix platforms present in this bundle, so an
+        # Intel runner can install its formula while an ARM runner is unavailable.
+        formula = ["class Repotidy < Formula", "  desc " + q(DESC), "  homepage " + q(HOME),
+                   "  version " + q(v), "  license " + q(license_id)]
+        if arm in urls or intel in urls:
+            formula.append("  on_macos do")
+            if arm in urls:
+                formula += ["    on_arm do", "      url " + q(urls[arm]),
+                            "      sha256 " + q(hashes[arm]), "    end"]
+            if intel in urls:
+                formula += ["    on_intel do", "      url " + q(urls[intel]),
+                            "      sha256 " + q(hashes[intel]), "    end"]
+            formula.append("  end")
+        if linux in urls:
+            formula += ["  on_linux do", "    depends_on arch: :x86_64",
+                        "    url " + q(urls[linux]), "    sha256 " + q(hashes[linux]), "  end"]
+        formula += ["  def install", '    bin.install "repotidy"', "  end", "  test do",
+                    '    assert_match "repotidy #{version}", shell_output("#{bin}/repotidy --version")',
+                    "  end", "end", ""]
         (out / "repotidy.rb").write_text("\n".join(formula), encoding="utf-8")
         generated.append("homebrew")
     else:
-        skipped.append("homebrew: formula declares three Unix platforms; bundle is missing one")
+        skipped.append("homebrew: bundle has no Unix archive")
     if win in urls:
         common = f"PackageIdentifier: {q(winget_id)}\nPackageVersion: {q(v)}\n"
         def emit(suffix, kind, body):
@@ -101,8 +110,9 @@ def generate(bundle, out, license_id, publisher, winget_id):
 def validate_homebrew_formula_bindings(formula, manifest):
     """Check every Unix formula URL and digest against the certified release manifest."""
     receipts = {row["target"]: row for row in manifest["assets"]}
-    targets = ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin")
-    if not set(targets).issubset(receipts):
+    targets = [t for t in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin")
+               if t in receipts]
+    if not targets:
         raise ValueError("release bundle is missing a Homebrew target")
     for target in targets:
         row = receipts[target]
@@ -111,9 +121,9 @@ def validate_homebrew_formula_bindings(formula, manifest):
                    r'"\s*\n\s*sha256\s+"' + re.escape(row["archive_sha256"]) + r'"')
         if re.search(pattern, formula) is None:
             raise ValueError(f"Homebrew URL/hash binding missing for {target}")
-    if len(re.findall(r'^\s*url\s+"', formula, re.M)) != 3:
+    if len(re.findall(r'^\s*url\s+"', formula, re.M)) != len(targets):
         raise ValueError("unexpected Homebrew URL count")
-    if len(re.findall(r'^\s*sha256\s+"', formula, re.M)) != 3:
+    if len(re.findall(r'^\s*sha256\s+"', formula, re.M)) != len(targets):
         raise ValueError("unexpected Homebrew SHA-256 count")
     return True
 
@@ -151,6 +161,31 @@ class Tests(unittest.TestCase):
             (bundle / "SHA256SUMS").write_text("bad")
             with self.assertRaises(ValueError):
                 generate(bundle, root / "bad", "MIT", "Test", "Test.App")
+
+    def test_partial_unix_formula_covers_only_present_platforms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            incoming = root / "incoming"
+            incoming.mkdir()
+            for target in (TARGETS[0], TARGETS[3]):  # Linux and Intel macOS, no ARM
+                name, _ = names("0.1.0", target)
+                binary = root / name
+                binary.write_bytes(fixture_binary(target))
+                package(binary, incoming / ("release-" + target), "0.1.0", target, "a" * 40)
+            bundle = root / "bundle"
+            assemble(incoming, bundle, "0.1.0", "a" * 40, allow_partial=True)
+            out = root / "out"
+            generate(bundle, out, "MIT", "Synthetic Publisher", "Synthetic.RepoTidy")
+            formula = (out / "repotidy.rb").read_text(encoding="utf-8")
+            self.assertNotIn("on_arm", formula)
+            self.assertIn("on_intel", formula)
+            self.assertIn("on_linux", formula)
+            manifest = json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))
+            self.assertTrue(validate_homebrew_formula_bindings(formula, manifest))
+            self.assertTrue((out / "Synthetic.RepoTidy.installer.yaml").is_file())
+            self.assertFalse((out / "repotidy.json").exists())
+            review = json.loads((out / "review.json").read_text(encoding="utf-8"))
+            self.assertIn("scoop: windows archive absent from this bundle", review["skipped"])
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
