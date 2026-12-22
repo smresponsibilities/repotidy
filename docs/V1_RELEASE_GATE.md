@@ -31,6 +31,16 @@ References: https://github.com/ScoopInstaller/Scoop/wiki/App-Manifests ; https:/
 
 The release rehearsal now runs each exact assembled archive natively, with isolated offline smoke and actual loopback Scoop/WinGet portable installation and Homebrew formula installation on supported hosted targets. Fixture publisher/license/ID and loopback URL substitutions are explicit; not public package approvals. A separate isolated Cargo workspace rehearses both source archive packages with temporary metadata and versioned core binding; no cargo publish or actual license change. A tag provenance job requires both native package and Cargo rehearsal jobs to pass. All new runtime results pending until verified CI; no fabricated install or signing claim. Official contracts: https://learn.microsoft.com/windows/package-manager/winget/validate ; https://doc.rust-lang.org/cargo/commands/cargo-package.html ; https://cli.github.com/manual/gh_attestation_verify .
 
+WinGet validation distinguishes three outcomes: exit 0 (clean), `0x8A150028`
+(`APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING`, validation succeeded with
+warnings) and `0x8A150029` (`..._VALIDATION_FAILURE`). The rehearsal accepts only
+0 and the warning code, requires the "Manifest validation succeeded" text and
+records whether the result was clean or warning-bearing; every other exit fails,
+and the install/launch/uninstall assertions are unchanged. A hosted Intel macOS
+runner without an executable Homebrew validates the generated formula syntax and
+its URL/digest binding but performs no formula installation, which is exercised on
+ARM macOS and Linux. Return codes: https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md .
+
 ## Owner-triggered draft creation
 
 After D1/D2/D3, project license selection, merge and exact main certification, the owner can dispatch the tag-bound workflow with create_draft enabled. It requires the license file, exact current main tag, all native/Cargo validation and verified provenance; refuses existing releases; creates only a draft, re-downloads every asset and compares exact bytes. It never publishes or modifies external package registries. Owner reviews draft and clicks Publish. An interrupted draft upload is not automatically retried or overwritten. Dispatch with the default false performs no release write. The input represents explicit owner approval for draft creation, not evidence that owner dogfood was completed.
