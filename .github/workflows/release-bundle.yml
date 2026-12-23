@@ -300,5 +300,8 @@ jobs:
       - name: Retry jobs cancelled by hosted runner capacity
         env:
           GH_TOKEN: ${{ github.token }}
+          # provenance and draft-release are derived from the jobs below them;
+          # neither should veto retrying a job cancelled by runner capacity.
+          RETRY_IGNORED: provenance,draft-release,retry
         shell: bash
         run: python ci/retry_cancelled.py run --run-id "$GITHUB_RUN_ID"

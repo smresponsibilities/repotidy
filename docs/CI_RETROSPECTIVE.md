@@ -55,11 +55,19 @@ has been a Rust, Python, or packaging failure.
   uninstall), which would otherwise have shipped as green.
 - Docs-only commits under `docs/` that are not listed in the workflow path
   filters (`V1_STATUS.md`, this file) trigger no CI, so they are free.
-- A retry job (`ci/retry_cancelled.py`) now closes each pull-request run in
-  both workflows: through the API it reruns each job cancelled on its first
-  attempt, once. It never retries a failed job, never retries a job that already
-  ran twice, and does nothing on dispatch or tag runs; a read-only token prints
-  and exits 0. This is the only automatic retry, and it was asked for.
+- A retry job (`ci/retry_cancelled.py`) closes each pull-request run in both
+  workflows: through the API it reruns each job cancelled on its first attempt,
+  once. It never retries a failed job, never retries a job that already ran
+  twice, and does nothing on dispatch or tag runs; a read-only token prints
+  and exits 0. At `bdf75fe` both retry jobs ran and passed (7s each), with two
+  defects visible in their logs: release-bundle decided `retry` for
+  `158146541890` correctly and then got `403 Forbidden` on the rerun POST,
+  and full-ci decided `failed` because `certification` (a derived summary)
+  failed after its cancelled families. The follow-up prints the 403 response
+  body and takes derived job names from `RETRY_IGNORED`
+  (`certification,retry` and `provenance,draft-release,retry`). Why the
+  GitHub token with `Actions: write` gets 403 on a job rerun is still unknown;
+  its body will say.
 
 ## Still open (owner decisions)
 

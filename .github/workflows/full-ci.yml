@@ -81,5 +81,8 @@ jobs:
       - name: Retry jobs cancelled by hosted runner capacity
         env:
           GH_TOKEN: ${{ github.token }}
+          # certification is derived from the families and fails when one was
+          # cancelled; it must not veto the retry of those families.
+          RETRY_IGNORED: certification,retry
         shell: bash
         run: python ci/retry_cancelled.py run --run-id "$GITHUB_RUN_ID"

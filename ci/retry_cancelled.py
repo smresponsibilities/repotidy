@@ -15,13 +15,16 @@ import urllib.error
 import urllib.request
 
 
-def plan(jobs):
+def plan(jobs, ignored=()):
     """Decide which cancelled jobs to rerun, from the run's job list.
 
     Returns (decision, job ids). Running jobs have no conclusion yet and are
-    ignored; skipped jobs are fine. Any failure means no retry at all.
+    ignored; skipped jobs are fine. Jobs named in ignored are derived summaries
+    of other jobs (certification, the retry job itself) and do not count as a
+    failure of their own. Any other failure means no retry at all.
     """
-    done = [job for job in jobs if job.get("conclusion") is not None]
+    done = [job for job in jobs if job.get("conclusion") is not None
+            and job.get("name") not in ignored]
     if any(job["conclusion"] == "failure" for job in done):
         return "failed", []
     cancelled = [job for job in done if job["conclusion"] == "cancelled"]
@@ -67,7 +70,8 @@ def main(run_id):
             if len(listing["jobs"]) < 100:
                 break
             page += 1
-        decision, rerun = plan(jobs)
+        decision, rerun = plan(jobs, ignored=tuple(
+            name for name in os.environ.get("RETRY_IGNORED", "").split(",") if name))
         print("decision:", decision, "rerun:", rerun)
         if decision != "retry":
             return
@@ -75,9 +79,11 @@ def main(run_id):
             api.call(f"/actions/jobs/{job_id}/rerun", method="POST")
             print("rerun job", job_id)
     except urllib.error.HTTPError as error:
-        # A read-only token (for example from a fork) must not turn this green
-        # workflow red; the cancelled job is simply left visible.
+        # A token that cannot rerun (read-only, for example from a fork) must
+        # not turn this green workflow red; the job is left visible. Print the
+        # response body, because 403 alone does not say why.
         print(f"{error.code} {error.reason}: cancelled jobs are left for a person")
+        print("body:", error.read().decode("utf-8", "replace")[:500])
 
 
 class Tests(unittest.TestCase):
@@ -95,6 +101,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(plan([{"id": 1, "conclusion": "cancelled", "run_attempt": 1},
                                {"id": 2, "conclusion": "cancelled", "run_attempt": 2}]), ("retry", [1]))
         self.assertEqual(plan([{"id": 1, "conclusion": "skipped", "run_attempt": 1}]), ("none", []))
+        # A derived summary job's failure (certification, retry itself) is not
+        # evidence of its own and does not veto a retry.
+        self.assertEqual(plan([{"id": 1, "name": "build", "conclusion": "cancelled", "run_attempt": 1},
+                               {"id": 2, "name": "certification", "conclusion": "failure", "run_attempt": 1},
+                               {"id": 3, "name": "retry", "conclusion": "success", "run_attempt": 1}],
+                              ignored=("certification", "retry")), ("retry", [1]))
+        # An ignored name only stops that job counting; a real failure still does.
+        self.assertEqual(plan([{"id": 1, "name": "build", "conclusion": "cancelled", "run_attempt": 1},
+                               {"id": 2, "name": "native", "conclusion": "failure", "run_attempt": 1}],
+                              ignored=("certification", "retry")), ("failed", []))
 
 
 if __name__ == "__main__":
