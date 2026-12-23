@@ -58,6 +58,8 @@
       "db_guard::tests::fresh_file_is_exclusive_and_read_only_does_not_create"
     ],
     "deep_scan": [
+      "deep_scan::tests::fork_triage_offline_never_authorizes_and_paginates",
+      "github::tests::fork_triage_remote_detects_blockers_and_preserves_scope",
       "github::tests::deep_observation_preserves_other_author_pull_even_with_partial_coverage",
       "github::tests::targeted_deep_scan_measures_actual_http_requests_at_three_scales",
       "github::tests::wider_network_detects_other_author_pull_into_sibling_fork"
@@ -326,6 +328,8 @@
     ],
     "cli": [
       "version_and_help",
+      "forks_cli_lists_snapshot_forks_and_blocks_live_in_ci",
+      "pulls_cli_validates_limit_and_blocks_in_ci",
       "graphql_inventory_refuses_invalid_organization_before_authentication",
       "tui_render_is_read_only_and_invalid_dimensions_are_refused",
       "live_scan_is_blocked_in_ci_without_reading_credentials",

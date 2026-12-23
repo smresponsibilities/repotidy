@@ -2,7 +2,8 @@
 //! established by a successful page or by an authored-PR search.
 
 use crate::github::Github;
-use crate::inventory::{valid_path, Failure, RepoId};
+use crate::inventory::{valid_path, Failure, RepoId, Scope};
+use crate::snapshots::Snapshot;
 use reqwest::header::{HeaderMap, LINK};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -618,4 +619,298 @@ pub fn deep_json(value: &DeepObservation) -> serde_json::Value {
 pub fn network_json(value: &NetworkObservation) -> serde_json::Value {
     serde_json::json!({"schema_version":1,"completeness":"partial","scope":"bounded credential-visible sibling forks",
         "observation":value,"absence_proven":false,"remote_mutation":false})
+}
+
+/// Read-only triage classification for forks in a snapshot. Never authorizes deletion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForkTriageStatus {
+    UnverifiedOffline,
+    RemoteBlocked,
+    RemoteClearNeedsLocalAndBackup,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ForkRemoteSummary {
+    pub fork_confirmed: Option<bool>,
+    pub identity_revalidated: bool,
+    pub pages_enabled: Option<bool>,
+    pub branches_count: usize,
+    pub tags_count: usize,
+    pub releases_count: usize,
+    pub child_forks_count: usize,
+    pub deployments_count: usize,
+    pub workflows_count: usize,
+    pub open_pulls_count: usize,
+    pub open_pulls: BTreeSet<OpenPull>,
+    pub errors: BTreeMap<Family, Failure>,
+    pub requests: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ForkTriageRow {
+    pub id: RepoId,
+    pub path: String,
+    pub archived: bool,
+    pub status: ForkTriageStatus,
+    pub remote_blockers: Vec<String>,
+    pub missing_gates: Vec<&'static str>,
+    pub remote: Option<ForkRemoteSummary>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ForkTriageReport {
+    pub scope: Scope,
+    pub observed_at_unix: u64,
+    pub source_complete: bool,
+    pub total_forks: usize,
+    pub offset: usize,
+    pub next_offset: Option<usize>,
+    pub live_inspected: bool,
+    pub stopped: Option<Failure>,
+    pub forks: Vec<ForkTriageRow>,
+}
+
+fn sorted_snapshot_forks(snapshot: &Snapshot) -> Option<Vec<&crate::inventory::Repository>> {
+    if !snapshot.validate() {
+        return None;
+    }
+    let mut forks: Vec<_> = snapshot
+        .repositories
+        .iter()
+        .filter(|repo| repo.fork)
+        .collect();
+    forks.sort_by(|a, b| a.id.cmp(&b.id));
+    Some(forks)
+}
+
+/// Lists forks from an explicitly selected historical snapshot without network requests.
+pub fn offline_fork_triage(
+    snapshot: &Snapshot,
+    offset: usize,
+    limit: usize,
+) -> Option<ForkTriageReport> {
+    let all_forks = sorted_snapshot_forks(snapshot)?;
+    if offset > 100_000 || offset > all_forks.len() || limit == 0 || limit > 100 {
+        return None;
+    }
+    let end = (offset + limit).min(all_forks.len());
+    let rows = all_forks[offset..end]
+        .iter()
+        .map(|repo| ForkTriageRow {
+            id: repo.id.clone(),
+            path: repo.path.clone(),
+            archived: repo.archived,
+            status: ForkTriageStatus::UnverifiedOffline,
+            remote_blockers: Vec::new(),
+            missing_gates: vec![
+                "remote_deep_observation",
+                "sibling_fork_network",
+                "local_clone_discovery",
+                "upstream_knowledge",
+                "backup_and_restore_rehearsal",
+            ],
+            remote: None,
+        })
+        .collect();
+    Some(ForkTriageReport {
+        scope: snapshot.scope.clone(),
+        observed_at_unix: snapshot.observed_at,
+        source_complete: snapshot.failure.is_none(),
+        total_forks: all_forks.len(),
+        offset,
+        next_offset: (end < all_forks.len()).then_some(end),
+        live_inspected: false,
+        stopped: None,
+        forks: rows,
+    })
+}
+
+fn summarize_deep(deep: DeepObservation) -> (ForkTriageStatus, Vec<String>, ForkRemoteSummary) {
+    let mut blockers = Vec::new();
+    if deep.fork != Some(true) {
+        blockers.push("not_a_fork".into());
+    }
+    if !deep.identity_revalidated {
+        blockers.push("identity_not_revalidated".into());
+    }
+    if !deep.errors.is_empty() {
+        blockers.push("incomplete_family_observation".into());
+    }
+    if !deep.open_pulls.is_empty() {
+        blockers.push("open_pull_requests".into());
+    }
+    if deep.pages_enabled != Some(false) {
+        blockers.push("has_pages".into());
+    }
+    if !deep.release_ids.is_empty() {
+        blockers.push("has_releases".into());
+    }
+    if !deep.deployment_ids.is_empty() {
+        blockers.push("has_deployments".into());
+    }
+    if !deep.workflow_ids.is_empty() {
+        blockers.push("has_workflows".into());
+    }
+    if !deep.child_fork_ids.is_empty() {
+        blockers.push("has_child_forks".into());
+    }
+    if deep.branches.len() > 1 {
+        blockers.push("multiple_branches".into());
+    }
+    if !deep.tags.is_empty() {
+        blockers.push("has_tags".into());
+    }
+    let status = if blockers.is_empty() {
+        ForkTriageStatus::RemoteClearNeedsLocalAndBackup
+    } else {
+        ForkTriageStatus::RemoteBlocked
+    };
+    let summary = ForkRemoteSummary {
+        fork_confirmed: deep.fork,
+        identity_revalidated: deep.identity_revalidated,
+        pages_enabled: deep.pages_enabled,
+        branches_count: deep.branches.len(),
+        tags_count: deep.tags.len(),
+        releases_count: deep.release_ids.len(),
+        child_forks_count: deep.child_fork_ids.len(),
+        deployments_count: deep.deployment_ids.len(),
+        workflows_count: deep.workflow_ids.len(),
+        open_pulls_count: deep.open_pulls.len(),
+        open_pulls: deep.open_pulls,
+        errors: deep.errors,
+        requests: deep.requests,
+    };
+    (status, blockers, summary)
+}
+
+impl Github {
+    /// Inspects a bounded slice of forks from an actor-matched snapshot using read-only GETs.
+    /// Preserves partial findings on rate limits or budget stops; never authorizes deletion.
+    pub fn remote_fork_triage(
+        &self,
+        snapshot: &Snapshot,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ForkTriageReport, Failure> {
+        if self.scope().actor != snapshot.scope.actor {
+            return Err(Failure::Forbidden);
+        }
+        let all_forks = sorted_snapshot_forks(snapshot).ok_or(Failure::Malformed)?;
+        if offset > 100_000 || offset > all_forks.len() || limit == 0 || limit > 15 {
+            return Err(Failure::Malformed);
+        }
+        let end = (offset + limit).min(all_forks.len());
+        let mut rows = Vec::new();
+        let mut stopped = None;
+        for repo in &all_forks[offset..end] {
+            let deep = self.deep_observation(&repo.id, &repo.path);
+            let (status, remote_blockers, summary) = summarize_deep(deep);
+            rows.push(ForkTriageRow {
+                id: repo.id.clone(),
+                path: repo.path.clone(),
+                archived: repo.archived,
+                status,
+                remote_blockers,
+                missing_gates: vec![
+                    "sibling_fork_network",
+                    "local_clone_discovery",
+                    "upstream_knowledge",
+                    "backup_and_restore_rehearsal",
+                ],
+                remote: Some(summary),
+            });
+            if let Some(reason) = self.request_progress().stopped {
+                stopped = Some(reason);
+                break;
+            }
+        }
+        let next_index = offset + rows.len();
+        Ok(ForkTriageReport {
+            scope: snapshot.scope.clone(),
+            observed_at_unix: snapshot.observed_at,
+            source_complete: snapshot.failure.is_none(),
+            total_forks: all_forks.len(),
+            offset,
+            next_offset: (next_index < all_forks.len()).then_some(next_index),
+            live_inspected: true,
+            stopped,
+            forks: rows,
+        })
+    }
+}
+
+pub fn fork_triage_json(report: &ForkTriageReport) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": 1,
+        "completeness": if report.live_inspected { "partial" } else { "historical" },
+        "scope": report.scope,
+        "observed_at_unix": report.observed_at_unix,
+        "source_complete": report.source_complete,
+        "total_forks": report.total_forks,
+        "offset": report.offset,
+        "next_offset": report.next_offset,
+        "live_inspected": report.live_inspected,
+        "stopped": report.stopped,
+        "forks": report.forks,
+        "live_authority": false,
+        "absence_proven": false,
+        "retention_authorized": false,
+        "remote_mutation": false
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::Repository;
+
+    #[test]
+    fn fork_triage_offline_never_authorizes_and_paginates() {
+        let actor = RepoId::new("github.com", 1).unwrap();
+        let snapshot = Snapshot {
+            scope: Scope {
+                actor,
+                selection: 2,
+            },
+            observed_at: 100,
+            pages: 1,
+            failure: None,
+            repositories: vec![
+                Repository {
+                    id: RepoId::new("github.com", 10).unwrap(),
+                    path: "fixture/orig".into(),
+                    fork: false,
+                    archived: false,
+                },
+                Repository {
+                    id: RepoId::new("github.com", 30).unwrap(),
+                    path: "fixture/fork-b".into(),
+                    fork: true,
+                    archived: true,
+                },
+                Repository {
+                    id: RepoId::new("github.com", 20).unwrap(),
+                    path: "fixture/fork-a".into(),
+                    fork: true,
+                    archived: false,
+                },
+            ],
+        };
+        let page1 = offline_fork_triage(&snapshot, 0, 1).unwrap();
+        assert_eq!(page1.total_forks, 2);
+        assert_eq!(page1.next_offset, Some(1));
+        assert_eq!(page1.forks[0].path, "fixture/fork-a");
+        assert_eq!(page1.forks[0].status, ForkTriageStatus::UnverifiedOffline);
+        let json = fork_triage_json(&page1);
+        assert_eq!(json["completeness"], "historical");
+        assert_eq!(json["retention_authorized"], false);
+        assert_eq!(json["remote_mutation"], false);
+        assert_eq!(json["live_authority"], false);
+        let page2 = offline_fork_triage(&snapshot, 1, 1).unwrap();
+        assert_eq!(page2.next_offset, None);
+        assert_eq!(page2.forks[0].path, "fixture/fork-b");
+        assert!(offline_fork_triage(&snapshot, 0, 0).is_none());
+        assert!(offline_fork_triage(&snapshot, 3, 1).is_none());
+    }
 }

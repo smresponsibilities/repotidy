@@ -918,3 +918,82 @@ fn graphql_inventory_refuses_invalid_organization_before_authentication() {
     assert_eq!(invalid.status.code(), Some(4));
     assert!(invalid.stdout.is_empty());
 }
+
+#[test]
+fn pulls_cli_validates_limit_and_blocks_in_ci() {
+    for limit in ["0", "201", "abc"] {
+        let invalid = invoke(&[
+            "pulls",
+            "--open",
+            "--limit",
+            limit,
+            "--token-stdin",
+            "--json",
+        ]);
+        assert_eq!(invalid.status.code(), Some(4));
+        assert!(invalid.stdout.is_empty());
+    }
+    let blocked = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args([
+            "pulls",
+            "--open",
+            "--limit",
+            "10",
+            "--token-stdin",
+            "--json",
+        ])
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(blocked.status.code(), Some(3));
+}
+
+#[test]
+fn forks_cli_lists_snapshot_forks_and_blocks_live_in_ci() {
+    let missing = invoke(&[
+        "forks",
+        "--db",
+        "missing-forks.db",
+        "--actor",
+        "1",
+        "--selection",
+        "2",
+        "--limit",
+        "0",
+        "--json",
+    ]);
+    assert_eq!(missing.status.code(), Some(4));
+    let live_excess = invoke(&[
+        "forks",
+        "--db",
+        "missing-forks.db",
+        "--actor",
+        "1",
+        "--selection",
+        "2",
+        "--offset",
+        "0",
+        "--limit",
+        "16",
+        "--token-stdin",
+        "--json",
+    ]);
+    assert_eq!(live_excess.status.code(), Some(4));
+    let blocked = Command::new(env!("CARGO_BIN_EXE_repotidy"))
+        .args([
+            "forks",
+            "--db",
+            "missing-forks.db",
+            "--actor",
+            "1",
+            "--selection",
+            "2",
+            "--token-stdin",
+            "--json",
+        ])
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap();
+    assert_eq!(blocked.status.code(), Some(3));
+    assert!(!std::path::Path::new("missing-forks.db").exists());
+}

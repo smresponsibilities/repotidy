@@ -169,7 +169,7 @@ impl Github {
         self.authored_pulls_filtered(page_budget, detail_budget, false)
     }
 
-    pub(crate) fn authored_open_pulls(&self, detail_budget: usize) -> PrDiscovery {
+    pub fn authored_open_pulls(&self, detail_budget: usize) -> PrDiscovery {
         self.authored_pulls_filtered(10, detail_budget, true)
     }
 

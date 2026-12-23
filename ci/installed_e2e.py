@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -83,7 +84,8 @@ def ledger_fixture_directory(path, broad=False):
         path.chmod(0o755 if broad else 0o700)
         return
     env = {**os.environ, "REPOTIDY_LEDGER_FIXTURE": str(path)}
-    args = ["pwsh", "-NoProfile", "-NonInteractive", "-File",
+    shell = shutil.which("pwsh") or shutil.which("powershell.exe") or "pwsh"
+    args = [shell, "-NoProfile", "-NonInteractive", "-File",
             str(ROOT / "ci/windows-ledger-fixture.ps1")]
     if broad:
         args.append("-Broad")
@@ -272,6 +274,13 @@ def installed_cli(binary, name, out):
         cli_page = json.loads(run("inventory_page",[
             "inventory-page","--db",db,"--actor","1","--selection","2","0","1","--json"],2))
         assert cli_page == page
+        forks_offline = json.loads(run("forks_offline",[
+            "forks","--db",db,"--actor","1","--selection","2","--json"],2))
+        assert forks_offline["total_forks"] == 0 and forks_offline["retention_authorized"] is False
+        run("forks_invalid_limit",[
+            "forks","--db",db,"--actor","1","--selection","2","--offset","0","--limit","0","--json"],4)
+        run("pulls_invalid_limit",[
+            "pulls","--open","--limit","0","--token-stdin","--json"],4,secret)
         run("inventory_page_invalid_limit",[
             "inventory-page","--db",root/"missing-page.db","--actor","1","--selection","2","0","101","--json"],4)
         assert not (root/"missing-page.db").exists()
@@ -879,6 +888,8 @@ def installed_cli(binary, name, out):
             ("scan_cache",["scan","--token-stdin","--json","--cache",root/"inventory-cache.db"]),
             ("scan_snapshot",["scan","--token-stdin","--json","--snapshot-db",root/"never.db"]),
             ("pulls",["pulls","--token-stdin","--json"]),
+            ("pulls_open_bounded",["pulls","--open","--limit","10","--token-stdin","--json"]),
+            ("forks_live",["forks","--db",db,"--actor","1","--selection","2","--token-stdin","--json"]),
             ("pull_checks",["pull-checks","fixture/repo","42","1","--token-stdin","--json"]),
             ("inspect",["inspect","fixture/repo","4","--token-stdin","--json"]),
             ("network",["network","fixture/repo","4","2","--token-stdin","--json"]),

@@ -2606,6 +2606,128 @@ mod tests {
     }
 
     #[test]
+    fn fork_triage_remote_detects_blockers_and_preserves_scope() {
+        use crate::deep_scan::{fork_triage_json, ForkTriageStatus};
+        use crate::inventory::Repository;
+        use crate::snapshots::Snapshot;
+
+        fn fork_repo_json(id: u64, path: &str, has_pages: bool) -> (u16, String, String) {
+            deep_json(serde_json::json!({
+                "id": id,
+                "full_name": path,
+                "owner": {"id": 9},
+                "fork": true,
+                "has_pages": has_pages,
+                "default_branch": "main",
+                "parent": {"id": 99, "full_name": "upstream/repo"},
+                "source": {"id": 99, "full_name": "upstream/repo"}
+            }))
+        }
+
+        let upstream = deep_repo_fixture(99, "upstream/repo", false);
+        let clear_repo = fork_repo_json(20, "fixture/clear-fork", false);
+        let blocked_repo = fork_repo_json(30, "fixture/blocked-fork", true);
+        let one_branch =
+            deep_json(serde_json::json!([{"name":"main","commit":{"sha":"a".repeat(40)}}]));
+        let open_pull = deep_json(serde_json::json!([{
+            "number": 5,
+            "state": "open",
+            "head": {"sha": "b".repeat(40), "repo": {"id": 30, "full_name": "fixture/blocked-fork"}}
+        }]));
+        let no_workflows = deep_json(serde_json::json!({"total_count": 0, "workflows": []}));
+        let m = mock(vec![
+            pr_actor(),
+            // Clear fork (id 20)
+            clear_repo.clone(),
+            one_branch.clone(),
+            deep_empty(),
+            deep_empty(),
+            deep_empty(),
+            deep_empty(),
+            no_workflows,
+            deep_empty(),
+            upstream.clone(),
+            deep_empty(),
+            clear_repo,
+            // Blocked fork (id 30)
+            blocked_repo.clone(),
+            one_branch,
+            deep_empty(),
+            deep_json(serde_json::json!([{"id": 55}])),
+            deep_empty(),
+            deep_empty(),
+            deep_workflows(),
+            open_pull,
+            upstream,
+            deep_empty(),
+            blocked_repo,
+        ]);
+        let client = Github::connect_at("fixture-only", m.base).unwrap();
+        let actor = RepoId::new("github.com", 9).unwrap();
+        let wrong_scope = Snapshot {
+            scope: Scope {
+                actor: RepoId::new("github.com", 2).unwrap(),
+                selection: 1,
+            },
+            observed_at: 100,
+            pages: 1,
+            failure: None,
+            repositories: vec![],
+        };
+        assert_eq!(
+            client.remote_fork_triage(&wrong_scope, 0, 5),
+            Err(Failure::Forbidden)
+        );
+        let snapshot = Snapshot {
+            scope: Scope {
+                actor,
+                selection: 1,
+            },
+            observed_at: 100,
+            pages: 1,
+            failure: None,
+            repositories: vec![
+                Repository {
+                    id: RepoId::new("github.com", 20).unwrap(),
+                    path: "fixture/clear-fork".into(),
+                    fork: true,
+                    archived: false,
+                },
+                Repository {
+                    id: RepoId::new("github.com", 30).unwrap(),
+                    path: "fixture/blocked-fork".into(),
+                    fork: true,
+                    archived: false,
+                },
+            ],
+        };
+        let report = client.remote_fork_triage(&snapshot, 0, 5).unwrap();
+        assert_eq!(report.forks.len(), 2);
+        assert_eq!(
+            report.forks[0].status,
+            ForkTriageStatus::RemoteClearNeedsLocalAndBackup
+        );
+        assert!(report.forks[0].remote_blockers.is_empty());
+        assert_eq!(report.forks[1].status, ForkTriageStatus::RemoteBlocked);
+        assert!(report.forks[1]
+            .remote_blockers
+            .contains(&"has_pages".to_owned()));
+        assert!(report.forks[1]
+            .remote_blockers
+            .contains(&"has_releases".to_owned()));
+        assert!(report.forks[1]
+            .remote_blockers
+            .contains(&"open_pull_requests".to_owned()));
+        let json = fork_triage_json(&report);
+        assert_eq!(json["completeness"], "partial");
+        assert_eq!(json["retention_authorized"], false);
+        assert_eq!(json["absence_proven"], false);
+        assert_eq!(json["remote_mutation"], false);
+        let trace = m.handle.join().unwrap();
+        assert!(trace.iter().all(|line| line.starts_with("GET ")));
+    }
+
+    #[test]
     fn deep_pagination_retains_later_refs_and_detects_duplicate_rows() {
         use crate::deep_scan::Family;
         let repo = deep_repo_fixture(7, "fixture/project", false);

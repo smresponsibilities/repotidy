@@ -210,7 +210,7 @@ impl Snapshot {
         }))
     }
 
-    fn validate(&self) -> bool {
+    pub(crate) fn validate(&self) -> bool {
         let valid_id = |id: &RepoId| RepoId::new(id.host(), id.provider_id()).as_ref() == Some(id);
         self.observed_at > 0
             && self.scope.selection > 0
