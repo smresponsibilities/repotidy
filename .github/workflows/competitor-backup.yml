@@ -21,3 +21,102 @@ jobs:
           name: competitor-backup-fixture
           path: evidence/competitor-backup.json
           if-no-files-found: error
+  release-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: cargo build --locked -p repotidy
+      - run: python ci/competitor-release.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: competitor-release-comparison
+          path: evidence/competitor-release.json
+          if-no-files-found: error
+  dashboard-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python ci/competitor-dashboard.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: competitor-dashboard-comparison
+          path: evidence/competitor-dashboard.json
+          if-no-files-found: error
+  public-registry-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: cargo build --locked -p repotidy-core --example ci_public_registry
+      - name: Compare public GET metadata with independently fetched observations
+        run: python ci/public-registry-comparison.py
+      - name: Verify captured registry responses before artifact upload
+        run: |
+          set -euo pipefail
+          archive="$(mktemp --suffix=.zip)"
+          trap 'rm -f "$archive"' EXIT
+          python - "$archive" <<'PY'
+          import pathlib, sys, zipfile
+          root = pathlib.Path("evidence")
+          files = [root / "public-registry-comparison.json",
+                   *sorted(root.glob("public-registry-response-*.bin"))]
+          with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as archive:
+              for path in files:
+                  archive.write(path, path.name)
+          PY
+          digest="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          python ci/verify-public-registry-evidence.py "$archive" "$digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: public-registry-comparison
+          path: |
+            evidence/public-registry-comparison.json
+            evidence/public-registry-response-*.bin
+          if-no-files-found: error
+  git-library-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: python -m py_compile ci/git-library-comparison.py
+      - name: Compare Git library identity with independent CLI oracle
+        run: python ci/git-library-comparison.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: git-library-comparison
+          path: evidence/git-library-comparison*
+          if-no-files-found: error
+  http-library-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: python -m py_compile ci/http-library-comparison.py
+      - name: Compare bounded GET and JSON semantics against loopback oracle
+        run: python ci/http-library-comparison.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: http-library-comparison
+          path: evidence/http-library-comparison*
+          if-no-files-found: error

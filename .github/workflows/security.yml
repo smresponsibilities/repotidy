@@ -19,6 +19,8 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.90.0 --profile minimal
+      - name: Validate credential and application policy parity
+        run: python ci/check-license-policy.py deny.toml ci/credential-spike/deny.toml
       - name: Retrieve and verify exact cargo-deny binary
         run: |
           mkdir -p evidence /tmp/repotidy-deny

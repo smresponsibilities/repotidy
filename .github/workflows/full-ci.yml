@@ -2,15 +2,17 @@ name: Full RepoTidy CI
 on:
   push:
     branches: [main, docs/lifecycle-research-20261210]
-    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/**', 'deny.toml', '.github/workflows/**']
+    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'LICENSE', 'LICENSE.md', 'LICENSE.txt', 'crates/**', 'ci/**', 'deny.toml', '.github/workflows/**', 'README.md', 'ROADMAP.md', 'docs/PRODUCTION_ACCEPTANCE_SCORECARD.md', 'docs/RT_REGRESSION_EVIDENCE.md', 'docs/CANDIDATE_RELEASE_NOTES.md', 'docs/HANDOFF.md']
   pull_request:
     branches: [main]
-    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'ci/**', 'deny.toml', '.github/workflows/**']
+    paths: ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'LICENSE', 'LICENSE.md', 'LICENSE.txt', 'crates/**', 'ci/**', 'deny.toml', '.github/workflows/**', 'README.md', 'ROADMAP.md', 'docs/PRODUCTION_ACCEPTANCE_SCORECARD.md', 'docs/RT_REGRESSION_EVIDENCE.md', 'docs/CANDIDATE_RELEASE_NOTES.md', 'docs/HANDOFF.md']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: full-ci-${{ github.sha }}
+  # Coalesce pending PR revisions; let an already running evidence job finish.
+  # Main pushes and explicit dispatches retain exact-SHA scheduling.
+  group: full-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: false
 jobs:
   dry-run:
@@ -61,3 +63,26 @@ jobs:
           name: full-certification
           path: certification/
           if-no-files-found: error
+  retry:
+    needs: [dry-run, native, security, browser, credentials, competitor, certification]
+    # A cancelled job cannot retry itself from inside the run. On a pull request
+    # this job reruns each job cancelled on its first attempt, through the API,
+    # once: a failed job is never retried and a job already retried is left.
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Retry jobs cancelled by hosted runner capacity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # certification is derived from the families and fails when one was
+          # cancelled; it must not veto the retry of those families.
+          RETRY_IGNORED: certification,retry
+        shell: bash
+        run: python ci/retry_cancelled.py run --run-id "$GITHUB_RUN_ID"

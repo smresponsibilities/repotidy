@@ -3,6 +3,7 @@
 //! Read-only evidence primitives. Missing evidence is never permission.
 
 pub mod attention;
+pub mod attention_store;
 pub mod backup;
 pub mod backup_crypto;
 pub mod backup_manifest;
@@ -18,15 +19,22 @@ pub mod git_evidence;
 pub mod github;
 pub mod inventory;
 pub mod ledger;
+mod lfs_capture;
 pub mod local_archive;
+pub mod mcp;
+pub mod mutation_rehearsal;
 pub mod obligations;
+pub mod private_root;
 pub mod pull_evidence;
 pub mod pulls;
 pub mod recovery_export;
+pub mod registry;
 pub mod report;
 pub mod required_checks;
 pub mod retention;
+pub mod semantic_backup;
 pub mod snapshots;
+pub mod tui;
 pub mod winget;
 
 /// Evidence for an applicable safety condition.

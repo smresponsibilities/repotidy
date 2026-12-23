@@ -3,7 +3,9 @@
 //! Symlinks, reparse points, special files, ambiguous names and external
 //! Git metadata dependencies are refused. ACLs, ownership, timestamps and
 //! non-executable permission bits are not preserved.
-use crate::backup::{hash_artifact, ArtifactDigest};
+#[cfg(test)]
+use crate::backup::hash_artifact;
+use crate::backup::ArtifactDigest;
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -15,6 +17,12 @@ const MAGIC: &[u8; 8] = b"RTTREE01";
 const MAX_ENTRIES: usize = 4096;
 const MAX_MANIFEST: usize = 1024 * 1024;
 const MAX_ARCHIVE: u64 = crate::backup_stream::MAX_ARTIFACT;
+const EXTERNAL_GIT_PATHS: [&str; 4] = [
+    "commondir",
+    "worktrees",
+    "objects/info/alternates",
+    "objects/info/http-alternates",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum TreeScope {
@@ -22,6 +30,7 @@ pub enum TreeScope {
     GitDirectory,
     GitCapturePair,
     LfsObjects,
+    ReleaseAssets,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +69,12 @@ fn portable(name: &str) -> bool {
     {
         return false;
     }
-    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
     !matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
@@ -103,6 +117,61 @@ fn executable(meta: &Metadata) -> bool {
     }
 }
 
+// Compare the opened handle with the metadata observed before opening.
+// This does not pin ancestor directories or prevent concurrent replacement.
+fn check_opened_regular(file: &File, expected: &Metadata) -> Result<(), TreeError> {
+    let actual = file.metadata().map_err(|_| TreeError::Io)?;
+    if !ordinary(expected)
+        || !expected.is_file()
+        || !ordinary(&actual)
+        || !actual.is_file()
+        || actual.len() != expected.len()
+        || executable(&actual) != executable(expected)
+    {
+        return Err(TreeError::Changed);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if actual.dev() != expected.dev() || actual.ino() != expected.ino() {
+            return Err(TreeError::Changed);
+        }
+    }
+    Ok(())
+}
+
+fn open_regular(path: &Path, expected: &Metadata) -> Result<File, TreeError> {
+    let file = File::open(path).map_err(|_| TreeError::Io)?;
+    check_opened_regular(&file, expected)?;
+    Ok(file)
+}
+
+fn digest_regular(path: &Path, expected: &Metadata) -> Result<ArtifactDigest, TreeError> {
+    let mut file = open_regular(path, expected)?;
+    let mut ctx = Context::new(&SHA256);
+    let mut remaining = expected.len();
+    let mut buf = zeroize::Zeroizing::new(vec![0; 64 * 1024]);
+    while remaining != 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..n]).map_err(|_| TreeError::Io)?;
+        ctx.update(&buf[..n]);
+        remaining -= n as u64;
+    }
+    if file.read(&mut [0]).map_err(|_| TreeError::Io)? != 0 {
+        return Err(TreeError::Changed);
+    }
+    check_opened_regular(&file, expected)?;
+    Ok(ArtifactDigest {
+        bytes: expected.len(),
+        sha256: ctx
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    })
+}
+
 fn inspect(root: &Path, scope: TreeScope) -> Result<Manifest, TreeError> {
     let mut entries = Vec::new();
     let mut total = 0u64;
@@ -138,7 +207,7 @@ fn inspect(root: &Path, scope: TreeScope) -> Result<Manifest, TreeError> {
                 if total > MAX_ARCHIVE - MAX_MANIFEST as u64 - 12 {
                     return Err(TreeError::Limit);
                 }
-                Some(hash_artifact(&path, MAX_ARCHIVE).map_err(|_| TreeError::Io)?)
+                Some(digest_regular(&path, &meta)?)
             } else {
                 pending.push((relative.clone(), path));
                 None
@@ -200,6 +269,15 @@ fn validate(manifest: &Manifest) -> Result<(), TreeError> {
         }
     }
     match manifest.scope {
+        TreeScope::GitDirectory => {
+            if manifest.entries.iter().any(|row| {
+                EXTERNAL_GIT_PATHS
+                    .iter()
+                    .any(|path| row.path.eq_ignore_ascii_case(path))
+            }) {
+                return Err(TreeError::Invalid);
+            }
+        }
         TreeScope::GitCapturePair => {
             if manifest.entries.len() != 2
                 || manifest.entries[0].path != "capture.json"
@@ -270,12 +348,7 @@ fn copy_exact(
 }
 
 fn reject_external_git(root: &Path) -> Result<(), TreeError> {
-    for name in [
-        "commondir",
-        "worktrees",
-        "objects/info/alternates",
-        "objects/info/http-alternates",
-    ] {
+    for name in EXTERNAL_GIT_PATHS {
         match fs::symlink_metadata(root.join(name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(TreeError::Invalid),
@@ -299,6 +372,9 @@ pub fn pack_tree(
     if !ordinary(&meta) || !meta.is_dir() {
         return Err(TreeError::Invalid);
     }
+    if !crate::private_root::backup_root_allowed(private_scratch) {
+        return Err(TreeError::Invalid);
+    }
     let root = fs::canonicalize(source).map_err(|_| TreeError::Io)?;
     let scratch = fs::canonicalize(private_scratch).map_err(|_| TreeError::Io)?;
     if scratch.starts_with(&root) {
@@ -307,7 +383,7 @@ pub fn pack_tree(
     let git = match scope {
         TreeScope::WorkingTree => Some(root.join(".git")),
         TreeScope::GitDirectory => Some(root.clone()),
-        TreeScope::GitCapturePair | TreeScope::LfsObjects => None,
+        TreeScope::GitCapturePair | TreeScope::LfsObjects | TreeScope::ReleaseAssets => None,
     };
     if let Some(git) = git {
         let meta = fs::symlink_metadata(&git).map_err(|_| TreeError::Invalid)?;
@@ -334,11 +410,12 @@ pub fn pack_tree(
             if !ordinary(&meta) || !meta.is_file() || meta.len() != artifact.bytes {
                 return Err(TreeError::Changed);
             }
-            let mut input = File::open(path).map_err(|_| TreeError::Io)?;
+            let mut input = open_regular(&path, &meta)?;
             copy_exact(&mut input, &mut output, artifact)?;
             if input.read(&mut [0]).map_err(|_| TreeError::Io)? != 0 {
                 return Err(TreeError::Changed);
             }
+            check_opened_regular(&input, &meta)?;
         }
     }
     if inspect(&root, scope)? != manifest {
@@ -360,7 +437,7 @@ pub fn rehearse_tree(
     if !ordinary(&meta) || !meta.is_file() || meta.len() > MAX_ARCHIVE {
         return Err(TreeError::Invalid);
     }
-    let mut input = File::open(archive).map_err(|_| TreeError::Io)?;
+    let mut input = open_regular(archive, &meta)?;
     let mut magic = [0; 8];
     input.read_exact(&mut magic).map_err(|_| TreeError::Io)?;
     if &magic != MAGIC {
@@ -379,6 +456,21 @@ pub fn rehearse_tree(
         return Err(TreeError::Invalid);
     }
     validate(&manifest)?;
+    // Validation bounds the total payload size before this sum.
+    let expected_bytes = 12
+        + length as u64
+        + manifest
+            .entries
+            .iter()
+            .filter_map(|row| row.artifact.as_ref())
+            .map(|artifact| artifact.bytes)
+            .sum::<u64>();
+    if input.metadata().map_err(|_| TreeError::Io)?.len() != expected_bytes {
+        return Err(TreeError::Invalid);
+    }
+    if !crate::private_root::backup_root_allowed(private_scratch) {
+        return Err(TreeError::Invalid);
+    }
     let output = tempfile::tempdir_in(private_scratch).map_err(|_| TreeError::Io)?;
     for row in &manifest.entries {
         let path = output.path().join(&row.path);
@@ -400,6 +492,7 @@ pub fn rehearse_tree(
     if input.read(&mut [0]).map_err(|_| TreeError::Io)? != 0 {
         return Err(TreeError::Invalid);
     }
+    check_opened_regular(&input, &meta)?;
     Ok(output)
 }
 
@@ -441,6 +534,49 @@ mod tests {
             fs::read(restored.path().join("config")).unwrap(),
             b"fixture config"
         );
+
+        // Imported archives must obey the same external-dependency policy as
+        // capture, including case variants that alias on other platforms.
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&scratch).unwrap();
+        let archive = root.path().join("external.bin");
+        for name in EXTERNAL_GIT_PATHS {
+            for name in [name.to_owned(), name.to_ascii_uppercase()] {
+                let source = root.path().join("external-git");
+                fs::create_dir_all(source.join(&name)).unwrap();
+                assert!(pack_tree(&source, root.path(), TreeScope::GitDirectory).is_err());
+                let mut paths = vec![name.as_str()];
+                let mut parent = name.as_str();
+                while let Some((prefix, _)) = parent.rsplit_once('/') {
+                    paths.push(prefix);
+                    parent = prefix;
+                }
+                paths.sort_unstable();
+                let manifest = Manifest {
+                    scope: TreeScope::GitDirectory,
+                    entries: paths
+                        .into_iter()
+                        .map(|path| Row {
+                            path: path.to_owned(),
+                            artifact: None,
+                            executable: false,
+                        })
+                        .collect(),
+                };
+                let bytes = serde_json::to_vec(&manifest).unwrap();
+                let mut encoded = MAGIC.to_vec();
+                encoded.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+                encoded.extend_from_slice(&bytes);
+                fs::write(&archive, &encoded).unwrap();
+                assert!(matches!(
+                    rehearse_tree(&archive, &scratch, TreeScope::GitDirectory),
+                    Err(TreeError::Invalid)
+                ));
+                assert_eq!(fs::read(&archive).unwrap(), encoded);
+                assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+                fs::remove_dir_all(source).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -472,6 +608,121 @@ mod tests {
             ],
         };
         assert_eq!(validate(&manifest), Err(TreeError::Invalid));
+    }
+
+    #[test]
+    fn archive_rehearsal_rejects_length_mismatch_before_extraction() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&scratch).unwrap();
+        fs::write(source.join("artifact"), b"fixture bytes").unwrap();
+        let packed = pack_tree(&source, root.path(), TreeScope::ReleaseAssets).unwrap();
+        let valid = fs::read(packed.path()).unwrap();
+
+        // Use different paths to reproduce stale metadata without a timing race.
+        let observed = source.join("artifact");
+        let expected = fs::symlink_metadata(&observed).unwrap();
+        let replacement = root.path().join("replacement");
+        fs::write(&replacement, b"short").unwrap();
+        assert!(matches!(
+            open_regular(&replacement, &expected),
+            Err(TreeError::Changed)
+        ));
+        #[cfg(unix)]
+        {
+            fs::write(&replacement, b"fixture bytes").unwrap();
+            assert!(matches!(
+                open_regular(&replacement, &expected),
+                Err(TreeError::Changed)
+            ));
+        }
+        assert!(open_regular(&observed, &expected).is_ok());
+
+        let archive = root.path().join("tree.bin");
+        let mut extra = valid.clone();
+        extra.push(0);
+        let manifest_len = u32::from_be_bytes(valid[8..12].try_into().unwrap()) as usize;
+        let payload_offset = 12 + manifest_len;
+        let mut manifest: Manifest = serde_json::from_slice(&valid[12..payload_offset]).unwrap();
+        manifest.entries[0].artifact.as_mut().unwrap().bytes += 1;
+        let declared = serde_json::to_vec(&manifest).unwrap();
+        let mut wrong_length = MAGIC.to_vec();
+        wrong_length.extend_from_slice(&(declared.len() as u32).to_be_bytes());
+        wrong_length.extend_from_slice(&declared);
+        wrong_length.extend_from_slice(&valid[payload_offset..]);
+        for malformed in [
+            &valid[..valid.len() - 1],
+            extra.as_slice(),
+            wrong_length.as_slice(),
+        ] {
+            fs::write(&archive, malformed).unwrap();
+            assert!(matches!(
+                rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets),
+                Err(TreeError::Invalid)
+            ));
+            assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+            assert_eq!(fs::read(&archive).unwrap(), malformed);
+        }
+        // A valid total length must not bypass streamed digest verification.
+        let mut corrupt = valid.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        fs::write(&archive, &corrupt).unwrap();
+        assert!(matches!(
+            rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets),
+            Err(TreeError::Changed)
+        ));
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+        assert_eq!(fs::read(&archive).unwrap(), corrupt);
+        fs::write(&archive, &valid).unwrap();
+        let restored = rehearse_tree(&archive, &scratch, TreeScope::ReleaseAssets).unwrap();
+        assert_eq!(
+            fs::read(restored.path().join("artifact")).unwrap(),
+            b"fixture bytes"
+        );
+    }
+
+    #[test]
+    fn archive_rehearsal_refuses_padded_device_names_before_materialization() {
+        let root = tempfile::tempdir().unwrap();
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&scratch).unwrap();
+        let archive = root.path().join("tree.bin");
+        for name in [
+            "CON .txt",
+            "prn  .log",
+            "aux .data",
+            "NUL .txt",
+            "COM1 .bin",
+            "lpt9 .txt",
+            "CONIN$ .txt",
+            "CONOUT$ .txt",
+        ] {
+            assert!(!portable(name), "{name}");
+            let manifest = Manifest {
+                scope: TreeScope::WorkingTree,
+                entries: vec![Row {
+                    path: name.into(),
+                    artifact: None,
+                    executable: false,
+                }],
+            };
+            let bytes = serde_json::to_vec(&manifest).unwrap();
+            let mut encoded = MAGIC.to_vec();
+            encoded.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            encoded.extend_from_slice(&bytes);
+            fs::write(&archive, &encoded).unwrap();
+            assert!(matches!(
+                rehearse_tree(&archive, &scratch, TreeScope::WorkingTree),
+                Err(TreeError::Invalid)
+            ));
+            assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+            assert_eq!(fs::read(&archive).unwrap(), encoded);
+        }
+        for name in ["CONSOLE .txt", "COM10 .txt", "auxiliary.txt"] {
+            assert!(portable(name), "{name}");
+        }
     }
 
     #[test]
